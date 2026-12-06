@@ -1,0 +1,27 @@
+# 0002: Secrets and audit log
+
+SMB credentials are encrypted at rest in the app's database with a key in a root-only key file on the host. Destructive actions are written to an append-only audit log in the database.
+
+## Context
+
+`nas-sync` keeps SMB passwords in plain text in `config.json` (mode 600) and briefly in a temporary credentials file during a mount (see [research](../research/nas-sync.md)). NotLost also stores data in a database that may be copied or backed up, and it can destroy snapshots and data.
+
+## Options weighed
+
+- Secrets: encrypted in the database with a key file; plain text with file mode 600; a host credentials file per share that the app only references; encrypted with a key derived from the login password.
+- Audit: an append-only database log; the normal application log only; none.
+
+## Decision
+
+- SMB passwords and other secrets are encrypted at rest in the database. The key lives in a key file on the host, readable by root only, outside the database.
+- Destructive actions (snapshot, pool and sync-delete actions) are recorded in an append-only audit log in the database: who, what, when and result.
+
+## Consequences
+
+- Scheduled runs work unattended, because the key does not depend on a login.
+- A copy of the database alone does not leak passwords; the key file must be backed up separately, and losing it means re-entering all credentials.
+- The key file's location and ownership depend on the runtime decision (open question).
+- Decrypted credentials still have to reach `mount.cifs` at mount time; how is a sync open question.
+- Secrets are never returned by the API or written to logs.
+- With a single user, "who" in the audit log is always the admin account.
+- The app offers no way to edit or delete audit entries.
