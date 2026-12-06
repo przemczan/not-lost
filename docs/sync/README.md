@@ -17,7 +17,7 @@ Each question names the decision Task expected to settle it, or "no Task".
 
 1. What fields does a job have, and can one job have several share-to-folder pairs? (Grilling: sync jobs, schedules and run history)
 2. Which rsync options are fixed and which can the user change? Is `--delete` always on? (Grilling: sync jobs, schedules and run history)
-3. How are schedules stored and run, given the crontab was the only record in nas-sync? (Grilling: sync jobs, schedules and run history)
+3. How are schedules stored and run, given the crontab was the only record in nas-sync? The scheduler's place is decided in [platform ADR 0012](../platform/decisions/0012-scheduling.md). (Grilling: sync jobs, schedules and run history)
 4. How are runs of one device grouped into a single wake and sleep cycle? (Grilling: sync jobs, schedules and run history)
 5. What does run history keep (status, times, stats, full log), and for how long? (Grilling: sync jobs, schedules and run history)
 6. Can runs be cancelled, and how are two runs at once prevented? (Grilling: sync jobs, schedules and run history)

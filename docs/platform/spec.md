@@ -61,3 +61,16 @@ See [0005](decisions/0005-management-command.md).
 - The installer installs `rsync` and `cifs-utils`. ZFS tools and `sanoid` are only checked; `notlost doctor` reports them and can install `sanoid` on request.
 
 See [0006](decisions/0006-layout-backups-and-host-tools.md).
+
+## Architecture and stack
+
+- Workspace: `apps/server`, `apps/web`, `apps/helper`; `packages/contracts`, `core`, `host`, `design-system`, `tsconfig`. Server and helper share `core` (schema, decryption); only the helper wires the real host adapters.
+- Backend: Node.js 24, Fastify 5, zod 4, pino. Web: Vite, React 19, React Router, TanStack Query, Tailwind on the design system. Tests: Vitest.
+- API: REST JSON under `/api`; routes, payloads and events are zod schemas in `packages/contracts`, shared by server, web and helper.
+- Persistence: SQLite (better-sqlite3, WAL) with Drizzle and generated SQL migrations. Configuration, run history, run logs (capped per run) and the audit log are in it. The server is the only writer; the helper reads it read-only.
+- Live progress: Server-Sent Events with event IDs. A reconnecting browser resumes from the last ID, and the server replays from the database.
+- Scheduling: the scheduler runs in the web server. A run missed while the server was down is started on the next start.
+- Helper protocol: newline-delimited JSON over the Unix socket, one connection per request. Each operation has zod arguments and its own validator in the helper. A long operation (`rsync`) returns a run handle, streams progress, goes on if the connection drops, and can be re-attached or cancelled by handle.
+- Host access: ports `UsbPort`, `ZfsPort`, `SmbPort` and `RsyncPort` in `packages/host`, with real adapters (one command runner, argv arrays, no shell) and in-memory fakes. Tests: fixtures for parsing, contract tests on fake and real adapters, opt-in real ZFS tests on file-backed pools (root and ZFS required, never in `pnpm test`), a manual checklist for USB power, sysfs and CIFS.
+
+See [0007](decisions/0007-workspace-layout.md), [0008](decisions/0008-backend-and-web-stack.md), [0009](decisions/0009-api-style-and-contracts.md), [0010](decisions/0010-persistence.md), [0011](decisions/0011-live-run-progress.md), [0012](decisions/0012-scheduling.md), [0013](decisions/0013-helper-protocol.md), [0014](decisions/0014-host-adapters-and-testing.md).
