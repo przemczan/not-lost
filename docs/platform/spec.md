@@ -32,7 +32,7 @@ See [0002](decisions/0002-secrets-and-audit-log.md).
 
 - NotLost is a native systemd service under its own unprivileged service user, with a hardened unit. No container.
 - The web process never runs a root operation. A root helper daemon listens on a Unix socket (systemd socket unit; only the service user may connect) and accepts JSON requests naming one allow-listed operation with typed arguments.
-- The allow-list covers USB bind and unbind, `zpool` import and export, `zfs` mount, unmount, snapshot and destroy, SMB mount and unmount, and `rsync` runs with progress and cancel. The helper validates every argument itself.
+- The allow-list covers USB bind and unbind, `zpool` import and export, `zfs` mount, unmount, snapshot, hold, release and destroy, read-only file listing and streaming for browsing ([browse 0001](../browse/decisions/0001-reading-files-through-the-helper.md)), SMB mount and unmount, and `rsync` runs with progress and cancel. The helper validates every argument itself.
 - Only the helper decrypts SMB passwords: the web process sends a share ID.
 
 See [0003](decisions/0003-runtime-and-root-access.md).
@@ -58,7 +58,7 @@ See [0005](decisions/0005-management-command.md).
 - Config: `/etc/notlost/config.env`. Secrets key: `/etc/notlost/credentials/master.key`, root only.
 - Data and backups: `/var/lib/notlost/`. Logs: journald.
 - A daily timer backs up the database, keeping 7; a backup is also made before each migration. Backups do not contain the key, which the user keeps separately.
-- The installer installs `rsync` and `cifs-utils`. ZFS tools and `sanoid` are only checked; `notlost doctor` reports them and can install `sanoid` on request.
+- The installer installs `rsync` and `cifs-utils`. ZFS tools are only checked; `notlost doctor` reports them.
 
 See [0006](decisions/0006-layout-backups-and-host-tools.md).
 

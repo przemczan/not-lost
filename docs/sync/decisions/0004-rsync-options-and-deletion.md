@@ -19,7 +19,7 @@ rsync options are fixed except for per-job deletion (default on) and exclude pat
 - Guard: the helper refuses to run with deletion when the share mount failed or the source is empty, and the run fails with that reason.
 - A dry run is a manual start option. It changes nothing on the disk, shows counts including the files that would be deleted, and takes no snapshot. It wakes the disk only because the pool must be imported to compare.
 - Sleep is not a run option; it is the disk's setting ([devices 0002](../../devices/decisions/0002-wake-readiness-and-sleep.md)). A manual run has a "keep awake" tick.
-- A snapshot after a run is not decided here: the snapshots Task decides if and when, and the run end is the event it can use.
+- A snapshot after a run is taken by the app after a successful run ([snapshots 0001](../../snapshots/decisions/0001-engine-creation-and-naming.md)); a dry run takes none.
 
 ## Consequences
 

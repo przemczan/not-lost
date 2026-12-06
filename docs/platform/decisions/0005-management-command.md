@@ -18,7 +18,7 @@ The command is installed at `/usr/local/bin/notlost`, runs as root only, and has
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `status`                         | Version in use, service and helper state, host tool check.                                                            |
 | `setup`                          | Checks and installs host tools, and checks the pool and permissions.                                                  |
-| `doctor`                         | Same checks as `setup`, reported only; can install `sanoid` from apt on request.                                      |
+| `doctor`                         | Same checks as `setup`, reported only.                                                                                |
 | `backup`                         | Backs up the database and config now.                                                                                 |
 | `restore <file>`                 | Stops the service, puts a backup back, starts the service.                                                            |
 | `upgrade [--version <v>]`        | Fetches, verifies and installs the latest or the given release, as in [0004](0004-installer-updates-and-rollback.md). |

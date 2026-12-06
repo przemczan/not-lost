@@ -14,6 +14,8 @@ USB disk power, identity, and ZFS pool import and export. Read it for the domain
 - [0003: Pool import](decisions/0003-pool-import.md)
 - [0004: Operation queue and leases](decisions/0004-operation-queue-and-leases.md)
 
+Browse sessions follow [browse 0002](../browse/decisions/0002-waking-leases-and-open-streams.md): browsing never wakes a disk.
+
 Root access for sysfs, `zpool` and `zfs` is decided in [platform 0003](../platform/decisions/0003-runtime-and-root-access.md), and where disks are stored in [platform 0010](../platform/decisions/0010-persistence.md).
 
 ## Open questions

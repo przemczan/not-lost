@@ -11,23 +11,15 @@ Listing, creating, removing and retaining ZFS snapshots on the USB disks. Read i
 
 ## Decisions
 
-None yet.
+- [0001: Engine, creation and naming](decisions/0001-engine-creation-and-naming.md): the app uses `zfs` itself, no sanoid; a snapshot after each successful run and on request; `notlost-` names.
+- [0002: Retention and pruning](decisions/0002-retention-and-pruning.md): per-disk counts of days, weeks and months; pruning by the app after each automatic snapshot.
+- [0003: Protecting and removing snapshots](decisions/0003-protection-and-removal.md): protection by ZFS hold; removal by hand with a dry-run confirmation.
+- [0004: Scope, versions and failures](decisions/0004-scope-versions-and-failures.md): no rollback or clone; OpenZFS 2.1 and later, text output; failures warn on the run.
 
 ## Open questions
 
-Each question names the decision Task expected to settle it, or "no Task".
+Each question names the decision Task expected to settle it, or says it is deferred.
 
-1. Which ZFS commands and properties does the app use to list snapshots, and how are holds, clones and recursive snapshots handled? (Research: ZFS snapshots and browsing)
-2. Does the app create snapshots itself or keep delegating to `sanoid`? (Research: ZFS snapshots and browsing)
-3. How is retention expressed and enforced, and where is the policy stored? (Grilling: snapshot management and browsing behaviour)
-4. When are snapshots created: manually, after a run, on a schedule? (Grilling: snapshot management and browsing behaviour)
-5. Can a user remove any snapshot, several at once? What confirmation does it need? (Grilling: snapshot management and browsing behaviour)
-6. How are snapshots named? (Grilling: snapshot management and browsing behaviour)
-7. What does the app show per snapshot (creation time, space used)? (Prototype: screen design)
-8. Is rollback or clone in v1? (no Task)
-9. Which OpenZFS and sanoid versions does the NAS host run? This decides whether `zfs list -j` and `snapdir=disabled` exist (OpenZFS 2.3.0) and whether sanoid defers pruning during `zfs send`/`receive` (v2.2.0 and older). (Grilling: snapshot management and browsing behaviour)
-10. Is a snapshot's `used` shown as is, given it changes when neighbouring snapshots are destroyed? (Prototype: screen design)
-11. Can the app write the sanoid config, or run its own prune with `zfs destroy`, and do snapshots the app names itself need to be ignored by sanoid? Sanoid caches the snapshot list for 20 minutes, so it does not see the app's changes at once. (Grilling: snapshot management and browsing behaviour)
-12. Does one sanoid config serve the USB pools only, or the whole host? Can a run be limited to one disk? (Grilling: snapshot management and browsing behaviour)
-13. Are holds used to protect a snapshot from pruning in v1? (Grilling: snapshot management and browsing behaviour)
-14. How are sanoid failures surfaced, given nas-sync always reports success? (Grilling: snapshot management and browsing behaviour)
+1. What does the app show per snapshot (creation time, space used), and is `used` shown as is, given it changes when neighbouring snapshots are destroyed? (Prototype: screen design)
+2. Deferred: scheduled snapshots independent of runs (later Task, see [0001](decisions/0001-engine-creation-and-naming.md)).
+3. Deferred: rollback and clone (later Task, see [0004](decisions/0004-scope-versions-and-failures.md)).

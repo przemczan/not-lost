@@ -19,7 +19,7 @@ NotLost runs as a native, hardened systemd service under its own unprivileged us
 - The web process is unprivileged. It never runs a root operation itself.
 - A root helper daemon (`notlost-helper`) listens on a Unix socket owned by a systemd socket unit. Only the service user can connect. Each request is JSON that names one operation from a fixed allow-list, with typed arguments.
 - The helper validates every argument itself and does not trust the web process: pool and dataset names, USB device IDs and mount points are checked against what the host reports, and paths must be under the NotLost mount root. Anything not on the allow-list is refused.
-- The allow-list covers: USB bind and unbind, `zpool` import and export, `zfs` mount, unmount, snapshot and destroy, SMB mount and unmount, and `rsync` runs, with progress and cancel over the socket. The exact operations and argument rules are left to the stack Task.
+- The allow-list covers: USB bind and unbind, `zpool` import and export, `zfs` mount, unmount, snapshot, hold, release and destroy, read-only file listing and streaming for browsing ([browse 0001](../../browse/decisions/0001-reading-files-through-the-helper.md)), SMB mount and unmount, and `rsync` runs, with progress and cancel over the socket. The exact operations and argument rules are left to the stack Task.
 - Only the helper decrypts SMB passwords. The web process sends a share ID; the helper reads the encrypted row from the database (read-only) and the key file, and passes the credentials to `mount.cifs` without writing them to disk or logs.
 
 ## Consequences

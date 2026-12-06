@@ -15,6 +15,7 @@ What NotLost v1 does with sync jobs. Read it for the agreed scope and behaviour;
 
 - **Queue**: each disk runs one job at a time in the order queued; different disks run at the same time. A job that is running or queued is not started again: a scheduled start is recorded as skipped, a manual one is refused ([0003](decisions/0003-runs-queue-and-overlap.md)).
 - **Browsing**: a run goes ahead while the disk is browsed.
+- **Snapshot**: after a successful run the app takes a snapshot of the disk's pool ([snapshots 0001](../snapshots/decisions/0001-engine-creation-and-naming.md)); a failed snapshot warns on the run without failing it.
 - **rsync**: fixed archive, stats and partial options. A job sets only mirror (delete files gone from the share; on by default) and exclude patterns. With mirror, the run fails if the share did not mount or is empty.
 - **Catch-up**: a scheduled run missed by less than 12 hours starts when the server is back; an older one is recorded as skipped.
 - **Failure**: one failed job does not stop the rest; there is no automatic retry. Failures and skips show in the app until seen; no email or webhook in v1.
