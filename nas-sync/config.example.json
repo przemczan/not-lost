@@ -1,0 +1,49 @@
+{
+  "mount_path": "/mnt/sync_share",
+  "rsync_options": "artzh",
+  "devices": [
+    {
+      "id": "usb2",
+      "label": "External Backup Drive",
+      "pool": "external-backup"
+    }
+  ],
+  "sync_tasks": [
+    {
+      "id": "backups",
+      "device_id": "usb2",
+      "source": "//nas.example.local/backups",
+      "destination": "/external-backup/backups",
+      "username": "changeme",
+      "password": "changeme",
+      "enabled": true
+    },
+    {
+      "id": "pve",
+      "device_id": "usb2",
+      "source": "//nas.example.local/pve",
+      "destination": "/external-backup/pve",
+      "username": "changeme",
+      "password": "changeme",
+      "enabled": true
+    },
+    {
+      "id": "music",
+      "device_id": "usb2",
+      "source": "//nas.example.local/music",
+      "destination": "/external-backup/music",
+      "username": "changeme",
+      "password": "changeme",
+      "enabled": true
+    },
+    {
+      "id": "multimedia",
+      "device_id": "usb2",
+      "source": "//nas.example.local/multimedia",
+      "destination": "/external-backup/multimedia",
+      "username": "changeme",
+      "password": "changeme",
+      "enabled": true
+    }
+  ]
+}

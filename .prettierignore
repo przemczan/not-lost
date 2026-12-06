@@ -1,0 +1,5 @@
+pnpm-lock.yaml
+.office/
+docs/design/
+# Imported as is; its files keep their own formatting.
+nas-sync/
