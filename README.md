@@ -5,13 +5,13 @@ external USB drives (ZFS pools) on a schedule, with snapshots.
 
 ## Layout
 
-| Path | What it is |
-|---|---|
-| `nas-sync/` | The backup tool: a Bash TUI and cron job that mounts the shares and syncs them to the drives with rsync. See `nas-sync/README.md`. |
+| Path                      | What it is                                                                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `nas-sync/`               | The backup tool: a Bash TUI and cron job that mounts the shares and syncs them to the drives with rsync. See `nas-sync/README.md`.    |
 | `packages/design-system/` | `@notlost/design-system`: tokens, components, layouts, brand and lint rules for NotLost's web UI. See `docs/design/design-system.md`. |
-| `packages/tsconfig/` | `@notlost/tsconfig`: the shared TypeScript settings. |
-| `scripts/` | Repository checks, such as `check-brand.ts`. |
-| `docs/design/` | Design notes. |
+| `packages/tsconfig/`      | `@notlost/tsconfig`: the shared TypeScript settings.                                                                                  |
+| `scripts/`                | Repository checks, such as `check-brand.ts`.                                                                                          |
+| `docs/design/`            | Design notes.                                                                                                                         |
 
 ## Working on it
 
