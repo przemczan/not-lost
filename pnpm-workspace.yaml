@@ -1,0 +1,12 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Supply-chain controls.
+saveExact: true
+minimumReleaseAge: 4320
+strictDepBuilds: true
+# No dependency may run an install script. esbuild's binaries come as optional
+# dependencies, so its script is not needed.
+allowBuilds:
+  esbuild: false

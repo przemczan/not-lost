@@ -1,0 +1,720 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+
+require_tui_deps
+load_config
+source_libs
+
+SELECTED_DEVICE_ID=""
+SELECTED_DEVICE_POOL=""
+SELECTED_DEVICE_LABEL=""
+
+device_menu_item() {
+    local device_id="$1"
+    local status_tag device_json label
+    status_tag="$(usb_status_label "$(usb_get_status "$device_id")")"
+    device_json="$(device_by_id "$device_id")"
+    if [[ -n "$device_json" ]]; then
+        label="$(jq -r '.label // .id' <<<"$device_json")"
+        printf '%s %s' "$status_tag" "$label"
+    else
+        printf '%s Discovered' "$status_tag"
+    fi
+}
+
+ensure_device_configured() {
+    local device_id="$1"
+    if [[ -n "$(device_by_id "$device_id")" ]]; then
+        return 0
+    fi
+
+    if ! dlg_form "Configure device $device_id" \
+        "Label" "" \
+        "ZFS pool" ""; then
+        return 1
+    fi
+
+    local label pool
+    label="$(echo "$DIALOG_RESULT" | sed -n '1p')"
+    pool="$(echo "$DIALOG_RESULT" | sed -n '2p')"
+    [[ -n "$label" && -n "$pool" ]] || return 1
+    add_device "$device_id" "$label" "$pool"
+    load_config
+}
+
+action_put_device_to_sleep() {
+    local bus_id="$SELECTED_DEVICE_ID"
+    local pool="$SELECTED_DEVICE_POOL"
+
+    if ! zfs_pool_imported "$pool"; then
+        if dlg_yesno "Pool $pool is not imported.\n\nUnbind device $bus_id and put it to sleep?"; then
+            usb_unbind "$bus_id"
+            dlg_msgbox "Done" "Device $bus_id put to sleep."
+        fi
+        return 0
+    fi
+
+    local mounted
+    mounted="$(zfs_pool_mounted_datasets "$pool")"
+    if [[ -n "$mounted" ]]; then
+        if ! dlg_yesno "Pool $pool has mounted datasets:\n\n$mounted\n\nUnmount, export, and put device to sleep?"; then
+            return 0
+        fi
+        if ! zfs_pool_unmount_all "$pool"; then
+            dlg_msgbox "Error" "Failed to unmount all datasets.\nDevice was not put to sleep."
+            return 0
+        fi
+    else
+        if ! dlg_yesno "Export pool $pool and put device $bus_id to sleep?"; then
+            return 0
+        fi
+    fi
+
+    if ! zfs_pool_export "$pool"; then
+        dlg_msgbox "Error" "Failed to export pool $pool.\nDevice was not put to sleep."
+        return 0
+    fi
+
+    if zfs_pool_imported "$pool"; then
+        dlg_msgbox "Error" "Pool $pool is still imported.\nDevice was not put to sleep."
+        return 0
+    fi
+
+    usb_unbind "$bus_id"
+    dlg_msgbox "Done" "Device $bus_id put to sleep."
+}
+
+menu_zfs() {
+    while true; do
+        if ! dlg_menu "ZFS pool: $SELECTED_DEVICE_POOL" "Select operation" \
+            status "Pool status" \
+            import "Import pool" \
+            mount "Mount all datasets" \
+            export "Export pool"; then
+            return 0
+        fi
+
+        case "$DIALOG_RESULT" in
+            status)
+                dlg_textbox_from_text "Pool status" "$(zfs_pool_status_text "$SELECTED_DEVICE_POOL")"
+                ;;
+            import)
+                if dlg_yesno "Import pool $SELECTED_DEVICE_POOL?"; then
+                    if zfs_pool_import "$SELECTED_DEVICE_POOL"; then
+                        dlg_msgbox "Done" "Pool imported."
+                    else
+                        dlg_msgbox "Error" "Import failed."
+                    fi
+                fi
+                ;;
+            mount)
+                if zfs_pool_mount_all "$SELECTED_DEVICE_POOL"; then
+                    dlg_msgbox "Done" "Datasets mounted."
+                else
+                    dlg_msgbox "Error" "Mount failed."
+                fi
+                ;;
+            export)
+                if dlg_yesno "Export pool $SELECTED_DEVICE_POOL?"; then
+                    if zfs_pool_export "$SELECTED_DEVICE_POOL"; then
+                        dlg_msgbox "Done" "Pool exported."
+                    else
+                        dlg_msgbox "Error" "Export failed."
+                    fi
+                fi
+                ;;
+        esac
+    done
+}
+
+menu_snapshots() {
+    while true; do
+        if ! dlg_menu "Snapshots: $SELECTED_DEVICE_POOL" "Select operation" \
+            list "List snapshots" \
+            remove "Remove snapshot" \
+            create "Create snapshots (sanoid)"; then
+            return 0
+        fi
+
+        case "$DIALOG_RESULT" in
+            list)
+                dlg_textbox_from_text "Snapshots" "$(snapshot_list_text "$SELECTED_DEVICE_POOL")"
+                ;;
+            remove)
+                local snapshots snapshot
+                snapshots="$(zfs list -H -t snapshot -o name -r "$SELECTED_DEVICE_POOL" 2>/dev/null || true)"
+                if [[ -z "$snapshots" ]]; then
+                    dlg_msgbox "Snapshots" "No snapshots found."
+                    continue
+                fi
+                local -a checklist_args=()
+                while IFS= read -r snapshot; do
+                    [[ -n "$snapshot" ]] || continue
+                    # tag, description (dataset@snap), off
+                    checklist_args+=("$snapshot" "${snapshot##*@}" "off")
+                done <<<"$snapshots"
+                if ! dlg_checklist "Remove snapshots" "Space = toggle, Enter = confirm" "${checklist_args[@]}"; then
+                    continue
+                fi
+                local selected="$DIALOG_RESULT"
+                local -a to_remove=()
+                # dialog returns space-separated quoted tags
+                eval "to_remove=($selected)"
+                if [[ ${#to_remove[@]} -eq 0 ]]; then
+                    dlg_msgbox "Snapshots" "No snapshots selected."
+                    continue
+                fi
+                local list_preview=""
+                local n=0
+                for snapshot in "${to_remove[@]}"; do
+                    list_preview+="$snapshot"$'\n'
+                    n=$((n + 1))
+                done
+                if ! dlg_yesno "Destroy $n snapshot(s)?\n\n$list_preview"; then
+                    continue
+                fi
+                local failed=0 ok=0
+                local report=""
+                for snapshot in "${to_remove[@]}"; do
+                    if snapshot_remove "$snapshot"; then
+                        ok=$((ok + 1))
+                        report+="OK  $snapshot"$'\n'
+                    else
+                        failed=$((failed + 1))
+                        report+="FAIL $snapshot"$'\n'
+                    fi
+                done
+                if [[ $failed -eq 0 ]]; then
+                    dlg_msgbox "Done" "Removed $ok snapshot(s):\n\n$report"
+                else
+                    dlg_msgbox "Warning" "Removed $ok, failed $failed:\n\n$report"
+                fi
+                ;;
+            create)
+                if dlg_yesno "Run sanoid --cron?"; then
+                    if snapshot_create_cron; then
+                        dlg_msgbox "Done" "Sanoid finished."
+                    else
+                        dlg_msgbox "Error" "Sanoid failed."
+                    fi
+                fi
+                ;;
+        esac
+    done
+}
+
+sync_task_table_text() {
+    local device_id="$1"
+    {
+        printf '%-16s %-40s %-40s %s\n' "ID" "SOURCE" "DESTINATION" "ENABLED"
+        printf '%s\n' "------------------------------------------------------------------------------------------------"
+        tasks_for_device "$device_id" | while IFS= read -r task; do
+            [[ -n "$task" ]] || continue
+            jq -r '[.id, .source, .destination, (if .enabled then "yes" else "no" end)] | @tsv' <<<"$task" \
+                | awk -F'\t' '{ printf "%-16s %-40s %-40s %s\n", $1, $2, $3, $4 }'
+        done
+    }
+}
+
+prompt_sync_task_form() {
+    local device_id="$1"
+    local existing_task="${2:-}"
+    local form_data task_id source destination username password enabled_json task_json
+
+    if [[ -n "$existing_task" ]]; then
+        task_id="$(jq -r '.id' <<<"$existing_task")"
+        if ! dlg_form "Edit task: $task_id" \
+            "SMB source" "$(jq -r '.source' <<<"$existing_task")" \
+            "Destination" "$(jq -r '.destination' <<<"$existing_task")" \
+            "Username" "$(jq -r '.username' <<<"$existing_task")"; then
+            return 1
+        fi
+        form_data="$DIALOG_RESULT"
+        source="$(echo "$form_data" | sed -n '1p')"
+        destination="$(echo "$form_data" | sed -n '2p')"
+        username="$(echo "$form_data" | sed -n '3p')"
+        if ! dlg_passwordbox "Edit task: $task_id" "Password (enter to keep current / type new)"; then
+            return 1
+        fi
+        password="$DIALOG_RESULT"
+        if [[ -z "$password" ]]; then
+            password="$(jq -r '.password' <<<"$existing_task")"
+        fi
+    else
+        if ! dlg_form "Add sync task" \
+            "Task ID" "" \
+            "SMB source" "" \
+            "Destination" "" \
+            "Username" ""; then
+            return 1
+        fi
+        form_data="$DIALOG_RESULT"
+        task_id="$(echo "$form_data" | sed -n '1p')"
+        if [[ ! "$task_id" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            dlg_msgbox "Error" "Task ID may only contain letters, numbers, hyphens, and underscores."
+            return 1
+        fi
+        source="$(echo "$form_data" | sed -n '2p')"
+        destination="$(echo "$form_data" | sed -n '3p')"
+        username="$(echo "$form_data" | sed -n '4p')"
+        if ! dlg_passwordbox "Add sync task" "Password"; then
+            return 1
+        fi
+        password="$DIALOG_RESULT"
+        if [[ -n "$(task_by_id "$task_id")" ]]; then
+            dlg_msgbox "Error" "Task ID already exists: $task_id"
+            return 1
+        fi
+    fi
+
+    if [[ -z "$task_id" || -z "$source" || -z "$destination" || -z "$username" || -z "$password" ]]; then
+        dlg_msgbox "Error" "All fields are required."
+        return 1
+    fi
+
+    if ! dlg_menu "Task status" "Enable this task?" \
+        true "Enabled" \
+        false "Disabled"; then
+        return 1
+    fi
+    enabled_json="$DIALOG_RESULT"
+
+    task_json="$(jq -n \
+        --arg id "$task_id" \
+        --arg device_id "$device_id" \
+        --arg source "$source" \
+        --arg destination "$destination" \
+        --arg username "$username" \
+        --arg password "$password" \
+        --argjson enabled "$enabled_json" \
+        '{id: $id, device_id: $device_id, source: $source, destination: $destination, username: $username, password: $password, enabled: $enabled}')"
+
+    if [[ -n "$existing_task" ]]; then
+        update_sync_task "$task_id" "$task_json"
+    else
+        add_sync_task "$task_json"
+    fi
+    load_config
+    dlg_msgbox "Done" "Task saved: $task_id"
+}
+
+menu_sync_run() {
+    local device_id="$1"
+    local -a checklist_args=()
+    local task_json task_id
+
+    while IFS= read -r task_json; do
+        [[ -n "$task_json" ]] || continue
+        task_id="$(jq -r '.id' <<<"$task_json")"
+        checklist_args+=("$task_id" "$(jq -r '.source' <<<"$task_json")" "on")
+    done < <(enabled_tasks_for_device "$device_id")
+
+    if [[ ${#checklist_args[@]} -eq 0 ]]; then
+        dlg_msgbox "Sync" "No enabled tasks for this device."
+        return 0
+    fi
+
+    if ! dlg_checklist "Run sync" "Select tasks (space to toggle)" "${checklist_args[@]}"; then
+        return 0
+    fi
+
+    # dialog checklist returns space-separated quoted tags
+    local selected="$DIALOG_RESULT"
+    local -a task_ids=()
+    eval "task_ids=($selected)"
+
+    if [[ ${#task_ids[@]} -eq 0 ]]; then
+        dlg_msgbox "Sync" "No tasks selected."
+        return 0
+    fi
+
+    if ! dlg_menu "Run options" "Choose how to run" \
+        normal "Run normally" \
+        dry "Dry run only" \
+        dry_snap "Dry run + snapshot" \
+        snap_sleep "Snapshot + sleep after" \
+        all "All: dry-run, snapshot, sleep"; then
+        return 0
+    fi
+
+    export SYNC_DRY_RUN=false
+    export SYNC_SNAPSHOT=false
+    export SYNC_SLEEP_AFTER=false
+
+    case "$DIALOG_RESULT" in
+        dry) SYNC_DRY_RUN=true ;;
+        dry_snap) SYNC_DRY_RUN=true; SYNC_SNAPSHOT=true ;;
+        snap_sleep) SYNC_SNAPSHOT=true; SYNC_SLEEP_AFTER=true ;;
+        all) SYNC_DRY_RUN=true; SYNC_SNAPSHOT=true; SYNC_SLEEP_AFTER=true ;;
+    esac
+
+    clear
+    echo "=== Running sync tasks ==="
+    sync_run_tasks "$device_id" "${task_ids[@]}"
+    local status=$?
+    echo ""
+    echo "Press Enter to return to menu..."
+    read -r
+    if [[ $status -eq 0 ]]; then
+        dlg_msgbox "Done" "Sync finished."
+    else
+        dlg_msgbox "Warning" "Sync finished with errors. Check the output above."
+    fi
+}
+
+menu_sync_tasks() {
+    local device_id="$SELECTED_DEVICE_ID"
+
+    while true; do
+        if ! dlg_menu "Sync tasks: $SELECTED_DEVICE_LABEL" "Select operation" \
+            list "List tasks" \
+            add "Add task" \
+            edit "Edit task" \
+            delete "Delete task" \
+            toggle "Enable/disable tasks" \
+            run "Run tasks" \
+            schedule "Manage cron schedules"; then
+            return 0
+        fi
+
+        case "$DIALOG_RESULT" in
+            list)
+                local text
+                text="$(sync_task_table_text "$device_id")"
+                if [[ -z "$(tasks_for_device "$device_id")" ]]; then
+                    dlg_msgbox "Sync tasks" "No sync tasks configured."
+                else
+                    dlg_textbox_from_text "Sync tasks" "$text"
+                fi
+                ;;
+            add)
+                prompt_sync_task_form "$device_id" || true
+                ;;
+            edit)
+                local tasks task_json
+                tasks="$(tasks_for_device "$device_id")"
+                if [[ -z "$tasks" ]]; then
+                    dlg_msgbox "Sync tasks" "No tasks to edit."
+                    continue
+                fi
+                local -a menu_args=()
+                while IFS= read -r task_json; do
+                    [[ -n "$task_json" ]] || continue
+                    menu_args+=("$(jq -r '.id' <<<"$task_json")" "$(jq -r '.source' <<<"$task_json")")
+                done <<<"$tasks"
+                if ! dlg_menu "Edit task" "Select task" "${menu_args[@]}"; then
+                    continue
+                fi
+                prompt_sync_task_form "$device_id" "$(task_by_id "$DIALOG_RESULT")" || true
+                ;;
+            delete)
+                local tasks task_json task_id
+                tasks="$(tasks_for_device "$device_id")"
+                if [[ -z "$tasks" ]]; then
+                    dlg_msgbox "Sync tasks" "No tasks to delete."
+                    continue
+                fi
+                local -a menu_args=()
+                while IFS= read -r task_json; do
+                    [[ -n "$task_json" ]] || continue
+                    menu_args+=("$(jq -r '.id' <<<"$task_json")" "$(jq -r '.source' <<<"$task_json")")
+                done <<<"$tasks"
+                if ! dlg_menu "Delete task" "Select task" "${menu_args[@]}"; then
+                    continue
+                fi
+                task_id="$DIALOG_RESULT"
+                if dlg_yesno "Delete task $task_id?"; then
+                    remove_sync_task "$task_id"
+                    load_config
+                    dlg_msgbox "Done" "Deleted task $task_id"
+                fi
+                ;;
+            toggle)
+                menu_toggle_tasks "$device_id"
+                ;;
+            run)
+                menu_sync_run "$device_id"
+                ;;
+            schedule)
+                menu_sync_schedule "$device_id"
+                ;;
+        esac
+    done
+}
+
+menu_toggle_tasks() {
+    local device_id="$1"
+    local -a checklist_args=()
+    local task_json task_id state
+
+    while IFS= read -r task_json; do
+        [[ -n "$task_json" ]] || continue
+        task_id="$(jq -r '.id' <<<"$task_json")"
+        state="off"
+        [[ "$(jq -r '.enabled' <<<"$task_json")" == "true" ]] && state="on"
+        checklist_args+=("$task_id" "$(jq -r '.source' <<<"$task_json")" "$state")
+    done < <(tasks_for_device "$device_id")
+
+    if [[ ${#checklist_args[@]} -eq 0 ]]; then
+        dlg_msgbox "Sync tasks" "No tasks configured."
+        return 0
+    fi
+
+    if ! dlg_checklist "Enable/disable tasks" "Space = toggle enabled, Enter = confirm" "${checklist_args[@]}"; then
+        return 0
+    fi
+
+    # dialog checklist returns space-separated quoted tags of the CHECKED (enabled) tasks
+    local selected="$DIALOG_RESULT"
+    local -a enabled_ids=()
+    eval "enabled_ids=($selected)"
+
+    local -A is_enabled=()
+    for task_id in "${enabled_ids[@]}"; do
+        is_enabled["$task_id"]=1
+    done
+
+    while IFS= read -r task_json; do
+        [[ -n "$task_json" ]] || continue
+        task_id="$(jq -r '.id' <<<"$task_json")"
+        if [[ -n "${is_enabled[$task_id]:-}" ]]; then
+            set_sync_task_enabled "$task_id" true
+        else
+            set_sync_task_enabled "$task_id" false
+        fi
+    done < <(tasks_for_device "$device_id")
+
+    load_config
+    dlg_msgbox "Done" "Task status updated."
+}
+
+prompt_cron_schedule_form() {
+    local device_id="$1"
+    local current_schedule="$2"
+    local schedule snapshot
+
+    if ! dlg_form "Schedule device: $device_id" \
+        "Cron expression (min hour day mon dow)" "${current_schedule:-0 3 * * *}"; then
+        return 1
+    fi
+    schedule="$(echo "$DIALOG_RESULT" | sed -n '1p')"
+
+    if ! cron_validate_schedule "$schedule"; then
+        dlg_msgbox "Error" "Cron expression must have 5 fields: $schedule"
+        return 1
+    fi
+
+    if ! dlg_menu "Snapshot after run?" "Create a ZFS snapshot after this scheduled sync?" \
+        true "Yes" \
+        false "No"; then
+        return 1
+    fi
+    snapshot="$DIALOG_RESULT"
+
+    cron_set_device "$device_id" "$schedule" "$snapshot"
+    dlg_msgbox "Done" "Schedule saved for $device_id:\n\n$schedule\n\nRuns all enabled tasks for this device in one wake/sleep cycle."
+}
+
+menu_sync_schedule() {
+    local device_id="$1"
+
+    while true; do
+        local current
+        current="$(cron_device_schedule "$device_id")"
+        if ! dlg_menu "Schedule: $SELECTED_DEVICE_LABEL" "Current: ${current:-none}" \
+            set "Set / update schedule" \
+            remove "Remove schedule"; then
+            return 0
+        fi
+
+        case "$DIALOG_RESULT" in
+            set)
+                prompt_cron_schedule_form "$device_id" "$current" || true
+                ;;
+            remove)
+                if [[ -z "$current" ]]; then
+                    dlg_msgbox "Schedule" "No schedule set for this device."
+                    continue
+                fi
+                if dlg_yesno "Remove schedule for $device_id?"; then
+                    cron_remove_device "$device_id"
+                    dlg_msgbox "Done" "Schedule removed for $device_id."
+                fi
+                ;;
+        esac
+    done
+}
+
+menu_manage_devices() {
+    while true; do
+        if ! dlg_menu "Manage USB devices" "Select operation" \
+            list "List configured devices" \
+            add "Add device" \
+            edit "Edit device" \
+            remove "Remove device"; then
+            return 0
+        fi
+
+        case "$DIALOG_RESULT" in
+            list)
+                local list
+                list="$(jq -r '.devices[] | "\(.id) — \(.label) (pool: \(.pool))"' <<<"$CONFIG_JSON")"
+                dlg_textbox_from_text "Configured devices" "${list:-"(none)"}"
+                ;;
+            add)
+                if ! dlg_form "Add device" \
+                    "USB bus ID" "" \
+                    "Label" "" \
+                    "ZFS pool" ""; then
+                    continue
+                fi
+                local device_id label pool
+                device_id="$(echo "$DIALOG_RESULT" | sed -n '1p')"
+                label="$(echo "$DIALOG_RESULT" | sed -n '2p')"
+                pool="$(echo "$DIALOG_RESULT" | sed -n '3p')"
+                if [[ -z "$device_id" || -z "$label" || -z "$pool" ]]; then
+                    dlg_msgbox "Error" "All fields are required."
+                    continue
+                fi
+                if [[ -n "$(device_by_id "$device_id")" ]]; then
+                    dlg_msgbox "Error" "Device already exists: $device_id"
+                    continue
+                fi
+                add_device "$device_id" "$label" "$pool"
+                load_config
+                dlg_msgbox "Done" "Device added: $device_id"
+                ;;
+            edit)
+                local device_list device_id
+                device_list="$(configured_device_ids)"
+                if [[ -z "$device_list" ]]; then
+                    dlg_msgbox "Devices" "No configured devices."
+                    continue
+                fi
+                local -a menu_args=()
+                while IFS= read -r device_id; do
+                    [[ -n "$device_id" ]] || continue
+                    menu_args+=("$device_id" "$(device_label "$device_id")")
+                done <<<"$device_list"
+                if ! dlg_menu "Edit device" "Select device" "${menu_args[@]}"; then
+                    continue
+                fi
+                device_id="$DIALOG_RESULT"
+                if ! dlg_form "Edit device: $device_id" \
+                    "Label" "$(device_label "$device_id")" \
+                    "ZFS pool" "$(device_pool "$device_id")"; then
+                    continue
+                fi
+                update_device "$device_id" "$(echo "$DIALOG_RESULT" | sed -n '1p')" "$(echo "$DIALOG_RESULT" | sed -n '2p')"
+                load_config
+                dlg_msgbox "Done" "Device updated: $device_id"
+                ;;
+            remove)
+                local device_list device_id
+                device_list="$(configured_device_ids)"
+                if [[ -z "$device_list" ]]; then
+                    dlg_msgbox "Devices" "No configured devices."
+                    continue
+                fi
+                local -a menu_args=()
+                while IFS= read -r device_id; do
+                    [[ -n "$device_id" ]] || continue
+                    menu_args+=("$device_id" "$(device_label "$device_id")")
+                done <<<"$device_list"
+                if ! dlg_menu "Remove device" "Select device" "${menu_args[@]}"; then
+                    continue
+                fi
+                device_id="$DIALOG_RESULT"
+                if dlg_yesno "Remove device $device_id and its sync tasks?"; then
+                    cron_remove_device "$device_id"
+                    remove_device "$device_id"
+                    load_config
+                    dlg_msgbox "Done" "Device removed: $device_id"
+                fi
+                ;;
+        esac
+    done
+}
+
+menu_device_dashboard() {
+    while true; do
+        local status_tag
+        status_tag="$(usb_status_label "$(usb_get_status "$SELECTED_DEVICE_ID")")"
+        if ! dlg_menu "$SELECTED_DEVICE_LABEL ($SELECTED_DEVICE_ID) $status_tag" \
+            "Pool: $SELECTED_DEVICE_POOL" \
+            wake "Wake device" \
+            sleep "Put device to sleep" \
+            zfs "ZFS pool management" \
+            sync "Sync tasks" \
+            snap "Snapshots"; then
+            SELECTED_DEVICE_ID=""
+            return 0
+        fi
+
+        case "$DIALOG_RESULT" in
+            wake)
+                clear
+                usb_wakeup "$SELECTED_DEVICE_ID" "$SELECTED_DEVICE_POOL"
+                echo ""
+                echo "Press Enter to continue..."
+                read -r
+                ;;
+            sleep)
+                action_put_device_to_sleep
+                ;;
+            zfs) menu_zfs ;;
+            sync) menu_sync_tasks ;;
+            snap) menu_snapshots ;;
+        esac
+    done
+}
+
+menu_main() {
+    while true; do
+        local -a menu_args=()
+        local device_id
+
+        while IFS= read -r device_id; do
+            [[ -n "$device_id" ]] || continue
+            menu_args+=("$device_id" "$(device_menu_item "$device_id")")
+        done < <(usb_list_all_device_ids)
+
+        menu_args+=("manage" "Manage USB devices")
+        menu_args+=("quit" "Quit")
+
+        if ! dlg_menu "USB devices" "Select a device (Esc = Back/Quit)" "${menu_args[@]}"; then
+            clear
+            exit 0
+        fi
+
+        case "$DIALOG_RESULT" in
+            quit)
+                clear
+                exit 0
+                ;;
+            manage)
+                menu_manage_devices
+                ;;
+            *)
+                device_id="$DIALOG_RESULT"
+                if ! ensure_device_configured "$device_id"; then
+                    continue
+                fi
+                SELECTED_DEVICE_ID="$device_id"
+                SELECTED_DEVICE_POOL="$(device_pool "$device_id")"
+                SELECTED_DEVICE_LABEL="$(device_label "$device_id")"
+                menu_device_dashboard
+                ;;
+        esac
+    done
+}
+
+main() {
+    menu_main
+}
+
+main "$@"

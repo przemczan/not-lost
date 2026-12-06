@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.tsbuild/
+*.tsbuildinfo
+coverage/
+.env
+.env.*
+
+# pnpm puts its store here when the run environment has no other place for it.
+.pnpm-store/
