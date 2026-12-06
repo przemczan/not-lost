@@ -5,23 +5,27 @@ Sync jobs (SMB share to USB disk), runs, schedules and history. Read it for the 
 ## Links
 
 - [Spec](spec.md)
+- [Glossary](glossary.md)
 - [Research: nas-sync](research/nas-sync.md)
 
 ## Decisions
 
-None yet.
+- [0001: Sync job and terms](decisions/0001-sync-job-and-terms.md)
+- [0002: Schedules](decisions/0002-schedules.md)
+- [0003: Runs, queue and overlap](decisions/0003-runs-queue-and-overlap.md)
+- [0004: rsync options and deletion](decisions/0004-rsync-options-and-deletion.md)
+- [0005: Failures, cancel and notices](decisions/0005-failures-cancel-and-notices.md)
+- [0006: Run history and logs](decisions/0006-run-history-and-logs.md)
+- [0007: Moving nas-sync config over](decisions/0007-nas-sync-import.md)
 
 ## Open questions
 
-Each question names the decision Task expected to settle it, or "no Task".
+Each question names the decision Task expected to settle it, or says it is deferred.
 
-1. What fields does a job have, and can one job have several share-to-folder pairs? (Grilling: sync jobs, schedules and run history)
-2. Which rsync options are fixed and which can the user change? Is `--delete` always on? (Grilling: sync jobs, schedules and run history)
-3. How are schedules stored and run, given the crontab was the only record in nas-sync? The scheduler's place is decided in [platform ADR 0012](../platform/decisions/0012-scheduling.md). (Grilling: sync jobs, schedules and run history)
-4. How are runs of one device grouped into a single wake and sleep cycle? (Grilling: sync jobs, schedules and run history)
-5. What does run history keep (status, times, stats, full log), and for how long? (Grilling: sync jobs, schedules and run history)
-6. Can runs be cancelled, and how are two runs at once prevented? (Grilling: sync jobs, schedules and run history)
-7. How are decrypted SMB credentials handed to `mount.cifs`? Storage is decided in [platform ADR 0002](../platform/decisions/0002-secrets-and-audit-log.md). (no Task)
-8. Is a snapshot taken after a run, and is it part of the job? (Grilling: snapshot management and browsing behaviour)
-9. How does the app show live progress and failures of a run? (Prototype: screen design)
-10. What happens on failure of one job among several: continue, retry, notify? (no Task)
+1. Is a snapshot taken after a run, and is it part of the job? (Grilling: snapshot management and browsing behaviour)
+2. How does the app show live progress and failures of a run? (Prototype: screen design)
+3. Deferred: failure notices by email or webhook (later Task, see [0005](decisions/0005-failures-cancel-and-notices.md)).
+4. Deferred: a bandwidth limit per job (see [0004](decisions/0004-rsync-options-and-deletion.md)).
+5. Deferred: what happens to a job's run history when the job is deleted (see [0006](decisions/0006-run-history-and-logs.md)).
+
+How decrypted SMB credentials reach `mount.cifs` is decided in [platform 0003](../platform/decisions/0003-runtime-and-root-access.md).

@@ -9,17 +9,17 @@ USB disk power, identity, and ZFS pool import and export. Read it for the domain
 
 ## Decisions
 
-None yet.
+- [0001: Adding and recognising disks](decisions/0001-adding-and-recognising-disks.md)
+- [0002: Wake, readiness and sleep](decisions/0002-wake-readiness-and-sleep.md)
+- [0003: Pool import](decisions/0003-pool-import.md)
+- [0004: Operation queue and leases](decisions/0004-operation-queue-and-leases.md)
+
+Root access for sysfs, `zpool` and `zfs` is decided in [platform 0003](../platform/decisions/0003-runtime-and-root-access.md), and where disks are stored in [platform 0010](../platform/decisions/0010-persistence.md).
 
 ## Open questions
 
-Each question names the decision Task expected to settle it, or "no Task".
+Each question names the decision Task expected to settle it, or says it is deferred.
 
-1. How does the app write to sysfs and run `zpool` and `zfs` without the whole app running as root? (Grilling: runtime and root access)
-2. How is a disk recognised after its bus id changes: fingerprint only, and what when the disk has no serial? (no Task)
-3. Is more than one device, or more than one pool per device, in v1? (no Task)
-4. How does the app know the disk is ready after bind, instead of a fixed wait? (no Task)
-5. Is the pool imported with force (`-f`) as in nas-sync, and what if another system holds it? (no Task)
-6. Can a user wake and sleep a device by hand, or only around runs? What screens does it get? (Prototype: screen design)
-7. What happens when a wake, sleep, run or browse overlaps another use of the same device? (no Task)
-8. Where are devices stored (config file, database)? (Grilling: architecture and stack)
+1. Can a user wake and sleep a disk by hand, and what screens does it get? ([0004](decisions/0004-operation-queue-and-leases.md) sets the rules.) (Prototype: screen design)
+2. Deferred: more than one pool per disk (later Task, see [0001](decisions/0001-adding-and-recognising-disks.md)).
+3. Deferred: where a disk's operation queue and leases are kept, and how they are rebuilt after a server restart while the helper still runs (see [0004](decisions/0004-operation-queue-and-leases.md)).

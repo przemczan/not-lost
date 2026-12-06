@@ -1,0 +1,28 @@
+# 0004: rsync options and deletion
+
+rsync options are fixed except for per-job deletion (default on) and exclude patterns. The helper refuses to delete when the source is empty or not mounted. A dry run is chosen per start.
+
+## Context
+
+`nas-sync` builds `-artzh --stats --delete` from a global option string and always deletes on the target (see [research](../research/nas-sync.md)). The root helper only runs allow-listed operations with typed arguments ([platform 0003](../../platform/decisions/0003-runtime-and-root-access.md)), so free-text flags would defeat it.
+
+## Options weighed
+
+- Options: fixed base with a few typed job options; free-text flags; all fixed.
+- Deletion: per-job toggle default on with a guard; toggle default off; always on.
+- Dry run and sleep: per-start dry run and a per-disk sleep setting; per-run sleep choice; never automatic sleep.
+
+## Decision
+
+- Fixed base: archive, stats, partial and human-readable output. Compression is not used on a LAN mount.
+- A job may set only: **mirror** (delete files on the disk that are gone from the share; on by default) and a list of exclude patterns. Bandwidth limit is not in v1.
+- Guard: the helper refuses to run with deletion when the share mount failed or the source is empty, and the run fails with that reason.
+- A dry run is a manual start option. It changes nothing on the disk, shows counts including the files that would be deleted, and takes no snapshot. It wakes the disk only because the pool must be imported to compare.
+- Sleep is not a run option; it is the disk's setting ([devices 0002](../../devices/decisions/0002-wake-readiness-and-sleep.md)). A manual run has a "keep awake" tick.
+- A snapshot after a run is not decided here: the snapshots Task decides if and when, and the run end is the event it can use.
+
+## Consequences
+
+- The helper's rsync operation has a small typed argument set (mount point, destination, mirror, exclude patterns, dry run) that it validates.
+- A user cannot add arbitrary rsync flags.
+- Snapshots protect against a mirrored deletion that was a mistake.
