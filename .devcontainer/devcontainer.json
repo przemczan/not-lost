@@ -1,0 +1,7 @@
+{
+  "name": "notlost",
+  "dockerComposeFile": ["compose.yaml"],
+  "service": "app",
+  "workspaceFolder": "/workspace",
+  "shutdownAction": "stopCompose"
+}
