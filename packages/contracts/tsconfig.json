@@ -1,6 +1,8 @@
 {
   "extends": "@notlost/tsconfig/node.json",
   "compilerOptions": {
+    // The server and the web app both use this package: web-standard globals, with neither Node's nor the DOM's.
+    "lib": ["es2024", "webworker"],
     "rootDir": ".",
     "outDir": ".tsbuild",
     "emitDeclarationOnly": true,

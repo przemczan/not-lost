@@ -10,9 +10,8 @@ name: Release
 # for no release ends after the first job. If a build fails, re-run the failed jobs: re-running the
 # whole workflow finds the tag already made and releases nothing.
 #
-# Releases are off until the repository variable RELEASES_ENABLED is "true": no signing key exists
-# yet, and a release before one is pinned would only tag a release no installer can trust. A manual
-# dry run works without the variable (its build still needs a pinned key).
+# Releases are off until the repository variable RELEASES_ENABLED is "true", set once the
+# maintainer steps in docs/platform/install.md are done. A manual dry run works without it.
 on:
   push:
     branches:

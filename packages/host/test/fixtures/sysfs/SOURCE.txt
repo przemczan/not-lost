@@ -2,3 +2,4 @@ Trimmed copy of the /sys/bus/usb layout of a Debian 12 host, with a symlink repl
 The Acceptance Task re-records it on the NAS.
 
 Block devices: devices/2-1/2-1:1.0/host6/target6:0:0/6:0:0:0/block/sdb is a directory holding only `dev` (in the kernel it is a symlink); block/sdb/{size,device/model} hold the disk's own values.
+Entries with ":" in their path are not committed: real-usb.test.ts writes them into its copy of this tree.

@@ -54,14 +54,6 @@ jobs:
           find deploy scripts/release -type f \( -name '*.sh' -o -path 'deploy/bin/*' -o -path 'deploy/lib/*' \) -print0 |
             xargs -0 shellcheck --severity=style
 
-      - name: Pin a throwaway signing key while no real one is pinned
-        # build-tarball.sh refuses to build a release no installer would trust. The key stays in this
-        # checkout, which the runner throws away; the tarball's own install.sh doesn't check signatures.
-        run: |
-          if ! compgen -G 'deploy/keys/release-signing/*.pem' >/dev/null; then
-            node scripts/release/generate-signing-key.ts "$RUNNER_TEMP/test-signing-key.pem"
-          fi
-
       # With the SBOM, as the release builds it, so a broken cdxgen step shows here before a tag.
       - name: Build the test tarballs
         run: |

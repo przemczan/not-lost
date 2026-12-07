@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -6,17 +6,34 @@ import { UsbStateNotReached } from "../src/errors.ts";
 import { RealUsbPort } from "../src/real/usb.ts";
 import { fixturesDirectory } from "./support/fixture.ts";
 
+// Linux names USB interfaces and SCSI addresses with ":", which Windows can't check out, so these
+// entries of the recorded tree are written here instead of being committed.
+const colonNamedEntries = {
+  "bus/usb/devices/2-1:1.0/bInterfaceClass": "08\n",
+  "bus/usb/devices/2-1/2-1:1.0/host6/target6:0:0/6:0:0:0/block/sdb/dev": "8:16\n",
+};
+const canNameWithColons = process.platform !== "win32";
+
+async function writeColonNamedEntries(sysfsRoot: string): Promise<void> {
+  for (const [entry, content] of Object.entries(colonNamedEntries)) {
+    const file = path.join(sysfsRoot, entry);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, content);
+  }
+}
+
 describe("real USB adapter on a recorded sysfs tree", () => {
   let sysfsRoot: string;
   let port: RealUsbPort;
   beforeEach(async () => {
     sysfsRoot = await mkdtemp(path.join(tmpdir(), "notlost-sysfs-"));
     await cp(path.join(fixturesDirectory, "sysfs"), sysfsRoot, { recursive: true });
+    if (canNameWithColons) await writeColonNamedEntries(sysfsRoot);
     port = new RealUsbPort({ sysfsRoot });
   });
   afterEach(() => rm(sysfsRoot, { recursive: true, force: true }));
 
-  it("lists only disks: no root hubs, interfaces, nested ports or devices without an identity", async () => {
+  it.skipIf(!canNameWithColons)("lists only disks: no root hubs, interfaces, nested ports or devices without an identity", async () => {
     expect(await port.listDisks()).toEqual([
       {
         busId: "2-1",

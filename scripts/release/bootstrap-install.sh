@@ -39,6 +39,14 @@ MAX_SIGNATURE_LINES=4
 # by 4 spaces, as the test reads it). A comment line may precede an entry.
 trusted_key() {
   case "$1" in
+    # Active key.
+    73b6e64c25e25d92)
+      printf '%s\n' '-----BEGIN PUBLIC KEY-----' 'MCowBQYDK2VwAyEAOusxWgJzBOX6hDKPOdswEdjE2eLQtFvft2mZcDXyj6M=' '-----END PUBLIC KEY-----'
+      ;;
+    # Backup key, kept offline.
+    3b42c69fdfef4b7a)
+      printf '%s\n' '-----BEGIN PUBLIC KEY-----' 'MCowBQYDK2VwAyEAYvLHUGu1STkiOsXMOTezuX3DWZVzKvh5vcZNaUutgNM=' '-----END PUBLIC KEY-----'
+      ;;
     *) return 1 ;;
   esac
 }
