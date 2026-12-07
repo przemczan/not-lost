@@ -135,7 +135,7 @@ Follows [browse 0001](../browse/decisions/0001-reading-files-through-the-helper.
 - The pool must be known, imported and not a system pool. A snapshot view needs a snapshot listed by `listSnapshots(pool)`.
 - The view root is the dataset mountpoint, or `<mountpoint>/.zfs/snapshot/<name>` for a snapshot. Each path maps to the deepest dataset that contains it. A pool with an encrypted dataset gives `NotAllowed` ("locked").
 - Opening a path: `lstat` every component and refuse symlinks; open with `O_NOFOLLOW|O_NONBLOCK` (and `O_DIRECTORY` for lists); check with `fstat` and `readlink /proc/self/fd/N` that the result is a regular file or a directory inside the view root. This closes symlink-swap races. FIFOs and devices are never opened.
-- `files.list` returns at most 50,000 entries, in batches of 500, and `end.truncated` says if more existed. Names that are not UTF-8 are listed with `nameIsUtf8: false` and their bytes in `nameBase64`, and cannot be read.
+- `files.list` returns at most 50,000 entries, in batches of 500, and `end.truncated` says if more existed. In a snapshot view, a path in a dataset that has no snapshot of that name (in `zfs list -t snapshot`) lists no entries with `end.notInSnapshot: true`; a dataset that has it but no `.zfs/snapshot/<name>` directory, as with `snapdir=disabled`, is `CommandFailed` with the host's error. Names that are not UTF-8 are listed with `nameIsUtf8: false` and their bytes in `nameBase64`, and cannot be read.
 - `files.read` takes an optional `range {start, length?}`. Closing the connection closes the file descriptor.
 
 ## Secrets

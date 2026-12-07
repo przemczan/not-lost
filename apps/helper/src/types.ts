@@ -51,6 +51,8 @@ export interface EntriesReply {
   readonly batches: AsyncIterable<FileEntry[]>;
   /** Valid once `batches` has ended. */
   truncated(): boolean;
+  /** The view is a snapshot the path's dataset doesn't have: `batches` is empty. */
+  readonly notInSnapshot: boolean;
 }
 
 export interface FileReply {

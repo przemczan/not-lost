@@ -94,6 +94,22 @@ describe("Disk › Snapshots", () => {
     expect(screen.queryByRole("button", { name: /zfs-auto-snap/ })).toBeNull();
   });
 
+  it("offers Browse on every snapshot, other ones too, opening Disk › Files in it", async () => {
+    api();
+    const router = renderApp("/disks/d1/snapshots");
+    await screen.findByRole("table", { name: "Snapshots" });
+
+    for (const snapshot of all)
+      expect(
+        rowOf(snapshot.name)
+          .getByRole("link", { name: `Browse ${snapshot.name}` })
+          .getAttribute("href"),
+      ).toBe(`/disks/d1/files?snapshot=${snapshot.name}`);
+    fireEvent.click(rowOf(other.name).getByRole("link", { name: `Browse ${other.name}` }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/d1/files"));
+    expect(router.state.location.search).toBe(`?snapshot=${other.name}`);
+  });
+
   it("lets only unprotected NotLost snapshots that aren't being viewed be selected", async () => {
     api();
     renderApp("/disks/d1/snapshots");

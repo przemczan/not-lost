@@ -2,7 +2,7 @@ import type { FileEntry } from "@notlost/contracts";
 import type { HelperContext } from "../context.ts";
 import { createBodyStream, DEFAULT_IDLE_TIMEOUT_MS } from "../files/bodyStream.ts";
 import { buildEntry, realReaders, type EntryReaders } from "../files/entries.ts";
-import { emptyListing, listDirectory } from "../files/listing.ts";
+import { listDirectory, notInSnapshotListing } from "../files/listing.ts";
 import { openInside, type SafeOpenHooks } from "../files/safeOpen.ts";
 import { resolveTarget, type FileTarget } from "../files/viewResolution.ts";
 import { invalidArguments, notFound } from "../failure.ts";
@@ -37,9 +37,9 @@ export function createFilesHandlers(context: HelperContext, options: FilesOption
     async "files.list"(args: FileTarget, call: { signal: AbortSignal }) {
       const target = await resolveTarget(context, args);
       if (target.root === null) {
-        // A dataset without this snapshot shows as empty (browse 0005).
+        // A dataset without this snapshot shows as empty, with a notice (browse 0005).
         if (target.components.length > 0) throw notFound("No such file or directory.");
-        return emptyListing();
+        return notInSnapshotListing();
       }
       const { handle } = await openInside(target.root, target.components, "directory", hooks);
       const listingOptions = { readers, ...(options.maxEntries === undefined ? {} : { maxEntries: options.maxEntries }) };

@@ -20,6 +20,9 @@ Node's `fs.readdir` loads all names at once, ZFS returns them unsorted, and a co
 - A name that is not valid UTF-8 is shown with its bytes escaped and cannot be downloaded.
 - An entry that cannot be read (`EACCES`, `EIO`) shows an error badge; it never fails the listing.
 - A child dataset is shown as a folder in its parent.
+- Sort order: folders and datasets first, then by name with `Intl.Collator(undefined, {numeric: true, sensitivity: 'base'})`, ties broken by the raw name. A truncated listing keeps the disk's order.
+- Page 1 always reads the folder again. Later pages come from the browse session's cache of the last 4 listings, by view and path; a miss reads the folder again. A page past the end is empty.
+- A folder whose name isn't valid UTF-8 can't be opened, as its path can't be written in a request; its bytes are shown as `\xNN`.
 
 ## Consequences
 

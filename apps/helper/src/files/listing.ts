@@ -20,10 +20,12 @@ export interface ListingOptions {
   readonly readers?: EntryReaders;
 }
 
-export function emptyListing(): EntriesReply {
+/** The listing of a dataset that has no snapshot of the view's name (browse 0005). */
+export function notInSnapshotListing(): EntriesReply {
   return {
     batches: (async function* (): AsyncGenerator<FileEntry[]> {})(),
     truncated: () => false,
+    notInSnapshot: true,
   };
 }
 
@@ -73,5 +75,5 @@ export async function listDirectory(handle: FileHandle, signal: AbortSignal, opt
     }
   }
 
-  return { batches: batches(), truncated: () => truncated };
+  return { batches: batches(), truncated: () => truncated, notInSnapshot: false };
 }

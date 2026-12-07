@@ -49,6 +49,8 @@ export interface RsyncRunHandle {
 export interface FileListing extends AsyncIterable<FileEntry[]> {
   /** True when the directory had more entries than the helper sends. Valid after the iteration ended. */
   readonly truncated: boolean;
+  /** True when the view is a snapshot the path's dataset doesn't have. Valid after the iteration ended. */
+  readonly notInSnapshot: boolean;
 }
 
 export interface FileRead extends FileHeader {
@@ -129,6 +131,7 @@ export function createHelperClient(options: HelperClientOptions): HelperClient {
     attachRsync: (args, callOptions) => openRun("rsync.attach", args, callOptions),
     listFiles(args, callOptions) {
       let truncated = false;
+      let notInSnapshot = false;
       const batches = async function* (): AsyncGenerator<FileEntry[], void> {
         const connection = await open("files.list", args, callOptions);
         try {
@@ -137,6 +140,7 @@ export function createHelperClient(options: HelperClientOptions): HelperClient {
             if (line.type === "entries") yield line.entries;
             else if (line.type === "end" && "truncated" in line) {
               truncated = line.truncated;
+              notInSnapshot = line.notInSnapshot;
               return;
             } else throw protocolError(`Unexpected ${line.type} line in a listing.`);
           }
@@ -148,6 +152,9 @@ export function createHelperClient(options: HelperClientOptions): HelperClient {
         [Symbol.asyncIterator]: batches,
         get truncated() {
           return truncated;
+        },
+        get notInSnapshot() {
+          return notInSnapshot;
         },
       };
     },

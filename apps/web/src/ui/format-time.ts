@@ -4,7 +4,12 @@ function hostFormatIn(timeZone: string | undefined): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", ...(timeZone === undefined ? {} : { timeZone }) });
 }
 
+function clockFormatIn(timeZone: string | undefined): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-GB", { timeStyle: "short", ...(timeZone === undefined ? {} : { timeZone }) });
+}
+
 let hostFormat = hostFormatIn(undefined);
+let clockFormat = clockFormatIn(undefined);
 const utcFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "medium", timeZone: "UTC" });
 
 /**
@@ -14,8 +19,10 @@ const utcFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeSt
 export function setHostTimeZone(timeZone: string | null): void {
   try {
     hostFormat = hostFormatIn(timeZone ?? undefined);
+    clockFormat = clockFormatIn(timeZone ?? undefined);
   } catch {
     hostFormat = hostFormatIn(undefined);
+    clockFormat = clockFormatIn(undefined);
   }
 }
 
@@ -33,6 +40,11 @@ function format(formatter: Intl.DateTimeFormat, value: string | null | undefined
 /** A time in the host's time zone, for lists and details; an em dash when there is none. */
 export function formatTime(value: string | null | undefined): string {
   return format(hostFormat, value);
+}
+
+/** Only the time of day ("14:05") in the host's time zone, for a time within the next hours; an em dash when there is none. */
+export function formatClock(value: string | null | undefined): string {
+  return format(clockFormat, value);
 }
 
 /** A time in UTC, for the audit log; an em dash when there is none. */

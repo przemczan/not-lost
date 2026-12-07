@@ -510,10 +510,20 @@ describe("views", () => {
     expect(names.toSorted()).toEqual(["data", "old.txt"]);
     expect((await bytesOf(await handlers()["files.read"](inSnapshot("old.txt"), { signal }))).toString()).toBe("old");
     expect((await failureOf(handlers()["files.read"](inSnapshot("new.txt"), { signal }))).code).toBe("NotFound");
-    // tank/data has no .zfs/snapshot/<name> on disk.
-    expect(await collect(await handlers()["files.list"](inSnapshot("data"), { signal }))).toEqual([]);
+    // tank/data has no snapshot of that name.
+    const notInSnapshot = await handlers()["files.list"](inSnapshot("data"), { signal });
+    expect(notInSnapshot.notInSnapshot).toBe(true);
+    expect(await collect(notInSnapshot)).toEqual([]);
+    expect((await handlers()["files.list"](inSnapshot(""), { signal })).notInSnapshot).toBe(false);
     expect((await handlers()["files.stat"](inSnapshot("data"), { signal })).entry.kind).toBe("directory");
     expect((await failureOf(handlers()["files.read"](inSnapshot("data/x"), { signal }))).code).toBe("NotFound");
+  });
+
+  it("answers the host's error when a dataset has the snapshot but no snapshot directory, as with snapdir=disabled", async () => {
+    const { handlers } = fixture();
+    const failure = await failureOf(handlers()["files.list"](inSnapshot(""), { signal }));
+    expect(failure.code).toBe("CommandFailed");
+    expect(failure.message).toContain("ENOENT");
   });
 
   it("refuses an unknown snapshot name", async () => {

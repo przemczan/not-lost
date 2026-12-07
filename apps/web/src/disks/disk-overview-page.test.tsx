@@ -402,10 +402,14 @@ describe("Disk › Overview", () => {
     await waitFor(() => expect(calls.some((call) => call.url === "/api/disks/d1/wake")).toBe(true));
   });
 
-  it("shows the placeholder on Files when the disk is awake", async () => {
-    mockApi(serve(makeDisk({ state: awake })));
+  it("browses the files on Files when the disk is awake", async () => {
+    mockApi({
+      ...serve(makeDisk({ state: awake })),
+      "GET /api/disks/d1/files": () =>
+        Response.json({ view: {}, path: "", entries: [], page: 1, pageCount: 1, total: 0, truncated: false, notInSnapshot: false }),
+    });
     renderApp("/disks/d1/files");
-    expect(await screen.findByText("Files is not built yet")).toBeTruthy();
+    expect(await screen.findByText("This folder is empty")).toBeTruthy();
     expect(screen.queryByText("The disk is asleep")).toBeNull();
   });
 });

@@ -71,6 +71,17 @@ describe("Disks", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/disks/d1/snapshots"));
   });
 
+  it("opens Files from Browse files in the row menu", async () => {
+    mockApi({ ...base, "GET /api/disks": list(makeDisk()) });
+    const router = renderApp("/disks");
+    await screen.findByRole("table");
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Backup A" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Browse files" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/d1/files"));
+  });
+
   it("offers Add disk when there are no disks", async () => {
     mockApi({ ...base, "GET /api/disks": () => Response.json({ disks: [] }) });
     const router = renderApp("/disks");

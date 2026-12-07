@@ -15,7 +15,7 @@ import {
 } from "@notlost/design-system";
 import { useState, type ReactNode } from "react";
 import { DiskAsleepCard, errorCode, errorMessage, formatSize } from "../disks/index.ts";
-import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
+import { formatTime, MISSING_VALUE, PageError, PageLoading, RouterButtonLink } from "../ui/index.ts";
 import { EditRetentionDialog } from "./edit-retention-dialog.tsx";
 import { RemoveSnapshotsDialog } from "./remove-snapshots-dialog.tsx";
 import { formatRetention, isSelectable, kindLabels, snapshotCount, snapshotTitle } from "./snapshot-labels.ts";
@@ -36,6 +36,10 @@ interface ActionFailure {
   results: ActionResult[] | null;
   message: string | null;
 }
+
+/** Disk › Files in that snapshot. */
+const browsePath = (diskId: string, name: string) =>
+  `/disks/${encodeURIComponent(diskId)}/files?${new URLSearchParams({ snapshot: name }).toString()}`;
 
 type OpenDialog =
   { kind: "take" } | { kind: "remove"; names: string[] } | { kind: "retention" } | { kind: "unprotect"; snapshot: SnapshotSummary };
@@ -189,6 +193,9 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
       align: "right",
       render: (snapshot) => (
         <span className="inline-flex items-center gap-1">
+          <RouterButtonLink variant="secondary" size="sm" to={browsePath(disk.id, snapshot.name)} aria-label={`Browse ${snapshot.name}`}>
+            Browse
+          </RouterButtonLink>
           {snapshot.actions.includes("protect") && (
             <Button
               variant="secondary"

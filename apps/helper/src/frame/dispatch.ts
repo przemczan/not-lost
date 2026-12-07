@@ -26,7 +26,9 @@ const isManagedRun = (value: unknown): value is ManagedRun =>
   typeof field(value, "handle") === "string" && typeof field(value, "events") === "function" && field(value, "result") instanceof Promise;
 
 const isEntriesReply = (value: unknown): value is EntriesReply =>
-  typeof field(field(value, "batches"), Symbol.asyncIterator) === "function" && typeof field(value, "truncated") === "function";
+  typeof field(field(value, "batches"), Symbol.asyncIterator) === "function" &&
+  typeof field(value, "truncated") === "function" &&
+  typeof field(value, "notInSnapshot") === "boolean";
 
 const isFileReply = (value: unknown): value is FileReply =>
   typeof field(value, "header") === "object" && field(value, "body") instanceof Readable;
@@ -105,7 +107,7 @@ async function replyWithEntries(reply: EntriesReply, { socket, controller }: Dis
     await writeLine(socket, { type: "entries", entries });
   }
   ensureClientStillThere(controller);
-  await writeLine(socket, { type: "end", truncated: reply.truncated() });
+  await writeLine(socket, { type: "end", truncated: reply.truncated(), notInSnapshot: reply.notInSnapshot });
 }
 
 async function replyWithFile(reply: FileReply, { socket }: DispatchInput): Promise<void> {

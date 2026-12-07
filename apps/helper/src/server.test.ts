@@ -335,12 +335,13 @@ describe("streams", () => {
             yield [entry, entry];
           })(),
           truncated: () => true,
+          notInSnapshot: false,
         }),
       },
     );
     const reply = await request(socketPath, "files.list", { pool: "tank", view: "live", path: "" });
     expect(reply.map((line) => line["type"])).toEqual(["entries", "entries", "end"]);
-    expect(reply[2]).toEqual({ type: "end", truncated: true });
+    expect(reply[2]).toEqual({ type: "end", truncated: true, notInSnapshot: false });
   });
 
   it("sends a file header then the raw bytes, and ends the connection", async () => {

@@ -32,7 +32,7 @@ describe("reply lines", () => {
     logEvent: { type: "event", seq: 2, event: { type: "log", kind: "copied", text: "a.txt" } },
     runEnd: { type: "end", result: runResult },
     entries: { type: "entries", entries: [entry] },
-    entriesEnd: { type: "end", truncated: false },
+    entriesEnd: { type: "end", truncated: false, notInSnapshot: false },
     file: { type: "file", size: 10, range: { start: 2, length: 8 } },
   };
 

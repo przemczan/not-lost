@@ -1,0 +1,352 @@
+import type { DiskDetail, FileListingPage, SnapshotSummary } from "@notlost/contracts";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { installEventSource, makeDisk, mockApi, MockEventSource, noUnseen, renderApp, signedIn, type FetchCall } from "../../test/index.ts";
+import { formatClock, formatTime } from "../ui/index.ts";
+import { notDownloadableMessages } from "./browse-labels.ts";
+import { listingUrl, type BrowseLocation } from "./browse-queries.ts";
+import { makeEntry, makeFolder, makeListing, makeRunningRun } from "./test-helpers.ts";
+
+type Answers = Parameters<typeof mockApi>[0];
+
+const awake = { power: "awake", poolImported: true } as const;
+const awakeDisk = makeDisk({ state: awake });
+const LEASE_END = "2026-12-07T14:05:00.000Z";
+const browsingDisk = makeDisk({
+  state: { ...awake, leases: [{ id: "l1", kind: "browse", holderId: "b1", expiresAt: LEASE_END, keepAwake: true }] },
+});
+
+const snapshot: SnapshotSummary = {
+  name: "notlost-manual-20261206T090000Z",
+  label: "Before upgrade",
+  kind: "manual",
+  createdAt: "2026-12-06T09:00:00.000Z",
+  usedBytes: 1_000,
+  referencedBytes: 1_000,
+  protection: "none",
+  beingViewed: false,
+  actions: ["remove", "protect"],
+};
+
+const at = (location: Partial<BrowseLocation> = {}) => listingUrl("d1", { snapshot: undefined, path: "", page: 1, ...location });
+const json =
+  (body: unknown, status = 200) =>
+  () =>
+    Response.json(body, { status });
+const refusal = (code: string, status: number, message = `Refused: ${code}.`) => json({ code, message }, status);
+
+const rootEntries = [
+  makeFolder("Photos"),
+  makeFolder("projects", { type: "dataset" }),
+  makeEntry({ name: "latest", type: "symlink", sizeBytes: null, linkTarget: "Photos/2026", downloadable: false, reason: "symlink" }),
+  makeEntry({ name: "fifo", type: "special", sizeBytes: null, downloadable: false, reason: "special" }),
+  makeEntry({ name: "secret.txt", error: { code: "EACCES" }, sizeBytes: null, downloadable: false, reason: "unreadable" }),
+  makeEntry({ name: "caf�.txt", displayName: "caf\\xe9.txt", downloadable: false, reason: "not-utf8" }),
+  makeEntry({ name: "notes.txt" }),
+];
+
+function api(extra: Answers = {}, disk: DiskDetail = awakeDisk) {
+  return mockApi({
+    "GET /api/session": signedIn,
+    "GET /api/notices/summary": noUnseen,
+    "GET /api/disks/d1": json(disk),
+    "GET /api/disks/d1/snapshots": json({ snapshots: [snapshot] }),
+    "GET /api/disks/d1/queue": json({ running: null, queued: [] }),
+    [`GET ${at()}`]: json(makeListing(rootEntries)),
+    ...extra,
+  });
+}
+
+const listingCalls = (calls: FetchCall[]) => calls.filter((call) => call.method === "GET" && call.url.startsWith("/api/disks/d1/files?"));
+const rowOf = (text: string) => {
+  const row = screen.getByText(text).closest("tr");
+  if (row === null) throw new Error(`No row shows ${text}.`);
+  return within(row);
+};
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+/** The path's breadcrumbs, not the app's own in the top bar. */
+const crumbs = () => within(within(screen.getByRole("region", { name: "Files" })).getByRole("navigation", { name: "Breadcrumb" }));
+
+/** Page `number` of 3 of a large folder, with one file on it. */
+const largePage = (number: number): FileListingPage =>
+  makeListing([makeEntry({ name: `file-${number}.txt` })], { page: number, pageCount: 3, total: 1_200 });
+
+describe("Disk › Files", () => {
+  beforeEach(installEventSource);
+
+  it("lists the live view: names, types, sizes and times, with links, badges and escaped names", async () => {
+    const calls = api();
+    renderApp("/disks/d1/files");
+
+    const table = await screen.findByRole("table", { name: "Files" });
+    expect(listingCalls(calls).map((call) => call.url)).toEqual(["/api/disks/d1/files?path=&page=1"]);
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((cell) => cell.textContent),
+    ).toEqual(["Name", "Type", "Size", "Modified", "Download"]);
+    expect(button("View: Live")).toBeTruthy();
+    expect(crumbs().getByText("tank").getAttribute("aria-current")).toBe("page");
+
+    expect(rowOf("Photos").getByRole("link", { name: "Photos" }).getAttribute("href")).toBe("/disks/d1/files?path=Photos");
+    expect(rowOf("Photos").getByText("Folder")).toBeTruthy();
+    expect(rowOf("projects").getByRole("link", { name: "projects" })).toBeTruthy();
+    expect(rowOf("projects").getByText("Folder")).toBeTruthy();
+    expect(rowOf("latest").getByText("→ Photos/2026")).toBeTruthy();
+    expect(rowOf("latest").getByText("Symbolic link")).toBeTruthy();
+    expect(rowOf("fifo").getAllByText("Special file")).toHaveLength(2);
+    expect(rowOf("secret.txt").getByText("Unreadable: EACCES")).toBeTruthy();
+    expect(rowOf("caf\\xe9.txt").getByText("File")).toBeTruthy();
+
+    const notes = rowOf("notes.txt");
+    expect(notes.getByText("2.4 KB")).toBeTruthy();
+    expect(notes.getByText(formatTime("2026-12-01T09:30:00.000Z"))).toBeTruthy();
+    const download = notes.getByRole("link", { name: "Download notes.txt" });
+    expect(download.getAttribute("href")).toBe("/api/disks/d1/files/download?path=notes.txt");
+    expect(download.hasAttribute("download")).toBe(true);
+    // Folders open instead: they have no Download.
+    expect(rowOf("Photos").queryByRole("button", { name: /Download/ })).toBeNull();
+  });
+
+  it("disables Download on what can't be downloaded, and the tooltip says why", async () => {
+    api();
+    renderApp("/disks/d1/files");
+    await screen.findByRole("table", { name: "Files" });
+
+    const reasons = { latest: "symlink", fifo: "special", "secret.txt": "unreadable", "caf\\xe9.txt": "not-utf8" } as const;
+    for (const [name, reason] of Object.entries(reasons)) {
+      const disabled = button(`Download ${name}`);
+      expect(disabled.disabled).toBe(true);
+      const tooltip = document.getElementById(disabled.getAttribute("aria-describedby") ?? "");
+      expect(tooltip?.textContent).toBe(notDownloadableMessages[reason]);
+    }
+  });
+
+  it("keeps a name that isn't UTF-8 apart from a UTF-8 name spelled like its escape", async () => {
+    const reactErrors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    api({
+      [`GET ${at()}`]: json(
+        makeListing([
+          makeEntry({ name: "caf�.txt", displayName: "caf\\xe9.txt", downloadable: false, reason: "not-utf8" }),
+          makeEntry({ name: "caf\\xe9.txt" }),
+        ]),
+      ),
+    });
+    renderApp("/disks/d1/files");
+    await screen.findByRole("table", { name: "Files" });
+
+    expect(screen.getAllByText("caf\\xe9.txt")).toHaveLength(2);
+    expect(reactErrors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    reactErrors.mockRestore();
+  });
+
+  it("opens a folder, follows the breadcrumbs back, and Back works", async () => {
+    const calls = api({
+      [`GET ${at({ path: "Photos" })}`]: json(makeListing([makeFolder("2026")], { path: "Photos" })),
+      [`GET ${at({ path: "Photos/2026" })}`]: json(makeListing([makeEntry({ name: "beach.jpg" })], { path: "Photos/2026" })),
+    });
+    const router = renderApp("/disks/d1/files");
+    await screen.findByRole("table", { name: "Files" });
+
+    fireEvent.click(screen.getByRole("link", { name: "Photos" }));
+    fireEvent.click(await screen.findByRole("link", { name: "2026" }));
+    await screen.findByText("beach.jpg");
+    expect(router.state.location.search).toBe("?path=Photos%2F2026");
+    expect(listingCalls(calls).at(-1)?.url).toBe("/api/disks/d1/files?path=Photos%2F2026&page=1");
+    expect(crumbs().getByText("2026").getAttribute("aria-current")).toBe("page");
+    expect(crumbs().getByRole("link", { name: "Photos" }).getAttribute("href")).toBe("/disks/d1/files?path=Photos");
+    // Downloads inside a folder carry its path.
+    expect(screen.getByRole("link", { name: "Download beach.jpg" }).getAttribute("href")).toBe(
+      "/api/disks/d1/files/download?path=Photos%2F2026%2Fbeach.jpg",
+    );
+
+    fireEvent.click(crumbs().getByRole("link", { name: "tank" }));
+    await screen.findByText("notes.txt");
+    expect(router.state.location.search).toBe("");
+
+    await act(() => router.navigate(-1));
+    expect(await screen.findByText("beach.jpg")).toBeTruthy();
+  });
+
+  it("switches to a snapshot from the View menu, then back to live", async () => {
+    const inSnapshot = at({ snapshot: snapshot.name });
+    const calls = api({
+      [`GET ${inSnapshot}`]: json(makeListing([makeEntry({ name: "old.txt" })], { view: { snapshot: snapshot.name } })),
+    });
+    const router = renderApp("/disks/d1/files");
+    await screen.findByRole("table", { name: "Files" });
+
+    fireEvent.click(button("View: Live"));
+    const item = screen.getByRole("menuitem", { name: `${formatTime(snapshot.createdAt)} · Before upgrade · ${snapshot.name}` });
+    fireEvent.click(item);
+
+    expect(await screen.findByText("old.txt")).toBeTruthy();
+    expect(router.state.location.search).toBe(`?snapshot=${snapshot.name}`);
+    expect(listingCalls(calls).at(-1)?.url).toBe(`/api/disks/d1/files?snapshot=${snapshot.name}&path=&page=1`);
+    expect(button("View: Before upgrade")).toBeTruthy();
+    const strip = screen.getByText("Snapshot view").closest<HTMLElement>("[role=status]");
+    expect(strip?.textContent).toContain(snapshot.name);
+    expect(screen.getByRole("link", { name: "Download old.txt" }).getAttribute("href")).toBe(
+      `/api/disks/d1/files/download?snapshot=${snapshot.name}&path=old.txt`,
+    );
+
+    fireEvent.click(button("Back to live"));
+    expect(await screen.findByText("notes.txt")).toBeTruthy();
+    expect(router.state.location.search).toBe("");
+    expect(screen.queryByText("Snapshot view")).toBeNull();
+  });
+
+  it("says when the folder's dataset has no such snapshot", async () => {
+    api({ [`GET ${at({ snapshot: snapshot.name })}`]: json(makeListing([], { notInSnapshot: true })) });
+    const router = renderApp(`/disks/d1/files?snapshot=${snapshot.name}`);
+
+    expect(await screen.findByText("Not in this snapshot")).toBeTruthy();
+    expect(screen.queryByText("This folder is empty")).toBeNull();
+    fireEvent.click(within(screen.getByRole("region", { name: "Files" })).getByRole("button", { name: "Back to live" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+  });
+
+  it("shows the host's error with Back to live when snapshots can't be opened", async () => {
+    const message = "cannot open '.zfs': snapdir is hidden";
+    api({ [`GET ${at({ snapshot: snapshot.name })}`]: refusal("host-error", 502, message) });
+    const router = renderApp(`/disks/d1/files?snapshot=${snapshot.name}`);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Couldn't open the snapshot");
+    expect(alert.textContent).toContain(message);
+    fireEvent.click(within(alert).getByRole("button", { name: "Back to live" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(await screen.findByText("notes.txt")).toBeTruthy();
+  });
+
+  it("offers Wake disk while the disk is asleep, without listing or waking it", async () => {
+    const calls = api({ "POST /api/disks/d1/wake": () => new Response(null, { status: 202 }) }, makeDisk());
+    renderApp("/disks/d1/files");
+
+    expect(await screen.findByText("The disk is asleep")).toBeTruthy();
+    expect(screen.getByText("Wake Backup A to browse its files.")).toBeTruthy();
+    expect(listingCalls(calls)).toHaveLength(0);
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+    fireEvent.click(button("Wake disk"));
+    await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.url === "/api/disks/d1/wake")).toBe(true));
+  });
+
+  it("shows the asleep card when the listing answers asleep, and lists once the disk is awake", async () => {
+    let answer = refusal("asleep", 409);
+    api({ [`GET ${at()}`]: () => answer() });
+    renderApp("/disks/d1/files");
+
+    expect(await screen.findByText("The disk is asleep")).toBeTruthy();
+    answer = json(makeListing(rootEntries));
+    act(() =>
+      MockEventSource.at("/api/disks/events").emit("disk.state", { type: "disk.state", disk: makeDisk({ state: { power: "waking" } }) }),
+    );
+    expect(await screen.findByText("Waking the disk…")).toBeTruthy();
+    act(() => MockEventSource.at("/api/disks/events").emit("disk.state", { type: "disk.state", disk: awakeDisk }));
+    expect(await screen.findByText("notes.txt")).toBeTruthy();
+  });
+
+  it("says the disk is waking", async () => {
+    const calls = api({}, makeDisk({ state: { power: "waking" } }));
+    renderApp("/disks/d1/files");
+    expect(await screen.findByText("Waking the disk…")).toBeTruthy();
+    expect(listingCalls(calls)).toHaveLength(0);
+  });
+
+  it("says files may change while a run copies, with View run", async () => {
+    api({ "GET /api/disks/d1/queue": json({ running: makeRunningRun(), queued: [] }) });
+    renderApp("/disks/d1/files");
+
+    expect(await screen.findByText("A run is in progress")).toBeTruthy();
+    expect(screen.getByText(/files may change while the run copies/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "View run" }).getAttribute("href")).toBe("/runs/r1");
+  });
+
+  it("shows until when the session keeps the disk awake, and End browsing ends it", async () => {
+    const calls = api({ "DELETE /api/disks/d1/browse-session": () => new Response(null, { status: 204 }) }, browsingDisk);
+    renderApp("/disks/d1/files");
+    await screen.findByRole("table", { name: "Files" });
+
+    expect(screen.getByText(`Keeps the disk awake until ${formatClock(LEASE_END)}.`)).toBeTruthy();
+    fireEvent.click(button("End browsing"));
+
+    expect(await screen.findByText("Browsing ended")).toBeTruthy();
+    const ended = calls.filter((call) => call.method === "DELETE");
+    expect(ended.map((call) => call.url)).toEqual(["/api/disks/d1/browse-session"]);
+    expect(ended[0]?.headers.get("X-NotLost-Request")).toBe("1");
+    const listed = listingCalls(calls).length;
+
+    fireEvent.click(button("Browse again"));
+    expect(await screen.findByText("notes.txt")).toBeTruthy();
+    expect(listingCalls(calls)).toHaveLength(listed + 1);
+  });
+
+  it("shows the session ended state when a listing answers session-ended", async () => {
+    let answer = refusal("session-ended", 409);
+    const calls = api({ [`GET ${at()}`]: () => answer() });
+    renderApp("/disks/d1/files");
+
+    expect(await screen.findByText("Browsing ended")).toBeTruthy();
+    answer = json(makeListing(rootEntries));
+    fireEvent.click(button("Browse again"));
+    expect(await screen.findByText("notes.txt")).toBeTruthy();
+    expect(listingCalls(calls)).toHaveLength(2);
+  });
+
+  it("says when a folder is over the listing limit", async () => {
+    api({ [`GET ${at()}`]: json(makeListing(rootEntries, { truncated: true, total: 50_000, pageCount: 100 })) });
+    renderApp("/disks/d1/files");
+
+    expect(await screen.findByText("Over the listing limit")).toBeTruthy();
+    expect(screen.getByText(/the first 50,000 are shown, unsorted/)).toBeTruthy();
+  });
+
+  it("says when a folder is empty", async () => {
+    api({ [`GET ${at()}`]: json(makeListing([])) });
+    renderApp("/disks/d1/files");
+    expect(await screen.findByText("This folder is empty")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Files" })).toBeNull();
+  });
+
+  it("says a locked disk isn't browsable", async () => {
+    api({ [`GET ${at()}`]: refusal("locked", 409) });
+    renderApp("/disks/d1/files");
+    expect(await screen.findByText("The disk is locked")).toBeTruthy();
+    expect(screen.getByText(/locked, not browsable/)).toBeTruthy();
+  });
+
+  it("shows the loading state while the folder loads", async () => {
+    api({ [`GET ${at()}`]: () => new Promise<Response>(() => undefined) });
+    renderApp("/disks/d1/files");
+    expect(await screen.findByText("Loading files…")).toBeTruthy();
+  });
+
+  it("shows an error with Try again", async () => {
+    let answer = refusal("timed-out", 504, "The disk didn't answer in time.");
+    const calls = api({ [`GET ${at()}`]: () => answer() });
+    renderApp("/disks/d1/files");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Couldn't load the files");
+    expect(alert.textContent).toContain("The disk didn't answer in time.");
+    answer = json(makeListing(rootEntries));
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("notes.txt")).toBeTruthy();
+    expect(listingCalls(calls)).toHaveLength(2);
+  });
+
+  it("pages through a large folder", async () => {
+    const calls = api({ [`GET ${at()}`]: json(largePage(1)), [`GET ${at({ page: 2 })}`]: json(largePage(2)) });
+    const router = renderApp("/disks/d1/files");
+
+    await screen.findByText("file-1.txt");
+    expect(screen.getByText("1,200 entries · Page 1 of 3")).toBeTruthy();
+    expect(button("Previous").disabled).toBe(true);
+    fireEvent.click(button("Next"));
+
+    expect(await screen.findByText("file-2.txt")).toBeTruthy();
+    expect(router.state.location.search).toBe("?page=2");
+    expect(listingCalls(calls).at(-1)?.url).toBe("/api/disks/d1/files?path=&page=2");
+    expect(button("Previous").disabled).toBe(false);
+  });
+});

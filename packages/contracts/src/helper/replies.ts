@@ -26,8 +26,11 @@ export const runLineSchema = z.strictObject({ type: z.literal("run"), handle: z.
 export const eventLineSchema = z.strictObject({ type: z.literal("event"), seq: z.number().int().positive(), event: rsyncEventSchema });
 export const runEndLineSchema = z.strictObject({ type: z.literal("end"), result: rsyncRunResultSchema });
 export const entriesLineSchema = z.strictObject({ type: z.literal("entries"), entries: z.array(fileEntrySchema) });
-/** `truncated` is true when the directory had more than the 50,000 entries the helper sends. */
-export const entriesEndLineSchema = z.strictObject({ type: z.literal("end"), truncated: z.boolean() });
+/**
+ * `truncated` is true when the directory had more than the 50,000 entries the helper sends. `notInSnapshot` is true when
+ * the view is a snapshot the dataset holding the path doesn't have (browse 0005): there are no entries then.
+ */
+export const entriesEndLineSchema = z.strictObject({ type: z.literal("end"), truncated: z.boolean(), notInSnapshot: z.boolean() });
 export const fileLineSchema = z.strictObject({ type: z.literal("file"), ...fileHeaderSchema.shape });
 
 export const replyLineSchema = z.union([

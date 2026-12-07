@@ -16,6 +16,7 @@ import {
   type SessionsService,
   type SignInService,
 } from "./modules/auth/index.ts";
+import { createBrowseService, registerBrowseRoutes, type BrowseService } from "./modules/browse/index.ts";
 import { registerDiskRoutes } from "./modules/disks/routes.ts";
 import { createDiskDevices, type DiskDevices, type DiskTimings } from "./modules/disks/index.ts";
 import { NoticeRegistry, registerNoticesRoute } from "./modules/notices/notice-registry.ts";
@@ -55,13 +56,14 @@ export interface ServerOptions {
   readonly runEventsHeartbeatMs?: number;
   /** The IANA time zone schedules use. Default: the host's, read here once, so a change applies at the next start. */
   readonly timeZone?: string;
-  /** The scheduler's timers; tests pass their own. */
+  /** The timers of the scheduler and of Browse; tests pass their own. */
   readonly timers?: Timers;
 }
 
 /** What routes and later features use; `audit.record(...)` writes an audit entry. */
 export interface Services {
   readonly audit: AuditLog;
+  readonly browse: BrowseService;
   readonly disks: DiskDevices;
   readonly notices: NoticeRegistry;
   readonly schedules: ScheduleService;
@@ -118,6 +120,12 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     app.addHook("onClose", () => sync.close());
     // Registers the after-run snapshot and prune on the run engine.
     const snapshots = createSnapshotService({ database, helper, disks, audit, clock, runs: sync.runs });
+    // Reports the snapshots open in Browse to the snapshots service, so they are not removed meanwhile.
+    const browse = createBrowseService({ helper, disks, snapshots, ...(options.timers === undefined ? {} : { timers: options.timers }) });
+    // After the disks' hook, so it runs before it: open downloads abort while the leases still exist.
+    app.addHook("onClose", () => {
+      browse.close();
+    });
     const scheduler = startScheduler({
       sync,
       jobs: sync.jobs,
@@ -128,7 +136,7 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     });
     // After the sync's hook, so it runs before it: no scheduled run starts while the workers stop.
     app.addHook("onClose", () => scheduler.stop());
-    const services: Services = { audit, disks, notices, schedules, scheduler, sessions, signIn, snapshots, sync };
+    const services: Services = { audit, browse, disks, notices, schedules, scheduler, sessions, signIn, snapshots, sync };
     app.decorate("services", services);
     registerApiGuard(app, sessions);
     registerHealthRoute(app);
@@ -146,6 +154,7 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
       ...(options.runEventsHeartbeatMs === undefined ? {} : { heartbeatMs: options.runEventsHeartbeatMs }),
     });
     registerSnapshotRoutes(app, services.snapshots);
+    registerBrowseRoutes(app, services.browse);
     await registerWebAndNotFound(app, options.webRoot);
     return app;
   } catch (error) {
