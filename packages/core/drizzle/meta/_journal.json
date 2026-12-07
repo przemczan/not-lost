@@ -64,6 +64,13 @@
       "when": 1796670169782,
       "tag": "0008_per_dataset_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796679631262,
+      "tag": "0009_spin_down_on_sleep",
+      "breakpoints": true
     }
   ]
 }

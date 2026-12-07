@@ -99,6 +99,7 @@ export function toDetail(disk: DiskRow, state: DiskState): DiskDetail {
     usbPort: disk.usbPort,
     sizeBytes: disk.sizeBytes,
     sleepWhenIdle: disk.sleepWhenIdle,
+    spinDownOnSleep: disk.spinDownOnSleep,
     lastWokenAt: disk.lastWokenAt,
   };
 }

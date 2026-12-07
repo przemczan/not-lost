@@ -146,6 +146,8 @@ export const helperOperations = {
   "usb.status": operation("unary", false, busId, z.strictObject({ status: z.enum(["bound", "unbound", "absent"]) })),
   "usb.bind": operation("unary", true, busId, nothing),
   "usb.unbind": operation("unary", true, busId, nothing),
+  /** Takes a bus ID, never a device path: the helper finds the device's own block devices itself (helper spec, usb.spinDown). */
+  "usb.spinDown": operation("unary", true, busId, nothing),
 
   "zpool.listImportable": operation("unary", false, noArguments, z.strictObject({ pools: z.array(importablePoolSchema) })),
   "zpool.listImported": operation("unary", false, noArguments, z.strictObject({ pools: z.array(importedPoolSchema) })),

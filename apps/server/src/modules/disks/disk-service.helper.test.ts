@@ -63,6 +63,8 @@ describe("the disks service on a real helper", () => {
     await disks.sleep("d1");
     expect(disks.state("d1").power).toBe("asleep");
     expect(await helper.fakes.usb.status("2-1")).toBe("unbound");
+    expect(helper.fakes.usb.spunDown).toEqual(["sdb"]);
+    expect(disks.state("d1").problem).toBeNull();
   });
 
   it("reports helper-unavailable when the helper goes away", async () => {

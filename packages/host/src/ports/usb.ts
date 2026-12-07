@@ -18,6 +18,9 @@ export interface UsbDisk {
   readonly fingerprint: string;
 }
 
+/** A whole disk's kernel name, such as `sdb`: never a path, a partition or another kind of device. */
+export const KERNEL_DISK_NAME = /^sd[a-z]+$/;
+
 export function usbFingerprint(vendor: string, product: string, serial: string): string {
   return `${vendor}:${product}:${serial}`;
 }
@@ -30,4 +33,9 @@ export interface UsbPort {
   bind(busId: string): Promise<void>;
   /** Idempotent. Throws `UsbDeviceAbsent`, or `UsbStateNotReached` when the device is still bound afterwards. */
   unbind(busId: string): Promise<void>;
+  /**
+   * Sends one disk the ATA standby command, which stops its platters. `blockDevice` is a kernel name from `listDisks`,
+   * such as `sdb`. Throws `InvalidBlockDevice` for any other name, before anything is run.
+   */
+  spinDown(blockDevice: string): Promise<void>;
 }

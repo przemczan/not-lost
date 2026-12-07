@@ -65,6 +65,7 @@ export const disks = sqliteTable(
     poolName: text("pool_name"),
     poolGuid: text("pool_guid"),
     sleepWhenIdle: integer("sleep_when_idle", { mode: "boolean" }).notNull().default(true),
+    spinDownOnSleep: integer("spin_down_on_sleep", { mode: "boolean" }).notNull().default(true),
     lastWokenAt: text("last_woken_at"),
     problemCode: text("problem_code"),
     problemMessage: text("problem_message"),

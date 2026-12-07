@@ -1,0 +1,1 @@
+ALTER TABLE `disks` ADD `spin_down_on_sleep` integer DEFAULT true NOT NULL;

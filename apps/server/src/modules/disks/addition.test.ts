@@ -56,6 +56,7 @@ describe("adding a disk", () => {
       poolName: "tank",
       poolGuid: "4242",
       sleepWhenIdle: true,
+      spinDownOnSleep: true,
     });
     expect(await h.usb.status(device.busId)).toBe("unbound");
     expect(changed).toContain(diskId);

@@ -32,6 +32,7 @@ export function makeDisk(overrides: Partial<Omit<DiskDetail, "state">> & { state
     usbPort: "2-1",
     sizeBytes: 2_000_000_000_000,
     sleepWhenIdle: true,
+    spinDownOnSleep: true,
     lastWokenAt: "2026-12-06T08:00:00.000Z",
     ...rest,
     state: diskState({ diskId: id, ...state }),

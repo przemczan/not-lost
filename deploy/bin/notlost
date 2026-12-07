@@ -121,7 +121,7 @@ Commands:
   status                         Version in use, service, helper, timer and health state, master key,
                                  newest backup, host tools and the server's own report. Exits 1 on a
                                  problem.
-  setup                          Installs the missing rsync and cifs-utils, puts owners and modes back,
+  setup                          Installs the missing rsync, cifs-utils and hdparm, puts owners and modes back,
                                  creates the service user, enables the units, then runs doctor.
                                  Never installs ZFS and never touches the master key.
   doctor                         The checks setup makes (host tools, ZFS, owners and modes, service
@@ -335,6 +335,7 @@ doctor() {
 missing_packages() {
   check_rsync >/dev/null || printf 'rsync\n'
   check_mount_cifs >/dev/null || printf 'cifs-utils\n'
+  check_hdparm >/dev/null || printf 'hdparm\n'
   return 0
 }
 

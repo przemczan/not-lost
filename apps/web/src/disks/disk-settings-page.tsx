@@ -1,4 +1,4 @@
-import type { DiskDetail } from "@notlost/contracts";
+import type { DiskDetail, UpdateDiskBody } from "@notlost/contracts";
 import { Alert, Button, Card, DescriptionList, Input, Switch } from "@notlost/design-system";
 import { useState } from "react";
 import { RetentionSummary } from "../snapshots/index.ts";
@@ -12,9 +12,10 @@ const LABEL_MISSING = "Enter a label.";
 function SettingsForm({ disk }: { readonly disk: DiskDetail }) {
   const [label, setLabel] = useState(disk.label);
   const [sleepWhenIdle, setSleepWhenIdle] = useState(disk.sleepWhenIdle);
+  const [spinDownOnSleep, setSpinDownOnSleep] = useState(disk.spinDownOnSleep);
   const [labelError, setLabelError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const save = useDiskWrite((body: { label: string; sleepWhenIdle: boolean }) => ({ method: "PATCH", url: diskUrl(disk.id), body }));
+  const save = useDiskWrite((body: Required<UpdateDiskBody>) => ({ method: "PATCH", url: diskUrl(disk.id), body }));
 
   const submit = () => {
     const trimmed = label.trim();
@@ -25,7 +26,7 @@ function SettingsForm({ disk }: { readonly disk: DiskDetail }) {
     }
     setLabelError(null);
     save.mutate(
-      { label: trimmed, sleepWhenIdle },
+      { label: trimmed, sleepWhenIdle, spinDownOnSleep },
       {
         onSuccess: () => {
           setLabel(trimmed);
@@ -73,6 +74,15 @@ function SettingsForm({ disk }: { readonly disk: DiskDetail }) {
           setSaved(false);
         }}
       />
+      <Switch
+        label="Spin the disk down when it sleeps"
+        description="Stops the platters before the disk is powered down. Turn off for a disk that doesn't accept the standby command."
+        checked={spinDownOnSleep}
+        onChange={(checked) => {
+          setSpinDownOnSleep(checked);
+          setSaved(false);
+        }}
+      />
       {otherError && (
         <Alert tone="danger" title="Couldn't save the changes">
           {errorMessage(save.error)}
@@ -92,7 +102,7 @@ function SettingsForm({ disk }: { readonly disk: DiskDetail }) {
   );
 }
 
-/** `/disks/:diskId/settings`: the disk's label and sleep setting, and the identity NotLost recognises it by. */
+/** `/disks/:diskId/settings`: the disk's label and sleep settings, and the identity NotLost recognises it by. */
 export function DiskSettingsPage() {
   const disk = useDisk();
   return (

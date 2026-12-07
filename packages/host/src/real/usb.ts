@@ -1,9 +1,12 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { UsbDeviceAbsent, UsbStateNotReached } from "../errors.ts";
-import { usbFingerprint, type UsbDisk, type UsbPort, type UsbStatus } from "../ports/usb.ts";
+import { InvalidBlockDevice, UsbDeviceAbsent, UsbStateNotReached } from "../errors.ts";
+import { KERNEL_DISK_NAME, usbFingerprint, type UsbDisk, type UsbPort, type UsbStatus } from "../ports/usb.ts";
+import { runChecked, type CommandRunner } from "./runner.ts";
+import { SPIN_DOWN_TIMEOUT_MS } from "./timeouts.ts";
 
 export interface RealUsbPortOptions {
+  readonly runner: CommandRunner;
   /** The sysfs mount. Tests point it at a temporary tree. */
   readonly sysfsRoot?: string;
 }
@@ -65,8 +68,10 @@ export class RealUsbPort implements UsbPort {
   private readonly devicesDirectory: string;
   private readonly driverDirectory: string;
   private readonly blockDirectory: string;
+  private readonly runner: CommandRunner;
 
-  constructor({ sysfsRoot = "/sys" }: RealUsbPortOptions = {}) {
+  constructor({ runner, sysfsRoot = "/sys" }: RealUsbPortOptions) {
+    this.runner = runner;
     this.blockDirectory = path.join(sysfsRoot, "block");
     this.devicesDirectory = path.join(sysfsRoot, "bus/usb/devices");
     this.driverDirectory = path.join(sysfsRoot, "bus/usb/drivers/usb");
@@ -115,6 +120,11 @@ export class RealUsbPort implements UsbPort {
 
   unbind(busId: string): Promise<void> {
     return this.change(busId, "unbound", "unbind");
+  }
+
+  async spinDown(blockDevice: string): Promise<void> {
+    if (!KERNEL_DISK_NAME.test(blockDevice)) throw new InvalidBlockDevice(blockDevice);
+    await runChecked(this.runner, ["hdparm", "-y", `/dev/${blockDevice}`], { timeoutMs: SPIN_DOWN_TIMEOUT_MS });
   }
 
   private async change(busId: string, target: "bound" | "unbound", action: "bind" | "unbind"): Promise<void> {

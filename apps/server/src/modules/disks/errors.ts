@@ -10,6 +10,7 @@ const persistedCodes: ReadonlySet<string> = new Set<DiskProblemCode>([
   "locked",
   "failed",
   "not-found",
+  "may-be-spinning",
 ]);
 
 export function isPersistedProblem(code: string): code is DiskProblemCode {

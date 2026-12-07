@@ -139,8 +139,10 @@ describe("notlost setup", () => {
 
   it("only warns about ZFS, never installs it, and ends with doctor's exit code", () => {
     const host = installedHost();
-    const ran = notlost(host, "setup", { env: { FAKE_NO_ZFS: "1", FAKE_NO_CIFS: "1" } });
-    expect(ran.calls.filter((call) => call.startsWith("apt-get"))).toEqual(["apt-get install -y -q --no-install-recommends cifs-utils"]);
+    const ran = notlost(host, "setup", { env: { FAKE_NO_ZFS: "1", FAKE_NO_CIFS: "1", FAKE_NO_HDPARM: "1" } });
+    expect(ran.calls.filter((call) => call.startsWith("apt-get"))).toEqual([
+      "apt-get install -y -q --no-install-recommends cifs-utils hdparm",
+    ]);
     expect(ran.calls.join("\n")).not.toMatch(/zfs/i);
     expect(ran.stderr).toContain("setup does not install it");
     expect(ran.status).toBe(1);

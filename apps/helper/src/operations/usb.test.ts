@@ -133,3 +133,45 @@ describe("usb.unbind", () => {
     await first;
   });
 });
+
+describe("usb.spinDown", () => {
+  beforeEach(() => {
+    host.fakes.usb.addDevice({ busId: "2-4", vendor: "1111", product: "2222", serial: "S", bound: true, blockDevices: ["sdx"] });
+  });
+
+  it("refuses an unlisted device", async () => {
+    expect(await codeOf(handlers()["usb.spinDown"]({ busId: "9-9" }, call))).toBe("NotFound");
+    expect(host.fakes.usb.spunDown).toEqual([]);
+  });
+
+  it("refuses a listed device that is not a known disk", async () => {
+    expect(await codeOf(handlers()["usb.spinDown"]({ busId: "2-4" }, call))).toBe("NotAllowed");
+    expect(host.fakes.usb.spunDown).toEqual([]);
+  });
+
+  it("spins down the block device its own USB lookup found", async () => {
+    host.seedDisk({ vendor: "1111", product: "2222", serial: "S" });
+    expect(await handlers()["usb.spinDown"]({ busId: "2-4" }, call)).toEqual({});
+    expect(host.fakes.usb.spunDown).toEqual(["sdx"]);
+  });
+
+  it("refuses with Busy while a pool on the device is still imported", async () => {
+    host.seedDisk({ vendor: "1111", product: "2222", serial: "S" });
+    host.fakes.zfs.addPool({ name: "tank", guid: "444", imported: true, devices: ["sdx"] });
+    expect(await codeOf(handlers()["usb.spinDown"]({ busId: "2-4" }, call))).toBe("Busy");
+    expect(host.fakes.usb.spunDown).toEqual([]);
+  });
+
+  it("fails with NotFound when the device has no block device", async () => {
+    host.fakes.usb.addDevice({ busId: "2-5", vendor: "3333", product: "4444", serial: "T", bound: true, blockDevices: [] });
+    host.seedDisk({ vendor: "3333", product: "4444", serial: "T" });
+    expect(await codeOf(handlers()["usb.spinDown"]({ busId: "2-5" }, call))).toBe("NotFound");
+  });
+
+  it("takes only a bus id, never a device path", () => {
+    expect(helperOperations["usb.spinDown"].arguments.safeParse({ busId: "2-4" }).success).toBe(true);
+    for (const args of [{ busId: "/dev/sdb" }, { busId: "2-4", blockDevice: "sdb" }, { blockDevice: "sdb" }]) {
+      expect(helperOperations["usb.spinDown"].arguments.safeParse(args).success).toBe(false);
+    }
+  });
+});

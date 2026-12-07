@@ -216,6 +216,7 @@ class DiskService implements DiskDevices {
       {
         ...(label === undefined ? {} : { label }),
         ...(changes.sleepWhenIdle === undefined ? {} : { sleepWhenIdle: changes.sleepWhenIdle }),
+        ...(changes.spinDownOnSleep === undefined ? {} : { spinDownOnSleep: changes.spinDownOnSleep }),
       },
       this.#clock().toISOString(),
     );
@@ -403,8 +404,12 @@ class DiskService implements DiskDevices {
       this.#setProgress(diskId, { kind: "going-to-sleep", step: sleepStep });
     };
     try {
-      await performSleep({ ...this.#env, step }, disk);
-      clearProblem(this.#database.db, diskId);
+      const { spinDownFailure } = await performSleep({ ...this.#env, step }, disk);
+      if (spinDownFailure === null) clearProblem(this.#database.db, diskId);
+      else {
+        const message = `The disk is asleep but may still be spinning: ${spinDownFailure}`;
+        setProblem(this.#database.db, diskId, { code: "may-be-spinning", message, at: this.#clock().toISOString() });
+      }
     } catch (error) {
       const failure = toDiskError(error);
       if (isPersistedProblem(failure.code)) {

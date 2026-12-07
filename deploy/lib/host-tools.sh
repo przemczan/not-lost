@@ -1,7 +1,7 @@
 #!/bin/bash
 # The host tools NotLost uses (docs/platform/decisions/0006-layout-backups-and-host-tools.md): each
 # check prints one line, `ok|missing|old <tool> <detail>`, and succeeds only for `ok`. The installer
-# warns on what it prints and installs `rsync` and `cifs-utils`; it never installs or upgrades ZFS.
+# warns on what it prints and installs `rsync`, `cifs-utils` and `hdparm`; it never installs or upgrades ZFS.
 # `notlost setup` and `notlost doctor` source this file too.
 #
 # Sourced, never run: it sets no shell options of its own.
@@ -62,11 +62,20 @@ check_mount_cifs() {
   printf 'ok mount.cifs %s\n' "$(command -v mount.cifs)"
 }
 
+check_hdparm() {
+  if ! command -v hdparm >/dev/null; then
+    printf 'missing hdparm not installed (spins a disk down before it sleeps)\n'
+    return 1
+  fi
+  printf 'ok hdparm %s\n' "$(command -v hdparm)"
+}
+
 # Prints every check's line; fails when any check does.
 check_host_tools() {
   local status=0
   check_zfs || status=1
   check_rsync || status=1
   check_mount_cifs || status=1
+  check_hdparm || status=1
   return "$status"
 }

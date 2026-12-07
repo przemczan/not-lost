@@ -171,6 +171,12 @@ function Problem({ disk, wake }: { readonly disk: DiskDetail; readonly wake: Wak
       );
     case "which-disk":
       return <WhichDisk disk={disk} />;
+    case "may-be-spinning":
+      return (
+        <Alert tone="warning" title="The disk may still be spinning">
+          {problem.message} If this keeps happening, turn off "Spin the disk down when it sleeps" in the disk's settings.
+        </Alert>
+      );
     case "locked":
       return (
         <Alert tone="info" title="This disk is encrypted">

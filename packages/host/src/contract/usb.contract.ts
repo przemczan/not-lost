@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { UsbDeviceAbsent } from "../errors.ts";
+import { InvalidBlockDevice, UsbDeviceAbsent } from "../errors.ts";
 import type { UsbPort } from "../ports/usb.ts";
 
 export interface UsbHarnessDevice {
@@ -86,6 +86,17 @@ export function describeUsbContract(name: string, makeHarness: () => Promise<Usb
     it("refuses to bind or unbind a device that is absent", async () => {
       await expect(harness.port.bind("2-9")).rejects.toBeInstanceOf(UsbDeviceAbsent);
       await expect(harness.port.unbind("2-9")).rejects.toBeInstanceOf(UsbDeviceAbsent);
+    });
+
+    it("spins a disk down by its kernel name", async () => {
+      await harness.addDevice({ busId: "2-1", vendor: "0bc2", product: "2344", bound: true, blockDevices: ["sdb"] });
+      await expect(harness.port.spinDown("sdb")).resolves.toBeUndefined();
+    });
+
+    it("refuses to spin down a path or anything but a whole disk's kernel name", async () => {
+      for (const blockDevice of ["/dev/sdb", "sdb1", "../sdb", "usb2"]) {
+        await expect(harness.port.spinDown(blockDevice)).rejects.toBeInstanceOf(InvalidBlockDevice);
+      }
     });
 
     it("binds and unbinds, and leaves the state alone when it already matches", async ({ skip }) => {

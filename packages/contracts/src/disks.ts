@@ -22,7 +22,7 @@ export const wakeStepSchema = z.enum(["finding", "powering-on", "waiting-for-poo
 
 export type WakeStep = z.infer<typeof wakeStepSchema>;
 
-export const sleepStepSchema = z.enum(["unmounting", "exporting", "powering-down"]);
+export const sleepStepSchema = z.enum(["unmounting", "exporting", "spinning-down", "powering-down"]);
 
 export type SleepStep = z.infer<typeof sleepStepSchema>;
 
@@ -48,6 +48,7 @@ export const diskProblemCodes = [
   "locked",
   "helper-unavailable",
   "failed",
+  "may-be-spinning",
 ] as const;
 
 export const diskProblemCodeSchema = z.enum(diskProblemCodes);
@@ -135,6 +136,8 @@ export const diskDetailSchema = diskSummarySchema.extend({
   usbPort: z.string(),
   sizeBytes: z.number().nullable(),
   sleepWhenIdle: z.boolean(),
+  /** Whether sleep sends the disk a standby command before it is powered down (devices 0002). */
+  spinDownOnSleep: z.boolean(),
   /** ISO UTC. */
   lastWokenAt: z.iso.datetime().nullable(),
 });
@@ -156,6 +159,7 @@ export const getDiskRoute = { method: "GET", path: "/api/disks/:diskId", respons
 export const updateDiskBodySchema = z.strictObject({
   label: z.string().optional(),
   sleepWhenIdle: z.boolean().optional(),
+  spinDownOnSleep: z.boolean().optional(),
 });
 
 export type UpdateDiskBody = z.infer<typeof updateDiskBodySchema>;

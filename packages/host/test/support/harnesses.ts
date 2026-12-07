@@ -14,6 +14,7 @@ import { RealRsyncPort } from "../../src/real/rsync.ts";
 import { RealSmbPort } from "../../src/real/smb.ts";
 import { RealUsbPort } from "../../src/real/usb.ts";
 import { createCommandRunner } from "../../src/real/runner.ts";
+import { RecordingRunner } from "./recordingRunner.ts";
 
 export const hasRsync = spawnSync("rsync", ["--version"], { stdio: "ignore" }).status === 0;
 
@@ -24,7 +25,10 @@ export async function fakeUsbHarness(): Promise<UsbHarness> {
   return { port, canChangeState: true, addDevice: (device) => Promise.resolve(port.addDevice(device)), cleanup: () => Promise.resolve() };
 }
 
-/** A sysfs tree in a temporary directory. Writes to its `bind` and `unbind` files change nothing, so state cannot change. */
+/**
+ * A sysfs tree in a temporary directory. Writes to its `bind` and `unbind` files change nothing, so state cannot change,
+ * and commands such as `hdparm` are recorded, never run.
+ */
 export async function sysfsUsbHarness(): Promise<UsbHarness & { readonly sysfsRoot: string }> {
   const sysfsRoot = await makeTempDirectory();
   const devices = path.join(sysfsRoot, "bus/usb/devices");
@@ -33,7 +37,7 @@ export async function sysfsUsbHarness(): Promise<UsbHarness & { readonly sysfsRo
   await mkdir(driver, { recursive: true });
   return {
     sysfsRoot,
-    port: new RealUsbPort({ sysfsRoot }),
+    port: new RealUsbPort({ runner: new RecordingRunner(), sysfsRoot }),
     canChangeState: false,
     async addDevice({ busId, vendor, product, serial, bound, blockDevices = [], model = "Disk", sizeBytes = 0 }) {
       await mkdir(path.join(devices, busId));

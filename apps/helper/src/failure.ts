@@ -3,6 +3,7 @@ import {
   CommandFailed,
   CommandNotFound,
   CommandTimedOut,
+  InvalidBlockDevice,
   PoolInUseElsewhere,
   SmbOperationFailed,
   UsbDeviceAbsent,
@@ -47,6 +48,7 @@ export function toHelperFailure(error: unknown): HelperFailure {
   if (error instanceof PoolInUseElsewhere) return new HelperFailure("PoolInUseElsewhere", error.message);
   if (error instanceof ZfsOperationFailed) return new HelperFailure(ZFS_REASON_CODES[error.reason] ?? "CommandFailed", error.message);
   if (error instanceof UsbDeviceAbsent) return notFound(error.message);
+  if (error instanceof InvalidBlockDevice) return invalidArguments(error.message);
   if (error instanceof UsbStateNotReached) return new HelperFailure("CommandFailed", error.message);
   if (error instanceof SmbOperationFailed) {
     const code: HelperErrorCode =

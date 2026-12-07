@@ -1,8 +1,8 @@
-import { UsbDeviceAbsent } from "../errors.ts";
-import { usbFingerprint, type UsbDisk, type UsbPort, type UsbStatus } from "../ports/usb.ts";
+import { InvalidBlockDevice, UsbDeviceAbsent } from "../errors.ts";
+import { KERNEL_DISK_NAME, usbFingerprint, type UsbDisk, type UsbPort, type UsbStatus } from "../ports/usb.ts";
 import { FailureInjector } from "./failure.ts";
 
-export type FakeUsbOperation = "listDisks" | "status" | "bind" | "unbind";
+export type FakeUsbOperation = "listDisks" | "status" | "bind" | "unbind" | "spinDown";
 
 export interface FakeUsbDevice {
   readonly busId: string;
@@ -29,6 +29,8 @@ const DEFAULT_SIZE_BYTES = 1_000_000_000_000;
 
 export class FakeUsbPort implements UsbPort {
   readonly failures = new FailureInjector();
+  /** Kernel names sent a standby, in order. */
+  readonly spunDown: string[] = [];
   private readonly devices = new Map<string, FakeUsbEntry>();
   private added = 0;
 
@@ -88,6 +90,12 @@ export class FakeUsbPort implements UsbPort {
 
   async unbind(busId: string): Promise<void> {
     return this.change("unbind", busId, false);
+  }
+
+  async spinDown(blockDevice: string): Promise<void> {
+    if (!KERNEL_DISK_NAME.test(blockDevice)) throw new InvalidBlockDevice(blockDevice);
+    this.failures.check("spinDown");
+    this.spunDown.push(blockDevice);
   }
 
   private async change(operation: FakeUsbOperation, busId: string, bound: boolean): Promise<void> {

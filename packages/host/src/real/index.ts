@@ -26,7 +26,7 @@ export interface RealHost {
 /** The four real adapters on one runner. Only the helper calls this. */
 export function createRealHost(runner: CommandRunner = createCommandRunner()): RealHost {
   return {
-    usb: new RealUsbPort(),
+    usb: new RealUsbPort({ runner }),
     zfs: new RealZfsPort({ runner }),
     smb: new RealSmbPort({ runner }),
     rsync: new RealRsyncPort({ runner }),

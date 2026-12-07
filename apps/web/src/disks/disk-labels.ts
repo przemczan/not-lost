@@ -17,6 +17,7 @@ export const problemLabels: Record<DiskProblemCode, string> = {
   locked: "Locked",
   "helper-unavailable": "Helper not available",
   failed: "Failed",
+  "may-be-spinning": "May still be spinning",
 };
 
 export const wakeStepLabels: Record<WakeStep, string> = {
@@ -32,10 +33,11 @@ export const wakeSteps: readonly WakeStep[] = ["finding", "powering-on", "waitin
 export const sleepStepLabels: Record<SleepStep, string> = {
   unmounting: "Unmounting the datasets",
   exporting: "Exporting the pool",
+  "spinning-down": "Spinning the disk down",
   "powering-down": "Powering the disk down",
 };
 
-export const sleepSteps: readonly SleepStep[] = ["unmounting", "exporting", "powering-down"];
+export const sleepSteps: readonly SleepStep[] = ["unmounting", "exporting", "spinning-down", "powering-down"];
 
 export const additionStepLabels: Record<AdditionStep, string> = {
   "powering-on": "Waking the disk",
@@ -70,6 +72,7 @@ const problemTones: Record<DiskProblemCode, BadgeTone> = {
   locked: "info",
   "helper-unavailable": "danger",
   failed: "danger",
+  "may-be-spinning": "warning",
 };
 
 const powerTones: Record<PowerState, BadgeTone> = {

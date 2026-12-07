@@ -1,10 +1,17 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { defaultMigrationsFolder } from "./database.ts";
 import { IN_MEMORY, migrate, openDatabase, schemaInfo } from "./index.ts";
+import { disks } from "./schema.ts";
 
 let directory = "";
+
+/** Drizzle's `meta/_journal.json`, as far as these tests read it. */
+function isJournal(value: unknown): value is { entries: { tag: string }[] } {
+  return typeof value === "object" && value !== null && "entries" in value && Array.isArray(value.entries);
+}
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "notlost-core-"));
@@ -30,6 +37,29 @@ describe("migrate", () => {
     expect(() => {
       migrate(database);
     }).not.toThrow();
+    database.sqlite.close();
+  });
+
+  it("turns spin-down on for a disk saved before the setting existed", () => {
+    const before = join(directory, "drizzle");
+    cpSync(defaultMigrationsFolder, before, { recursive: true });
+    const journalPath = join(before, "meta", "_journal.json");
+    const journal: unknown = JSON.parse(readFileSync(journalPath, "utf8"));
+    if (!isJournal(journal)) throw new Error("The migration journal has no entries.");
+    journal.entries = journal.entries.filter((entry) => entry.tag < "0009");
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const database = openDatabase(IN_MEMORY);
+    migrate(database, before);
+    database.sqlite
+      .prepare(
+        `INSERT INTO disks (id, label, usb_vendor, usb_product, usb_serial, usb_port, created_at, updated_at)
+         VALUES ('d1', 'Old', '1058', '2621', 'WX12', '2-1', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+      )
+      .run();
+
+    migrate(database);
+
+    expect(database.db.select({ spinDownOnSleep: disks.spinDownOnSleep }).from(disks).all()).toEqual([{ spinDownOnSleep: true }]);
     database.sqlite.close();
   });
 });

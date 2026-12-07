@@ -61,6 +61,17 @@ export class UsbDeviceAbsent extends HostError {
   }
 }
 
+/** A spin-down was asked for a name that is not a whole disk's kernel name, such as a path. */
+export class InvalidBlockDevice extends HostError {
+  override name = "InvalidBlockDevice";
+  readonly blockDevice: string;
+
+  constructor(blockDevice: string) {
+    super(`${JSON.stringify(blockDevice)} is not a disk's kernel name`);
+    this.blockDevice = blockDevice;
+  }
+}
+
 /** A bind or unbind was written but the device did not reach the state asked for. */
 export class UsbStateNotReached extends HostError {
   override name = "UsbStateNotReached";

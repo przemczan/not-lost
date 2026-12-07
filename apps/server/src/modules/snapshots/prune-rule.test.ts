@@ -21,6 +21,10 @@ function run(isos: string[], p: RetentionPolicy) {
   );
 }
 
+/** One snapshot a day at 08:00Z, from `first` for `count` days. */
+const dailies = (first: string, count: number) =>
+  Array.from({ length: count }, (_, i) => new Date(Date.parse(`${first}T08:00:00Z`) + i * 86_400_000).toISOString().replace(".000", ""));
+
 describe("day boundaries", () => {
   it.each([
     {
@@ -272,10 +276,6 @@ describe("ordering and ties", () => {
 });
 
 describe("periods without a snapshot", () => {
-  /** One snapshot a day at 08:00Z, from `first` for `count` days. */
-  const dailies = (first: string, count: number) =>
-    Array.from({ length: count }, (_, i) => new Date(Date.parse(`${first}T08:00:00Z`) + i * 86_400_000).toISOString().replace(".000", ""));
-
   it("a rotation disk back after seven months keeps the last periods it holds, not only the new snapshot", () => {
     // 60 dailies to Sun 2026-03-01, then the disk sits on a shelf until 2026-10-01.
     const result = run([...dailies("2026-01-01", 60), "2026-10-01T08:00:00Z"], policy(7, 4, 6));

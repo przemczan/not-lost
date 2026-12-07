@@ -41,6 +41,7 @@ const HELPER_CAPABILITIES = [
   "CAP_CHOWN",
   "CAP_FSETID",
   "CAP_MKNOD",
+  "CAP_SYS_RAWIO",
 ];
 const NAMESPACE_DIRECTIVES = [
   "ProtectSystem",
@@ -172,7 +173,6 @@ describe("notlost-helper.service", () => {
     const [capabilities = ""] = values(helper, "Service", "CapabilityBoundingSet");
     expect(capabilities.split(" ").toSorted()).toEqual(HELPER_CAPABILITIES.toSorted());
     for (const capability of HELPER_CAPABILITIES) expect(spec).toMatch(new RegExp(`^\\| \`${capability}\` +\\|`, "m"));
-    expect(spec).not.toMatch(/^\| `CAP_SYS_RAWIO`/m);
   });
 
   it("has the planned hardening", () => {

@@ -1,6 +1,6 @@
 import { clearProblem, setProblem } from "@notlost/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HelperError } from "../../helper/index.ts";
+import { HelperError, HelperUnavailable } from "../../helper/index.ts";
 import { DiskHarness } from "./test-kit.ts";
 import { DiskError } from "./types.ts";
 
@@ -279,24 +279,98 @@ describe("waking", () => {
 });
 
 describe("sleeping", () => {
-  it("unmounts deepest first, exports, unbinds and checks", async () => {
+  it("unmounts deepest first, exports, spins down, unbinds and checks", async () => {
     const disk = h.add({ imported: true, datasets: [{ name: "a" }, { name: "a/b" }] });
     await ready();
     h.client.calls.length = 0;
 
     await h.disks.sleep(disk.id);
 
-    const order = h.client.calls.filter((call) => /^(zfs\.unmount|zpool\.export|usb\.unbind|usb\.status)/.test(call));
+    const order = h.client.calls.filter((call) => /^(zfs\.unmount|zpool\.export|usb\.spinDown|usb\.unbind|usb\.status)/.test(call));
     expect(order).toEqual([
       `zfs.unmount ${JSON.stringify({ dataset: `${disk.poolName}/a/b` })}`,
       `zfs.unmount ${JSON.stringify({ dataset: `${disk.poolName}/a` })}`,
       `zfs.unmount ${JSON.stringify({ dataset: disk.poolName })}`,
       `zpool.export ${JSON.stringify({ pool: disk.poolName })}`,
+      `usb.spinDown ${JSON.stringify({ busId: disk.busId })}`,
       `usb.unbind ${JSON.stringify({ busId: disk.busId })}`,
       `usb.status ${JSON.stringify({ busId: disk.busId })}`,
     ]);
-    expect(h.disks.state(disk.id)).toMatchObject({ power: "asleep", progress: null });
+    expect(h.disks.state(disk.id)).toMatchObject({ power: "asleep", progress: null, problem: null });
     expect(await h.usb.status(disk.busId)).toBe("unbound");
+    expect(h.usb.spunDown).toEqual(["sda"]);
+  });
+
+  it("only unbinds when the disk's spin-down setting is off", async () => {
+    const disk = h.add({ imported: true });
+    await ready();
+    h.disks.updateSettings(disk.id, { spinDownOnSleep: false });
+
+    await h.disks.sleep(disk.id);
+
+    expect(h.client.callsTo("usb.spinDown")).toEqual([]);
+    expect(h.usb.spunDown).toEqual([]);
+    expect(h.disks.state(disk.id)).toMatchObject({ power: "asleep", problem: null });
+  });
+
+  it("shows the spin-down step before powering the disk down", async () => {
+    const disk = h.add({ imported: true });
+    await ready();
+    const release = h.client.hold("usb.spinDown");
+
+    const sleeping = h.disks.sleep(disk.id);
+    await tick(0);
+    expect(h.disks.state(disk.id)).toMatchObject({ progress: { kind: "going-to-sleep", step: "spinning-down" } });
+
+    release();
+    await sleeping;
+  });
+
+  it("still unbinds when the spin-down fails, and says the disk may still be spinning", async () => {
+    const disk = h.add({ imported: true });
+    await ready();
+    h.client.failNext("usb.spinDown", new HelperError("CommandFailed", "hdparm -y /dev/sda exited with 5"));
+
+    await h.disks.sleep(disk.id);
+
+    expect(await h.usb.status(disk.busId)).toBe("unbound");
+    expect(h.row(disk.id)).toMatchObject({
+      problemCode: "may-be-spinning",
+      problemMessage: "The disk is asleep but may still be spinning: hdparm -y /dev/sda exited with 5",
+    });
+    expect(h.disks.state(disk.id)).toMatchObject({ power: "asleep", problem: { code: "may-be-spinning" } });
+  });
+
+  it("clears may-be-spinning once a sleep spins the disk down", async () => {
+    const disk = h.add({ imported: true });
+    await ready();
+    setProblem(h.database.db, disk.id, { code: "may-be-spinning", message: "earlier", at: "2026-01-01T00:00:00.000Z" });
+
+    await h.disks.sleep(disk.id);
+
+    expect(h.row(disk.id)).toMatchObject({ problemCode: null });
+    expect(h.disks.state(disk.id)).toMatchObject({ power: "asleep", problem: null });
+  });
+
+  it("still unbinds when the disk has no block device to spin down", async () => {
+    const disk = h.add({ imported: true, blockDevices: [] });
+    await ready();
+
+    await h.disks.sleep(disk.id);
+
+    expect(await h.usb.status(disk.busId)).toBe("unbound");
+    expect(h.disks.state(disk.id)).toMatchObject({ power: "asleep", problem: { code: "may-be-spinning" } });
+  });
+
+  it("stays awake as helper-unavailable when the helper goes away during the spin-down", async () => {
+    const disk = h.add({ imported: true });
+    await ready();
+    h.client.failNext("usb.spinDown", new HelperUnavailable("gone"));
+
+    await h.disks.sleep(disk.id);
+
+    expect(h.client.callsTo("usb.unbind")).toEqual([]);
+    expect(await h.usb.status(disk.busId)).toBe("bound");
   });
 
   it("shows each step while it goes", async () => {

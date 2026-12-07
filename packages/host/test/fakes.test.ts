@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UsbDeviceAbsent } from "../src/errors.ts";
+import { CommandFailed, UsbDeviceAbsent } from "../src/errors.ts";
 import { FakeRsyncPort } from "../src/fakes/rsync.ts";
 import { FakeSmbPort } from "../src/fakes/smb.ts";
 import { FakeUsbPort } from "../src/fakes/usb.ts";
@@ -73,6 +73,14 @@ describe("FakeUsbPort and FakeZfsPort block devices", () => {
     ]);
     await usb.bind("2-2");
     expect((await usb.listDisks())[1]).toMatchObject({ blockDevices: ["sdx", "sdy"], model: "Fake Disk" });
+  });
+
+  it("records each spin-down, and fails one when told to", async () => {
+    const usb = new FakeUsbPort();
+    usb.failures.failNext("spinDown", new CommandFailed(["hdparm", "-y", "/dev/sdb"], 5, "bad sense data"));
+    await expect(usb.spinDown("sdb")).rejects.toBeInstanceOf(CommandFailed);
+    await usb.spinDown("sdc");
+    expect(usb.spunDown).toEqual(["sdc"]);
   });
 
   it("lists the devices a pool was seeded with, imported or not", async () => {

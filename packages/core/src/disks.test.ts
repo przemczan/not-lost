@@ -47,10 +47,18 @@ beforeEach(() => {
 });
 
 describe("disk queries", () => {
-  it("inserts a disk with sleep on and nothing else known", () => {
+  it("inserts a disk with sleep and spin-down on and nothing else known", () => {
     const row = insertDisk(database.db, disk(), NOW);
 
-    expect(row).toMatchObject({ id: "d1", sleepWhenIdle: true, lastWokenAt: null, problemCode: null, spaceAt: null, createdAt: NOW });
+    expect(row).toMatchObject({
+      id: "d1",
+      sleepWhenIdle: true,
+      spinDownOnSleep: true,
+      lastWokenAt: null,
+      problemCode: null,
+      spaceAt: null,
+      createdAt: NOW,
+    });
     expect(getDisk(database.db, "d1")).toEqual(row);
     expect(getDisk(database.db, "nope")).toBeUndefined();
   });
@@ -65,10 +73,15 @@ describe("disk queries", () => {
   it("updates the settings and the port", () => {
     insertDisk(database.db, disk(), NOW);
 
-    const row = updateDiskSettings(database.db, "d1", { label: "Archive", sleepWhenIdle: false }, "2026-01-02T00:00:00.000Z");
+    const row = updateDiskSettings(
+      database.db,
+      "d1",
+      { label: "Archive", sleepWhenIdle: false, spinDownOnSleep: false },
+      "2026-01-02T00:00:00.000Z",
+    );
     setDiskPort(database.db, "d1", "2-1.3", NOW);
 
-    expect(row).toMatchObject({ label: "Archive", sleepWhenIdle: false, updatedAt: "2026-01-02T00:00:00.000Z" });
+    expect(row).toMatchObject({ label: "Archive", sleepWhenIdle: false, spinDownOnSleep: false, updatedAt: "2026-01-02T00:00:00.000Z" });
     expect(getDisk(database.db, "d1")?.usbPort).toBe("2-1.3");
     expect(updateDiskSettings(database.db, "nope", { label: "x" }, NOW)).toBeUndefined();
   });

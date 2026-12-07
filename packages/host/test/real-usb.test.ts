@@ -2,9 +2,11 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { UsbStateNotReached } from "../src/errors.ts";
+import { CommandFailed, InvalidBlockDevice, UsbStateNotReached } from "../src/errors.ts";
 import { RealUsbPort } from "../src/real/usb.ts";
+import { SPIN_DOWN_TIMEOUT_MS } from "../src/real/timeouts.ts";
 import { fixturesDirectory } from "./support/fixture.ts";
+import { RecordingRunner } from "./support/recordingRunner.ts";
 
 // Linux names USB interfaces and SCSI addresses with ":", which Windows can't check out, so these
 // entries of the recorded tree are written here instead of being committed.
@@ -25,11 +27,13 @@ async function writeColonNamedEntries(sysfsRoot: string): Promise<void> {
 describe("real USB adapter on a recorded sysfs tree", () => {
   let sysfsRoot: string;
   let port: RealUsbPort;
+  let runner: RecordingRunner;
   beforeEach(async () => {
+    runner = new RecordingRunner();
     sysfsRoot = await mkdtemp(path.join(tmpdir(), "notlost-sysfs-"));
     await cp(path.join(fixturesDirectory, "sysfs"), sysfsRoot, { recursive: true });
     if (canNameWithColons) await writeColonNamedEntries(sysfsRoot);
-    port = new RealUsbPort({ sysfsRoot });
+    port = new RealUsbPort({ runner, sysfsRoot });
   });
   afterEach(() => rm(sysfsRoot, { recursive: true, force: true }));
 
@@ -74,7 +78,24 @@ describe("real USB adapter on a recorded sysfs tree", () => {
     expect(await readFile(path.join(sysfsRoot, "bus/usb/drivers/usb/unbind"), "utf8")).toBe("2-1");
   });
 
+  it("spins a disk down with hdparm -y on its own device node", async () => {
+    await port.spinDown("sdb");
+    expect(runner.calls).toEqual([{ argv: ["hdparm", "-y", "/dev/sdb"], options: { timeoutMs: SPIN_DOWN_TIMEOUT_MS } }]);
+  });
+
+  it("fails the spin-down when hdparm does", async () => {
+    runner.reply({ exitCode: 5, stderr: "SG_IO: bad/missing sense data" });
+    await expect(port.spinDown("sdb")).rejects.toBeInstanceOf(CommandFailed);
+  });
+
+  it("refuses to spin down anything but a whole disk's kernel name, without running anything", async () => {
+    for (const name of ["/dev/sdb", "sdb1", "../sda", "nvme0n1", "sd", "sdb "]) {
+      await expect(port.spinDown(name)).rejects.toBeInstanceOf(InvalidBlockDevice);
+    }
+    expect(runner.calls).toEqual([]);
+  });
+
   it("lists nothing when sysfs has no USB bus", async () => {
-    expect(await new RealUsbPort({ sysfsRoot: path.join(sysfsRoot, "missing") }).listDisks()).toEqual([]);
+    expect(await new RealUsbPort({ runner, sysfsRoot: path.join(sysfsRoot, "missing") }).listDisks()).toEqual([]);
   });
 });

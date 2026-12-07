@@ -298,6 +298,15 @@ describe("Disk › Overview", () => {
     expect(screen.getAllByText("Export failed").length).toBeGreaterThan(0);
   });
 
+  it("says an asleep disk may still be spinning, and where to turn the spin-down off", async () => {
+    const message = "The disk is asleep but may still be spinning: no block device.";
+    mockApi(serve(makeDisk({ state: { power: "asleep", poolImported: false, problem: { code: "may-be-spinning", message, at: AT } } })));
+    renderApp("/disks/d1");
+
+    expect(await screen.findByText("The disk may still be spinning")).toBeTruthy();
+    expect(screen.getByText(/may still be spinning: no block device\. If this keeps happening/)).toBeTruthy();
+  });
+
   it("says a disk was not found (unplugged)", async () => {
     mockApi(serve(makeDisk({ state: { power: "not-found", problem: { code: "not-found", message: "No USB disk matches.", at: AT } } })));
     renderApp("/disks/d1");

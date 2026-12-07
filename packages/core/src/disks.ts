@@ -4,7 +4,7 @@ import { datasetRetention, disks } from "./schema.ts";
 
 export type DiskRow = typeof disks.$inferSelect;
 
-/** What Add disk saves. `sleepWhenIdle` starts on and the problem and space columns start empty. */
+/** What Add disk saves. `sleepWhenIdle` and `spinDownOnSleep` start on and the problem and space columns start empty. */
 export interface NewDisk {
   readonly id: string;
   readonly label: string;
@@ -21,6 +21,7 @@ export interface NewDisk {
 export interface DiskSettingsChange {
   readonly label?: string;
   readonly sleepWhenIdle?: boolean;
+  readonly spinDownOnSleep?: boolean;
 }
 
 export interface StoredProblem {
@@ -79,6 +80,7 @@ export function updateDiskSettings(db: Db, id: string, changes: DiskSettingsChan
     .set({
       ...(changes.label === undefined ? {} : { label: changes.label }),
       ...(changes.sleepWhenIdle === undefined ? {} : { sleepWhenIdle: changes.sleepWhenIdle }),
+      ...(changes.spinDownOnSleep === undefined ? {} : { spinDownOnSleep: changes.spinDownOnSleep }),
       updatedAt: now,
     })
     .where(eq(disks.id, id))

@@ -76,9 +76,16 @@ describe("the disks routes", () => {
     seed("d1", "Photos");
     seed("d2", "Music");
 
-    const ok = await server.request({ method: "PATCH", url: "/api/disks/d1", payload: { label: "Pics", sleepWhenIdle: false } });
+    const ok = await server.request({
+      method: "PATCH",
+      url: "/api/disks/d1",
+      payload: { label: "Pics", sleepWhenIdle: false, spinDownOnSleep: false },
+    });
     expect(ok.statusCode).toBe(200);
-    expect(ok.json()).toMatchObject({ label: "Pics", sleepWhenIdle: false });
+    expect(ok.json()).toMatchObject({ label: "Pics", sleepWhenIdle: false, spinDownOnSleep: false });
+    const reloaded = await server.request({ method: "GET", url: "/api/disks/d1" });
+    expect(reloaded.json()).toMatchObject({ spinDownOnSleep: false });
+    expect((await server.request({ method: "GET", url: "/api/disks/d2" })).json()).toMatchObject({ spinDownOnSleep: true });
     const empty = await server.request({ method: "PATCH", url: "/api/disks/d1", payload: { label: "  " } });
     expect(empty.statusCode).toBe(400);
     expect(empty.json()).toMatchObject({ code: "label-missing" });

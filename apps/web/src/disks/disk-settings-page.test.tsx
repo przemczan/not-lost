@@ -23,12 +23,13 @@ const patched = (calls: { method: string; body: string | undefined }[]) => calls
 describe("Disk › Settings", () => {
   beforeEach(installEventSource);
 
-  it("shows the label, the sleep setting and the identity, with the retention and Edit in Snapshots", async () => {
+  it("shows the label, the sleep settings and the identity, with the retention and Edit in Snapshots", async () => {
     mockApi(base);
     renderApp("/disks/d1/settings");
 
     expect((await screen.findByLabelText<HTMLInputElement>(/Label/)).value).toBe("Backup A");
     expect(screen.getByRole<HTMLInputElement>("switch", { name: "Sleep when the queue is empty" }).checked).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("switch", { name: "Spin the disk down when it sleeps" }).checked).toBe(true);
     expect(screen.getByText("1058:2621:WX12")).toBeTruthy();
     expect(screen.getByText("2-1")).toBeTruthy();
     expect(screen.getByText("1234567890123456789")).toBeTruthy();
@@ -46,17 +47,18 @@ describe("Disk › Settings", () => {
     expect(screen.getByText("—")).toBeTruthy();
   });
 
-  it("saves the trimmed label and the sleep setting, then says so", async () => {
+  it("saves the trimmed label and the sleep settings, then says so", async () => {
     const calls = mockApi({ ...base, "PATCH /api/disks/d1": () => Response.json(makeDisk({ label: "Photos", sleepWhenIdle: false })) });
     renderApp("/disks/d1/settings");
 
     await screen.findByLabelText(/Label/);
     fireEvent.change(label(), { target: { value: "  Photos  " } });
     fireEvent.click(screen.getByRole("switch", { name: "Sleep when the queue is empty" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Spin the disk down when it sleeps" }));
     fireEvent.click(save());
 
     expect(await screen.findByText("The changes are saved.")).toBeTruthy();
-    expect(JSON.parse(patched(calls) ?? "{}")).toEqual({ label: "Photos", sleepWhenIdle: false });
+    expect(JSON.parse(patched(calls) ?? "{}")).toEqual({ label: "Photos", sleepWhenIdle: false, spinDownOnSleep: false });
   });
 
   it.each([

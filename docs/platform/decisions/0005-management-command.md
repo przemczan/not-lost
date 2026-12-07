@@ -17,7 +17,7 @@ The command is installed at `/usr/local/bin/notlost`, runs as root only, and has
 | Subcommand                       | What it does                                                                                                          |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `status`                         | Version in use, service and helper state, host tool check.                                                            |
-| `setup`                          | Runs the `doctor` checks, installs a missing rsync or cifs-utils (never ZFS), and fixes owners and modes.             |
+| `setup`                          | Runs the `doctor` checks, installs a missing rsync, cifs-utils or hdparm (never ZFS), and fixes owners and modes.     |
 | `doctor`                         | Same checks as `setup`, reported only.                                                                                |
 | `backup`                         | Backs up the database and config now.                                                                                 |
 | `restore <file>`                 | Stops the service, puts a backup back, starts the service.                                                            |

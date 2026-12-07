@@ -35,6 +35,14 @@ export function createFakeHelperClient(ports: { readonly usb: FakeUsbPort; reado
     "usb.status": async (args) => ({ status: await usb.status(text(args, "busId")) }),
     "usb.bind": async (args) => usb.bind(text(args, "busId")).then(() => ({})),
     "usb.unbind": async (args) => usb.unbind(text(args, "busId")).then(() => ({})),
+    "usb.spinDown": async (args) => {
+      const busId = text(args, "busId");
+      const device = (await usb.listDisks()).find((candidate) => candidate.busId === busId);
+      if (device === undefined || device.blockDevices.length === 0)
+        throw new HelperError("NotFound", `USB device ${busId} has no block device.`);
+      for (const blockDevice of device.blockDevices) await usb.spinDown(blockDevice);
+      return {};
+    },
     "zpool.listImportable": async () => ({ pools: await zfs.listImportablePools() }),
     "zpool.listImported": async () => ({ pools: await zfs.listImportedPools() }),
     "zpool.import": async (args) => zfs.importPool(text(args, "guid")).then(() => ({})),
