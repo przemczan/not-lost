@@ -2,9 +2,9 @@
 
 ## The logo
 
-NotLost's logo is an original work made for NotLost: a lowercase "nl" drawn as
-one unbroken route, the "n" arch flowing into the tall "l" stem, which ends at a
-node, in the accent colour on a rounded square. No icon set, typeface glyph or
+NotLost's logo is an original work made for NotLost: "the keep", a solid "L"
+that holds a square block in its corner, in the accent colour on a rounded
+square. No icon set, typeface glyph or
 other logo was drawn from. It is part of this repository and is covered by the
 repository's licence, the GNU General Public License version 3 (`LICENSE` at the
 repository's root).

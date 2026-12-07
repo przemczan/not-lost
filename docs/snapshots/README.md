@@ -20,6 +20,7 @@ Listing, creating, removing and retaining ZFS snapshots on the USB disks. Read i
 
 Each question names the decision Task expected to settle it, or says it is deferred.
 
-1. What does the app show per snapshot (creation time, space used), and is `used` shown as is, given it changes when neighbouring snapshots are destroyed? (Prototype: screen design)
-2. Deferred: scheduled snapshots independent of runs (later Task, see [0001](decisions/0001-engine-creation-and-naming.md)).
-3. Deferred: rollback and clone (later Task, see [0004](decisions/0004-scope-versions-and-failures.md)).
+1. Deferred: scheduled snapshots independent of runs (later Task, see [0001](decisions/0001-engine-creation-and-naming.md)).
+2. Deferred: rollback and clone (later Task, see [0004](decisions/0004-scope-versions-and-failures.md)).
+
+What the app shows per snapshot, and how it shows `used`, is decided in the [v1 screen map](../design/screens.md#disk--snapshots).

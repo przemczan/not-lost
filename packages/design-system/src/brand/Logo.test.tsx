@@ -30,12 +30,11 @@ describe("Logo", () => {
 
   it.each(["horizontal", "mark"] as const)("%s: draws mark.ts in currentColor, with no raw colour or <style>", (variant) => {
     const { container } = render(<Logo variant={variant} />);
-    const route = container.querySelector("path");
-    const node = container.querySelector("circle");
+    const shapes = container.querySelectorAll("path");
 
-    expect(route?.getAttribute("d")).toBe(markCut.route);
-    expect(route?.getAttribute("stroke")).toBe("currentColor");
-    expect(node?.getAttribute("fill")).toBe("currentColor");
+    expect(shapes).toHaveLength(1);
+    expect(shapes[0]?.getAttribute("d")).toBe(markCut.shape);
+    expect(shapes[0]?.getAttribute("fill")).toBe("currentColor");
     expect(container.querySelector("style")).toBeNull();
     expect(container.innerHTML).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(/i);
   });

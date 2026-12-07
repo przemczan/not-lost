@@ -1,15 +1,12 @@
 /**
- * NotLost's mark: a lowercase "nl" drawn as one unbroken route: the "n" arch flows down into a
- * low turn and up the tall "l" stem, which ends at a node on top, in the accent colour on a rounded
- * square. Drawn on a 32-unit grid; `<Logo />` and the static files in this folder (written by
- * scripts/render-brand-icons.ts) all draw it from here.
+ * NotLost's mark: "the keep", a solid "L" that holds a square block in its corner, so what is kept
+ * stays in place. Filled shapes, in the accent colour on a rounded square. Drawn on a 32-unit grid;
+ * `<Logo />` and the static files in this folder (written by scripts/render-brand-icons.ts) all
+ * draw it from here.
  */
 export interface MarkCut {
-  /** The route: one open path, stroked with round caps and joins. */
-  readonly route: string;
-  readonly routeWidth: number;
-  /** The node the route ends at: a filled circle. */
-  readonly node: { readonly cx: number; readonly cy: number; readonly r: number };
+  /** The mark's outline: two filled subpaths, the "L" holder then the block it holds. */
+  readonly shape: string;
 }
 
 export const MARK_VIEW_BOX = "0 0 32 32";
@@ -17,16 +14,16 @@ export const MARK_VIEW_BOX = "0 0 32 32";
 /** The square's corner radius on the 32-unit grid: radius-control (6px) at 32px. */
 export const MARK_CORNER_RADIUS = 6;
 
-/** The mark as screens and the lockup show it, 20px and up. */
+/** The mark as screens and the lockup show it, 20px and up: an 18-unit drawing, 3 units between the parts. */
 export const markCut: MarkCut = {
-  route: "M8 26V18.5a4.5 4.5 0 0 1 9 0v4a3.5 3.5 0 0 0 7 0V6",
-  routeWidth: 3.5,
-  node: { cx: 24, cy: 6, r: 3 },
+  shape:
+    "M9 7h1.5a2 2 0 0 1 2 2v9a1.5 1.5 0 0 0 1.5 1.5H23a2 2 0 0 1 2 2V23a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" +
+    "M17.5 7H23a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2h-5.5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z",
 };
 
-/** The favicon's cut: a bolder route and node, so the three stems stay apart at 16px. */
+/** The favicon's cut: a larger 20-unit drawing with thicker arms, so the parts read at 16px. */
 export const faviconCut: MarkCut = {
-  route: "M8 26.5V18.5a4.5 4.5 0 0 1 9 0v4a3.5 3.5 0 0 0 7 0V6",
-  routeWidth: 4,
-  node: { cx: 24, cy: 6, r: 3.25 },
+  shape:
+    "M8 6h2a2 2 0 0 1 2 2v10.5a1.5 1.5 0 0 0 1.5 1.5H24a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" +
+    "M17 6h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z",
 };

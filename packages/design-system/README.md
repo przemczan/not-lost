@@ -79,8 +79,8 @@ Voice is **a senior engineer talking to a peer**, but in an app most copy is lab
 
 `src/brand/` holds the brand: `<Logo />` (mark + wordmark) in the sidebar header and on the sign-in screen,
 `<Logo variant="mark" />` when the sidebar is collapsed, `<Wordmark />` for the name alone. Screens show the
-brand only through these, so a new logo changes `src/brand/` and nothing else. The current mark is a
-**placeholder** (see `src/brand/NOTICE.md`).
+brand only through these, so a new logo changes `src/brand/` and nothing else. The mark is "the keep", drawn
+in `src/brand/mark.ts` (see `src/brand/NOTICE.md`).
 
 ---
 

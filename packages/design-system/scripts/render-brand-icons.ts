@@ -35,26 +35,17 @@ export function brandColours(theme: Theme): BrandColours {
   };
 }
 
-/** How the route and the node are painted: presentation attributes, or classes a `<style>` paints. */
-interface MarkPaint {
-  readonly route: string;
-  readonly node: string;
-}
-
-function colourPaint(colour: string): MarkPaint {
-  return { route: `stroke="${colour}"`, node: `fill="${colour}"` };
+/** Paints a shape in one colour, as a presentation attribute; the favicon paints by class instead. */
+function colourPaint(colour: string): string {
+  return `fill="${colour}"`;
 }
 
 function squareElement(paint: string): string {
   return `<rect width="32" height="32" rx="${MARK_CORNER_RADIUS}" ${paint} />`;
 }
 
-function markElements(cut: MarkCut, paint: MarkPaint): string[] {
-  const { route, routeWidth, node } = cut;
-  return [
-    `<path d="${route}" fill="none" ${paint.route} stroke-width="${routeWidth}" stroke-linecap="round" stroke-linejoin="round" />`,
-    `<circle cx="${node.cx}" cy="${node.cy}" r="${node.r}" ${paint.node} />`,
-  ];
+function markElement(cut: MarkCut, paint: string): string {
+  return `<path d="${cut.shape}" ${paint} />`;
 }
 
 function svgDocument(viewBox: string, body: readonly string[]): string {
@@ -67,16 +58,12 @@ function svgDocument(viewBox: string, body: readonly string[]): string {
 }
 
 function markSvg(colours: BrandColours): string {
-  return svgDocument(MARK_VIEW_BOX, [squareElement(`fill="${colours.square}"`), ...markElements(markCut, colourPaint(colours.accent))]);
+  return svgDocument(MARK_VIEW_BOX, [squareElement(colourPaint(colours.square)), markElement(markCut, colourPaint(colours.accent))]);
 }
 
 /** The favicon follows the browser's colour scheme, since a favicon can't read the page's theme. */
 function faviconSvg(light: BrandColours, dark: BrandColours): string {
-  const rules = (colours: BrandColours): string[] => [
-    `.square { fill: ${colours.square}; }`,
-    `.route { stroke: ${colours.accent}; }`,
-    `.node { fill: ${colours.accent}; }`,
-  ];
+  const rules = (colours: BrandColours): string[] => [`.square { fill: ${colours.square}; }`, `.mark { fill: ${colours.accent}; }`];
   return svgDocument(MARK_VIEW_BOX, [
     "<style>",
     ...rules(light).map((rule) => `  ${rule}`),
@@ -85,7 +72,7 @@ function faviconSvg(light: BrandColours, dark: BrandColours): string {
     "  }",
     "</style>",
     squareElement('class="square"'),
-    ...markElements(faviconCut, { route: 'class="route"', node: 'class="node"' }),
+    markElement(faviconCut, 'class="mark"'),
   ]);
 }
 
@@ -144,9 +131,9 @@ function lockupSvg(font: Font, colours: BrandColours): string {
   const baseline = markSize / 2 + ((font.ascent + font.descent) / 2) * (size / font.unitsPerEm);
   const name = outlineName(font, size, left, baseline);
   return svgDocument(`0 0 ${round(left + name.width)} ${markSize}`, [
-    squareElement(`fill="${colours.square}"`),
-    ...markElements(markCut, colourPaint(colours.accent)),
-    `<path d="${name.data}" fill="${colours.text}" />`,
+    squareElement(colourPaint(colours.square)),
+    markElement(markCut, colourPaint(colours.accent)),
+    `<path d="${name.data}" ${colourPaint(colours.text)} />`,
   ]);
 }
 
@@ -164,7 +151,7 @@ export function brandSvgs(): BrandFile[] {
   return [
     { file: "logo-mark.svg", contents: markSvg(light) },
     { file: "logo-mark-dark.svg", contents: markSvg(dark) },
-    { file: "logo-mark-mono.svg", contents: svgDocument(MARK_VIEW_BOX, markElements(markCut, colourPaint("currentColor"))) },
+    { file: "logo-mark-mono.svg", contents: svgDocument(MARK_VIEW_BOX, [markElement(markCut, colourPaint("currentColor"))]) },
     { file: "favicon.svg", contents: faviconSvg(light, dark) },
     { file: "logo-lockup.svg", contents: lockupSvg(font, light) },
     { file: "logo-lockup-dark.svg", contents: lockupSvg(font, dark) },

@@ -31,11 +31,10 @@ interface MarkProps {
 }
 
 /**
- * The mark (see mark.ts): the "nl" route in the accent colour on a sunken rounded square. The same
+ * The mark (see mark.ts): the keep in the accent colour on a sunken rounded square. The same
  * drawing as brand/logo-mark.svg, inline so it takes the theme's colours.
  */
 function Mark({ className, label }: MarkProps) {
-  const { route, routeWidth, node } = markCut;
   return (
     <span className={cn("inline-grid size-(--nl-logo-size) flex-none place-items-center rounded-control", className)}>
       <svg
@@ -44,8 +43,7 @@ function Mark({ className, label }: MarkProps) {
         {...(label === undefined ? { "aria-hidden": true } : { role: "img", "aria-label": label })}
         className="block size-full"
       >
-        <path d={route} fill="none" stroke="currentColor" strokeWidth={routeWidth} strokeLinecap="round" strokeLinejoin="round" />
-        <circle cx={node.cx} cy={node.cy} r={node.r} fill="currentColor" />
+        <path d={markCut.shape} fill="currentColor" />
       </svg>
     </span>
   );

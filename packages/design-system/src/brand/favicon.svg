@@ -1,15 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="NotLost">
   <style>
     .square { fill: #F4F4F2; }
-    .route { stroke: #F23D0F; }
-    .node { fill: #F23D0F; }
+    .mark { fill: #F23D0F; }
     @media (prefers-color-scheme: dark) {
       .square { fill: #0A0A09; }
-      .route { stroke: #F23D0F; }
-      .node { fill: #F23D0F; }
+      .mark { fill: #F23D0F; }
     }
   </style>
   <rect width="32" height="32" rx="6" class="square" />
-  <path d="M8 26.5V18.5a4.5 4.5 0 0 1 9 0v4a3.5 3.5 0 0 0 7 0V6" fill="none" class="route" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-  <circle cx="24" cy="6" r="3.25" class="node" />
+  <path d="M8 6h2a2 2 0 0 1 2 2v10.5a1.5 1.5 0 0 0 1.5 1.5H24a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2ZM17 6h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" class="mark" />
 </svg>

@@ -7,6 +7,8 @@ Index of the NotLost docs. Start here to find where a topic lives; every decisio
 - [snapshots](snapshots/README.md): listing, creating, removing and retaining ZFS snapshots.
 - [browse](browse/README.md): browsing files on a USB disk, live and inside a snapshot.
 - [platform](platform/README.md): how the app runs on the NAS host, root access, users, secrets and stack.
-- [design](design/design-system.md): the `@notlost/design-system` rules for the UI.
+- design: the UI.
+  - [design-system.md](design/design-system.md): the `@notlost/design-system` rules for the UI.
+  - [screens.md](design/screens.md): the v1 screens, what each shows, their states and the navigation between them.
 
 Each domain folder holds a `README.md` (purpose, decisions, open questions), a `spec.md` (what is decided) and, where the reference tool `nas-sync/` touches it, `research/nas-sync.md`.

@@ -60,12 +60,12 @@ describe("brand files", () => {
   it.each(["logo-mark.svg", "logo-mark-dark.svg", "logo-mark-mono.svg", "logo-lockup.svg", "logo-lockup-dark.svg"])(
     "%s draws the mark from mark.ts",
     (file) => {
-      expect(parse(file).querySelector("path")?.getAttribute("d")).toBe(markCut.route);
+      expect(parse(file).querySelector("path")?.getAttribute("d")).toBe(markCut.shape);
     },
   );
 
   it("favicon.svg draws the favicon's cut of the mark, light and dark", () => {
-    expect(parse("favicon.svg").querySelector("path")?.getAttribute("d")).toBe(faviconCut.route);
+    expect(parse("favicon.svg").querySelector("path")?.getAttribute("d")).toBe(faviconCut.shape);
     expect(read("favicon.svg")).toContain("@media (prefers-color-scheme: dark)");
   });
 

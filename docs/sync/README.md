@@ -22,9 +22,10 @@ Sync jobs (SMB share to USB disk), runs, schedules and history. Read it for the 
 
 Each question names the decision Task expected to settle it, or says it is deferred.
 
-1. How does the app show live progress and failures of a run? (Prototype: screen design)
-2. Deferred: failure notices by email or webhook (later Task, see [0005](decisions/0005-failures-cancel-and-notices.md)).
-3. Deferred: a bandwidth limit per job (see [0004](decisions/0004-rsync-options-and-deletion.md)).
-4. Deferred: what happens to a job's run history when the job is deleted (see [0006](decisions/0006-run-history-and-logs.md)).
+1. Deferred: failure notices by email or webhook (later Task, see [0005](decisions/0005-failures-cancel-and-notices.md)).
+2. Deferred: a bandwidth limit per job (see [0004](decisions/0004-rsync-options-and-deletion.md)).
+3. Deferred: what happens to a job's run history when the job is deleted (see [0006](decisions/0006-run-history-and-logs.md)).
+
+How the app shows a run's live progress and failures is decided in the [v1 screen map](../design/screens.md#run).
 
 How decrypted SMB credentials reach `mount.cifs` is decided in [platform 0003](../platform/decisions/0003-runtime-and-root-access.md).

@@ -1,0 +1,379 @@
+# v1 screens
+
+The screens of NotLost v1, what each shows, its actions, its states and where it leads. It is the
+screen map the approved prototype was built from; web implementation Tasks cite its sections.
+Behaviour comes from the domain docs it links; this doc says only how the screens show it.
+
+All screens use `@notlost/design-system` ([design-system.md](design-system.md)) and nothing else.
+Every term on screen comes from the domain specs and glossaries.
+
+## Frame and navigation
+
+Every screen but Sign in sits in the admin `AppShell`:
+
+- **Sidebar:** Overview, Disks, Sync jobs, Run history, Audit log. Run history carries the count of
+  unseen notices.
+- **Top bar:** breadcrumbs, the theme switch, and the account menu with Sign out, which leads to
+  Sign in.
+- **Page:** `PageHeader` (title, state badge, description, one primary action, tabs), then cards.
+  Detail pages use a 2:1 grid with the details column on the right.
+
+```text
+Sign in ──► Overview
+Overview ──► Disk, Run, Job, Add disk
+Disks ──► Add disk (dialog) ──► Disk
+      └─► Disk › Files, Disk › Snapshots, Disk › Settings (row menu)
+Disk: Overview │ Sync jobs │ Snapshots │ Files │ Settings   (link tabs)
+  Overview ──► Run (queue, recent runs)
+  Sync jobs ──► Job, Create sync job
+  Snapshots ──► Files in that snapshot (Browse)
+  Files ──► Run (while a run is in progress)
+Sync jobs ──► Job ──► Edit sync job, Run
+          └─► Create sync job
+Run history ──► Run ──► Job, Disk (when a disk problem caused the failure)
+Audit log
+```
+
+### Notices
+
+A run that failed, was skipped, or succeeded with a warning is a **notice** until it is marked seen
+([sync 0005](../sync/decisions/0005-failures-cancel-and-notices.md),
+[snapshots 0004](../snapshots/decisions/0004-scope-versions-and-failures.md)). Notices show as alerts
+on the Overview and the Job, as a **New** badge beside the run's status in Disks, Disk › Overview,
+Sync jobs and Run history, and as the count on Run history in the sidebar.
+
+### States shared by every screen
+
+- **Loading:** the page header stays, and a card shows a spinning `loader-circle` icon with one line
+  saying what is loading ("Loading disks…"). The design system has no Skeleton yet.
+- **Error:** the page header stays, and a danger `Alert` says what failed and why, with a
+  **Try again** button that reloads the screen.
+- **Empty:** an `EmptyState` says why the list is empty and offers the action that fills it.
+- **Disk asleep:** a screen that needs the disk awake says so and offers **Wake disk**. Opening a
+  screen never wakes a disk ([browse 0002](../browse/decisions/0002-waking-leases-and-open-streams.md)).
+
+Times are the host's time zone in lists and details, and UTC in the audit log. A missing value is an
+em dash.
+
+## Sign in
+
+`/sign-in`. [platform 0001](../platform/decisions/0001-access-and-sign-in.md),
+[platform 0005](../platform/decisions/0005-management-command.md).
+
+- **Purpose:** the one admin signs in.
+- **Shows:** `AuthLayout` with a password field only (there is one admin, so no user name), and a
+  footer: "Forgot the password? On the server, run `sudo notlost reset-admin`". The first password is
+  set the same way, so there is no first-run screen.
+- **Actions:** Sign in.
+- **States:** default; wrong password (field error with the tries left); too many attempts (warning
+  alert, field and button disabled until the pause ends); signing in (button busy).
+- **Leads to:** Overview.
+
+## Overview
+
+`/`. [sync 0003](../sync/decisions/0003-runs-queue-and-overlap.md),
+[sync 0005](../sync/decisions/0005-failures-cancel-and-notices.md),
+[sync 0007](../sync/decisions/0007-nas-sync-import.md),
+[platform 0011](../platform/decisions/0011-live-run-progress.md).
+
+- **Purpose:** what needs attention now, and every disk at a glance.
+- **Shows:**
+  - one alert per [notice](#notices): danger for a failed run, warning for a skipped run or a
+    warning;
+  - **Running now:** the run in progress with the same live progress as [Run](#run), and what is
+    next in the queue;
+  - **Next scheduled runs;**
+  - a card per disk: its state badge, pool space (`QuotaMeter`), queue, last run and next run.
+- **Actions:** Add disk; Mark seen on each notice, and Run again on a failed or skipped one; open a
+  run, a job or a disk. A notice caused by a disk problem links to the disk to resolve it (such as
+  Import anyway).
+- **States:** default; all quiet (no notices, nothing running); no disks yet (Add disk, and a
+  "Moving from nas-sync?" card with the `sudo notlost migrate-nas-sync <config.json>` command to
+  copy); loading; error.
+- **Leads to:** Run, Job, Disk, Add disk.
+
+## Disks
+
+`/disks`. [devices spec](../devices/spec.md).
+
+- **Purpose:** every USB backup disk.
+- **Shows:** a table of Disk (label and model), State, Pool, Space, Queue, Last run (with the New
+  badge of a notice) and Next run. The State column shows the power state (Asleep, Waking, Awake,
+  Going to sleep) or, when the disk has one, its problem (such as Pool in use by another system).
+- **Actions:** Add disk; open a disk; a row menu with Browse files, View snapshots and Settings.
+- **States:** default; no disks yet; loading; error.
+- **Leads to:** Add disk, Disk and its tabs.
+
+## Add disk
+
+`/disks/new`, a dialog over Disks.
+[devices 0001](../devices/decisions/0001-adding-and-recognising-disks.md),
+[devices 0002](../devices/decisions/0002-wake-readiness-and-sleep.md).
+
+- **Purpose:** add a USB disk the server sees, so jobs can copy to it.
+- **Shows:** the USB disks the host sees (model, serial, port, size); disks already added are shown
+  disabled as "Added as Backup A". A Label field.
+- **Actions:** Add disk, which wakes the disk once to read its pool and fingerprint; Cancel.
+- **States:**
+  - pick a disk;
+  - disk with no serial: an info alert that it is recognised by vendor, product and USB port and
+    checked by pool GUID, and that moving it to another port asks for a confirmation;
+  - reading the disk: the steps (waking, waiting for the pool, finding the pool);
+  - pool found: the pool's name and GUID, with Create sync job and Open disk;
+  - no pool found, and more than one pool: both refused with their reason;
+  - no new disk found;
+  - error.
+- **Leads to:** Disk, Create sync job, or back to Disks.
+
+## Disk
+
+`/disks/:diskId` and its link tabs: Overview, Sync jobs, Snapshots, Files, Settings. The header
+shows the disk's label, its state badge, and its model and pool.
+
+### Disk › Overview
+
+[devices 0002](../devices/decisions/0002-wake-readiness-and-sleep.md),
+[devices 0003](../devices/decisions/0003-pool-import.md),
+[devices 0004](../devices/decisions/0004-operation-queue-and-leases.md),
+[browse 0002](../browse/decisions/0002-waking-leases-and-open-streams.md),
+[browse 0005](../browse/decisions/0005-encrypted-disks-and-snapshot-view.md).
+
+- **Purpose:** the disk's power, what keeps it awake, its queue and its identity. Wake and sleep by
+  hand.
+- **Shows:**
+  - **Power** card: the state, and **What keeps it awake**: the run in progress, a browse session,
+    or a wake by hand, each with until when;
+  - **Queue:** the run in progress and the queued runs, in order;
+  - **Recent runs,** with the New badge of a notice;
+  - **Space** (`QuotaMeter`) and **Details:** pool, GUID, fingerprint (vendor:product:serial), USB
+    port, sleep setting, retention, last woken and next run.
+- **Actions:**
+  - **Wake disk** keeps the disk awake like a browse session (see
+    [Choices the domain docs leave open](#choices-the-domain-docs-leave-open)).
+  - **Sleep disk** is disabled with its reason while a run is queued or running. While a browse
+    session is open it asks "End browsing and sleep?" first.
+  - **Cancel run** on a queued run, after a confirm dialog.
+- **States:** run in progress; awake, browsing; asleep; waking (an indeterminate bar, the time so far
+  against the wait limit, and the steps); going to sleep (unmount, export, power down); disk not
+  ready; pool in use by another system (**Import anyway**: a danger dialog that needs a "No other
+  system is using this pool" tick, and says the action goes to the audit log); export failed (the
+  disk stays awake); not found (unplugged); which disk (two disks with no serial: pick one by port);
+  locked (encrypted, which v1 doesn't unlock); loading; error.
+- **Leads to:** Run, Disk › Files (the browse session).
+
+### Disk › Sync jobs
+
+[sync 0003](../sync/decisions/0003-runs-queue-and-overlap.md).
+
+- **Purpose:** the jobs that copy to this disk; they share its queue and run one at a time.
+- **Shows:** the same table as [Sync jobs](#sync-jobs), for this disk only.
+- **Actions:** New sync job, and the row actions of Sync jobs.
+- **States:** default; empty.
+- **Leads to:** Job, Create sync job.
+
+### Disk › Snapshots
+
+[snapshots spec](../snapshots/spec.md), [snapshots 0001](../snapshots/decisions/0001-engine-creation-and-naming.md)
+to [0004](../snapshots/decisions/0004-scope-versions-and-failures.md),
+[browse 0005](../browse/decisions/0005-encrypted-disks-and-snapshot-view.md).
+
+- **Purpose:** the disk's snapshots, and how many are kept.
+- **Shows:** a table with a select column, Snapshot (label above the mono name), Kind (Automatic,
+  Manual, Other), Created, Used, Referenced and Status (Protected, Being viewed, or "Another tag,
+  can't release").
+  - **Used** is shown as ZFS reports it, with a hint that it changes when neighbouring snapshots are
+    removed. The removal dialog shows the real space freed, from the dry run.
+  - Only unprotected NotLost snapshots that aren't being viewed can be selected. Other snapshots
+    (not made by NotLost) only offer Browse.
+- **Actions:**
+  - **Take snapshot:** a dialog with an optional label; it needs the disk awake.
+  - **Remove selected:** a dialog with the dry-run list and the space freed, confirmed with
+    "Remove snapshots".
+  - **Protect selected**, and **Protect** and **Unprotect** per row (Unprotect asks first).
+  - **Edit retention:** days, weeks and months. It is stored by NotLost, so it can be edited while
+    the disk is asleep. Lowering a count lists the snapshots the next prune would remove and the
+    space, and makes Save a danger button; while the disk is asleep the dialog says that list can't
+    be shown.
+  - **Browse:** opens Disk › Files in that snapshot.
+- **States:** default; asleep (Wake disk to list them); no snapshots; take snapshot failed, removal
+  failed and protect failed (ZFS's message on the row or in an alert, with Try again); loading;
+  error.
+- **Leads to:** Disk › Files.
+
+### Disk › Files
+
+[browse spec](../browse/spec.md), [browse 0001](../browse/decisions/0001-reading-files-through-the-helper.md)
+to [0005](../browse/decisions/0005-encrypted-disks-and-snapshot-view.md).
+
+- **Purpose:** browse the pool live or inside one snapshot, and download single files.
+- **Shows:**
+  - a toolbar with the **View** menu (Live, or one snapshot by date, label and name) and breadcrumbs
+    of the path from the pool's root;
+  - in a snapshot, a "Snapshot view" strip with **Back to live**;
+  - the browse session alert: until when it keeps the disk awake, with **End browsing**;
+  - a table of Name, Type, Size and Modified, with a Download button per file, in pages. Datasets
+    show as folders. Symbolic links show their target, special files and unreadable entries show a
+    badge, and names that aren't UTF-8 are shown escaped. None of these can be downloaded; the
+    disabled button says why.
+- **Actions:** open a folder; switch view; Download a file; End browsing.
+- **States:** live view; snapshot view; snapshot view where a dataset doesn't have that snapshot
+  ("Not in this snapshot"); snapshots can't be opened because the dataset's `snapdir` is disabled
+  (the host's error, and Back to live); asleep (Wake disk to browse); waking; run in progress (a
+  notice that files may change while the run copies, with View run); session ended (the disk then
+  sleeps as its sleep setting says); over the listing limit (the first entries, unsorted); empty
+  folder; locked; loading; error.
+- **Leads to:** Run.
+
+### Disk › Settings
+
+[devices 0001](../devices/decisions/0001-adding-and-recognising-disks.md),
+[devices 0002](../devices/decisions/0002-wake-readiness-and-sleep.md).
+
+- **Purpose:** the disk's label and its sleep setting.
+- **Shows:** Label; **Sleep when the queue is empty** (`Switch`); read-only identity (fingerprint,
+  port, pool, GUID); retention, linking to Disk › Snapshots.
+- **Actions:** Save changes.
+- **States:** default; label missing; saving; saved; loading; error.
+
+v1 has no way to remove a disk: the devices docs don't define one.
+
+## Sync jobs
+
+`/jobs`. [sync 0001](../sync/decisions/0001-sync-job-and-terms.md),
+[sync 0003](../sync/decisions/0003-runs-queue-and-overlap.md),
+[sync 0004](../sync/decisions/0004-rsync-options-and-deletion.md).
+
+- **Purpose:** every sync job.
+- **Shows:** a table of Job (name and share), Disk, Folder, Schedule, Last run (with the New badge of
+  a notice), Next run and Status (Enabled or Disabled).
+- **Actions:** New sync job; per row, Run now and a menu with Dry run, Edit, Disable or Enable, and
+  Delete. Delete asks first and says it goes to the audit log; it is disabled while the job has a
+  queued or running run.
+- **States:** default; empty (New sync job); loading; error.
+- **Leads to:** Job, Create sync job, Edit sync job, Run.
+
+## Create sync job and Edit sync job
+
+`/jobs/new`, `/jobs/:jobId/edit`. [sync 0001](../sync/decisions/0001-sync-job-and-terms.md),
+[sync 0002](../sync/decisions/0002-schedules.md),
+[sync 0004](../sync/decisions/0004-rsync-options-and-deletion.md),
+[platform 0002](../platform/decisions/0002-secrets-and-audit-log.md).
+
+- **Purpose:** set up what a job copies, where to and when.
+- **Shows:**
+  - **Share:** Name, Share address (`//host/share`), Subfolder, Username, Password. On edit, an empty
+    password keeps the saved one.
+  - **Destination:** Disk and Folder in the pool.
+  - **Schedule:** None, Daily, Weekly (weekday tags) or Monthly (a day of the month), and a time,
+    with a note that times are the host's time zone.
+  - **Mirror** (`Switch`), with what it deletes and its guard as sync 0004 states them; **Exclude
+    patterns**; **Enabled**.
+- **Actions:** Create sync job or Save changes; Cancel.
+- **States:** default; validation error (each field's error under it); editing while a run is in
+  progress (an info alert: the run keeps the settings it started with, and changes apply from the
+  next run).
+- **Leads to:** Job.
+
+## Job
+
+`/jobs/:jobId`. [sync 0003](../sync/decisions/0003-runs-queue-and-overlap.md),
+[sync 0004](../sync/decisions/0004-rsync-options-and-deletion.md),
+[sync 0005](../sync/decisions/0005-failures-cancel-and-notices.md),
+[devices 0002](../devices/decisions/0002-wake-readiness-and-sleep.md).
+
+- **Purpose:** one sync job: its latest outcome, its runs and its settings.
+- **Shows:** the alert of an unseen [notice](#notices) (with Mark seen); the run in progress; the run
+  history table; the job's settings as details.
+- **Actions:**
+  - **Run now** opens a dialog with **Dry run** and **Keep the disk awake** ticks. When the disk is
+    asleep it says the disk wakes first. When the job is already queued or running, the dialog
+    refuses and offers Open run.
+  - Edit; a menu with Dry run, Disable or Enable, and Delete (as on [Sync jobs](#sync-jobs)).
+- **States:** default; running; disabled; loading; error.
+- **Leads to:** Run, Edit sync job, Disk.
+
+## Run history
+
+`/runs`. [sync 0005](../sync/decisions/0005-failures-cancel-and-notices.md),
+[sync 0006](../sync/decisions/0006-run-history-and-logs.md).
+
+- **Purpose:** every run of every job.
+- **Shows:** filter tags with counts (All, Running or queued, Failed, Skipped, Dry runs); a table of
+  Run, Status (with Dry run and New badges), Job (with its disk below), Trigger, Queued, Started,
+  Duration, Copied, Deleted and Notice (the error or warning).
+- **Actions:** Mark all seen; filter; open a run or a job; Previous and Next pages.
+- **States:** default; empty; loading; error.
+- **Leads to:** Run, Job.
+
+## Run
+
+`/runs/:runId`. [platform 0011](../platform/decisions/0011-live-run-progress.md),
+[sync 0004](../sync/decisions/0004-rsync-options-and-deletion.md) to
+[0006](../sync/decisions/0006-run-history-and-logs.md),
+[snapshots 0004](../snapshots/decisions/0004-scope-versions-and-failures.md).
+
+- **Purpose:** one run: its steps, live progress, its outcome and its log.
+- **Shows:**
+  - a summary (job, disk, trigger, queued, started, ended, duration, files copied, data copied,
+    files deleted, snapshot);
+  - the steps as a `Timeline`, oldest first: Queued, Waking disk, Mounting share, Copying,
+    Snapshot, Pruning;
+  - **while running:** an indeterminate progress bar with files and data copied so far, files
+    deleted, speed, elapsed time and the current file. There is no percentage or time left, as the
+    total isn't known until rsync ends;
+  - **when it failed:** a danger alert with the error and what to do, such as a link to the disk to
+    Import anyway when its pool is in use by another system. A run cut off by a restart fails as
+    interrupted. A skipped run or a warning (a failed snapshot or prune) shows a warning alert. A
+    cancelled run says the files copied so far stay, and the next run continues them;
+  - **a dry run:** what would be copied and deleted, and no snapshot;
+  - **Log:** mono lines on a sunken panel, error lines in danger colour, a Live badge while running,
+    and an **Errors only** filter.
+- **Actions:** Cancel run (confirm dialog) while queued or running; Mark seen on a notice; Run again
+  after a failed, skipped or cancelled run, and Run now after a dry run; open the job or the disk.
+- **States:** by the run's status (queued, running, succeeded, failed, cancelled, skipped), with a
+  warning or as a dry run, and: interrupted; log trimmed (over the cap; error lines kept); log
+  expired (the summary stays); loading; error.
+- **Leads to:** Job, Disk.
+
+## Audit log
+
+`/audit`. [platform 0002](../platform/decisions/0002-secrets-and-audit-log.md),
+[devices 0003](../devices/decisions/0003-pool-import.md),
+[snapshots 0003](../snapshots/decisions/0003-protection-and-removal.md).
+
+- **Purpose:** the append-only record of destructive actions.
+- **Shows:** a table of When (UTC), Who (always the admin account), What, Disk, Result and Detail; a
+  disk filter; Previous and Next pages. The entries are snapshot removals, prunes, protects and
+  unprotects, Import anyway, Delete sync job, and the files a mirror run deleted.
+- **States:** default; empty; loading; error.
+
+## Questions this map answers
+
+These were left to the screen design by the domain READMEs:
+
+- **How a run's live progress and failures are shown:** see [Run](#run), [Overview](#overview) and
+  [Run history](#run-history).
+- **Whether a disk can be woken and put to sleep by hand:** yes, on [Disk › Overview](#disk--overview).
+- **What each snapshot shows, and how Used is shown:** see [Disk › Snapshots](#disk--snapshots).
+- **What the file browser looks like, and how to switch between live and a snapshot:** the View menu
+  on [Disk › Files](#disk--files), and Browse on Disk › Snapshots.
+
+## Choices the domain docs leave open
+
+The prototype shows these; confirm or change them in the domain docs before they are built.
+
+- **Sign-in pause:** 5 wrong passwords pause sign-in for 15 minutes.
+  [platform 0001](../platform/decisions/0001-access-and-sign-in.md) gives no numbers (platform
+  README, open questions).
+- **Wake by hand:** Wake disk takes a "Woken by hand" lease that lasts until 10 minutes after the
+  last action on the disk, like a browse session. [devices 0004](../devices/decisions/0004-operation-queue-and-leases.md)
+  defines only run and browse leases.
+- **Monthly schedule:** days 1 to 28, so every month has the day.
+  [sync 0002](../sync/decisions/0002-schedules.md) says only "monthly on a day".
+- **Audit log:** "sync-delete actions" in [platform 0002](../platform/decisions/0002-secrets-and-audit-log.md)
+  is read as Delete sync job and the files a mirror run deletes. Automatic prunes and mirror
+  deletions are recorded under the admin account, as "who" is always that account.
+- **Jobs with a run queued or running:** Delete is disabled until the run ends or is cancelled, and
+  edits apply from the next run.
+- **Delete sync job and run history:** what deleting a job does to its run history (sync README,
+  open questions).

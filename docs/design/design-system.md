@@ -24,7 +24,7 @@ NotNullSoft's.
 | `@not-unreachable/design-system`, `@not-unreachable/tsconfig`, the `@not-unreachable/source` export condition | `@notlost/design-system`, `@notlost/tsconfig`, `@notlost/source` |
 | `PRODUCT_NAME = "NotUnreachable"`, the name in the README, `tokens.json`, TSDoc examples and tests | `PRODUCT_NAME = "NotLost"` |
 | `nu-` prefixes: the oxlint plugin `nu-design-system`, `@keyframes nu-spin`, the `nu-theme` localStorage key and the `--nu-*` component custom properties | `nl-`: `nl-design-system`, `nl-spin`, `nl-theme`, `--nl-*` |
-| The "nu" mark in `src/brand/mark.ts` and every static brand file | The "nl" mark (below), with the files generated again |
+| The "nu" mark in `src/brand/mark.ts` and every static brand file | NotLost's own mark (below), with the files generated again |
 | `src/brand/NOTICE.md` | Rewritten for NotLost's mark and the repository's GPL-3.0 licence |
 
 Nothing was removed from the package.
@@ -44,13 +44,13 @@ notnullsoft|not[-_ ]null[-_ ]soft|\bnns[-_]|nnsoft|notunreachable|not[-_ ]unreac
 
 - **Name:** "NotLost", one word, capital N and L, in copy and in `<title>`.
   `<Wordmark />` renders it as live text in Geist semibold.
-- **Mark: the "nl" route.** A lowercase "nl" drawn as one unbroken route: the
-  "n" arch flows down into a low turn and up the tall "l" stem, which ends at a
-  node on top, like a pin on a map. It is the sibling of not-unreachable's "nu"
-  mark, in the same style: `--accent` on a rounded square of `--surface-sunken`,
-  a 32-unit grid, a 3.5-unit stroke with round caps and joins, and a node of
-  radius 3. The favicon's cut has a 4-unit stroke and a node of radius 3.25, so
-  the stems stay apart at 16px. `scripts/contrast.test.ts` checks the accent
+- **Mark: the keep.** A solid "L" that holds a square block in its corner: what
+  is kept stays in place. It is drawn as filled shapes, not a stroked route, so
+  it stays apart from not-unreachable's "nu" route mark. `--accent` on a rounded
+  square of `--surface-sunken`, a 32-unit grid: an 18-unit drawing with
+  5.5-unit arms, a 9.5-unit block, 3 units between the parts and 2-unit corner
+  radii. The favicon's cut is a 20-unit drawing with 6-unit arms and an 11-unit
+  block, so the parts read at 16px. `scripts/contrast.test.ts` checks the accent
   against the square and the backgrounds.
 
 ## Regenerating
