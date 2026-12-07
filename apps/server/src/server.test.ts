@@ -5,17 +5,17 @@ import { errorBodySchema, healthSchema } from "@notlost/contracts";
 import { IN_MEMORY, schemaInfo } from "@notlost/core";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildServer } from "./server.ts";
+import { startTestServer, type TestServer } from "./test-support.ts";
 
 let directory = "";
-let app: FastifyInstance | undefined;
+let started: TestServer | undefined;
 
 async function start(options: { webRoot?: string; databasePath?: string } = {}): Promise<FastifyInstance> {
-  app = await buildServer({
+  started = await startTestServer({
     databasePath: options.databasePath ?? IN_MEMORY,
     ...(options.webRoot === undefined ? {} : { webRoot: options.webRoot }),
   });
-  return app;
+  return started.app;
 }
 
 beforeEach(() => {
@@ -27,8 +27,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await app?.close();
-  app = undefined;
+  await started?.app.close();
+  started = undefined;
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -47,9 +47,11 @@ describe("GET /api/health", () => {
 describe("unknown /api routes", () => {
   it("answer a JSON 404 with the shared error body, even with the web app served", async () => {
     const server = await start({ webRoot: join(directory, "web") });
+    await started?.signIn();
+    const cookie = String(started?.cookie());
 
     for (const url of ["/api/unknown", "/api", "/api/health/extra"]) {
-      const response = await server.inject({ method: "GET", url });
+      const response = await server.inject({ method: "GET", url, headers: { cookie } });
       expect(response.statusCode, url).toBe(404);
       expect(response.headers["content-type"]).toMatch(/^application\/json/);
       expect(errorBodySchema.parse(response.json()).code).toBe("not-found");
@@ -63,6 +65,23 @@ describe("unknown /api routes", () => {
 
     expect(response.statusCode).toBe(404);
     expect(errorBodySchema.safeParse(response.json()).success).toBe(true);
+  });
+});
+
+describe("the session guard", () => {
+  it("answers unknown /api routes with 401 when signed out", async () => {
+    const server = await start();
+
+    const response = await server.inject({ method: "GET", url: "/api/unknown" });
+
+    expect(response.statusCode).toBe(401);
+    expect(errorBodySchema.parse(response.json()).code).toBe("signed-out");
+  });
+
+  it("leaves the web app public", async () => {
+    const server = await start({ webRoot: join(directory, "web") });
+
+    expect((await server.inject({ method: "GET", url: "/" })).statusCode).toBe(200);
   });
 });
 

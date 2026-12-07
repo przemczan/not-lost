@@ -1,0 +1,73 @@
+import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fastify";
+import { IN_MEMORY } from "@notlost/core";
+import type { Clock } from "./clock.ts";
+import { createPasswordHasher, createSessionsService, resetAdminPassword } from "./modules/auth/index.ts";
+import { buildServer } from "./server.ts";
+
+export const PASSWORD = "correct horse battery";
+export const HOST = "notlost.test";
+
+export interface FakeClock {
+  readonly clock: Clock;
+  advance(milliseconds: number): void;
+}
+
+export function fakeClock(start = "2026-01-01T00:00:00.000Z"): FakeClock {
+  let now = new Date(start).getTime();
+  return {
+    clock: () => new Date(now),
+    advance(milliseconds) {
+      now += milliseconds;
+    },
+  };
+}
+
+const sameOriginHeaders = { host: HOST, origin: `http://${HOST}`, "x-notlost-request": "1" };
+
+export interface TestServer {
+  readonly app: FastifyInstance;
+  /** A request as the web app sends it: same origin, with the marker header and the session cookie if signed in. */
+  request(options: InjectOptions): Promise<LightMyRequestResponse>;
+  /** The session cookie, once signed in. */
+  cookie(): string | undefined;
+  signIn(password?: string): Promise<LightMyRequestResponse>;
+}
+
+export interface TestServerOptions {
+  readonly databasePath?: string;
+  readonly clock?: Clock;
+  readonly webRoot?: string;
+  readonly trustProxy?: boolean;
+  /** Set a password before starting; true unless `false`. */
+  readonly withPassword?: boolean;
+}
+
+export async function startTestServer(options: TestServerOptions = {}): Promise<TestServer> {
+  const clock = options.clock ?? fakeClock().clock;
+  const app = await buildServer({
+    databasePath: options.databasePath ?? IN_MEMORY,
+    clock,
+    trustProxy: options.trustProxy ?? false,
+    ...(options.webRoot === undefined ? {} : { webRoot: options.webRoot }),
+  });
+  if (options.withPassword !== false) {
+    await resetAdminPassword(app.database, createPasswordHasher(), createSessionsService(app.database, clock), PASSWORD, clock);
+  }
+  let cookie: string | undefined;
+  const request = (inject: InjectOptions): Promise<LightMyRequestResponse> =>
+    app.inject({
+      ...inject,
+      headers: { ...sameOriginHeaders, ...(cookie === undefined ? {} : { cookie }), ...inject.headers },
+    });
+  return {
+    app,
+    request,
+    cookie: () => cookie,
+    async signIn(password = PASSWORD) {
+      const response = await request({ method: "POST", url: "/api/session", payload: { password } });
+      const set = response.headers["set-cookie"];
+      if (typeof set === "string") cookie = set.split(";")[0];
+      return response;
+    },
+  };
+}

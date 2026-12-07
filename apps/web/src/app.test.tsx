@@ -1,38 +1,35 @@
-import { render, screen } from "@testing-library/react";
-import { createMemoryRouter } from "react-router";
-import { RouterProvider } from "react-router/dom";
-import { QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createQueryClient } from "./app.tsx";
-import { appRoutes } from "./routes.tsx";
+import { screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { mockApi, noUnseen, renderApp, signedIn, signedOut } from "../test/index.ts";
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
+describe("the app", () => {
+  it("sends a visitor who is not signed in to Sign in, remembering the page", async () => {
+    mockApi({ "GET /api/session": signedOut });
 
-function renderShell(): void {
-  render(
-    <QueryClientProvider client={createQueryClient()}>
-      <RouterProvider router={createMemoryRouter(appRoutes)} />
-    </QueryClientProvider>,
-  );
-}
+    const router = renderApp("/audit?page=2");
 
-describe("the shell", () => {
-  it("shows the name and the server's health", async () => {
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json({ status: "ok" })));
-
-    renderShell();
-
-    expect(screen.getByText("NotLost")).toBeTruthy();
-    expect(await screen.findByText("Server is ok")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(new URLSearchParams(router.state.location.search).get("next")).toBe("/audit?page=2");
   });
 
-  it("says when the server doesn't answer", async () => {
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Failed to fetch")));
+  it("sends a visitor who is signed in past Sign in", async () => {
+    mockApi({ "GET /api/session": signedIn, "GET /api/notices/summary": noUnseen });
 
-    renderShell();
+    const router = renderApp("/sign-in?next=/disks");
 
-    expect(await screen.findByText("Server is not answering")).toBeTruthy();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/disks"));
+  });
+
+  it("goes back to the Sign in page when the server says the session is gone", async () => {
+    mockApi({
+      "GET /api/session": signedIn,
+      "GET /api/notices/summary": () => Response.json({ code: "signed-out", message: "Sign in again." }, { status: 401 }),
+    });
+
+    const router = renderApp("/disks");
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/sign-in"));
+    expect(new URLSearchParams(router.state.location.search).get("next")).toBe("/disks");
   });
 });

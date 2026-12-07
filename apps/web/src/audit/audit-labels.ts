@@ -1,0 +1,12 @@
+import type { AuditAction } from "@notlost/contracts";
+
+/** What each recorded action is called on screen; the one place the audit log's wording lives. */
+export const auditActionLabels: Record<AuditAction, string> = {
+  "snapshot-remove": "Remove snapshot",
+  "snapshot-prune": "Prune snapshots",
+  "snapshot-protect": "Protect snapshot",
+  "snapshot-unprotect": "Unprotect snapshot",
+  "pool-import-anyway": "Import anyway",
+  "sync-job-delete": "Delete sync job",
+  "mirror-delete": "Delete mirrored files",
+};

@@ -1,7 +1,46 @@
-import { sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { check, index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /** Facts about the database itself, as key and value. The feature tables are added by the Tasks that need them. */
 export const schemaInfo = sqliteTable("schema_info", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
 });
+
+/** The one admin account: a single row with `id = 1`. No password hash means no password is set yet. */
+export const admin = sqliteTable(
+  "admin",
+  {
+    id: integer("id").primaryKey(),
+    passwordHash: text("password_hash"),
+    passwordChangedAt: text("password_changed_at"),
+    failedSignIns: integer("failed_sign_ins").notNull().default(0),
+    pausedUntil: text("paused_until"),
+  },
+  (table) => [check("admin_single_row", sql`${table.id} = 1`)],
+);
+
+/** Server-side sessions. Only the SHA-256 of the cookie's token is stored. Times are ISO UTC. */
+export const sessions = sqliteTable("sessions", {
+  id: text("id").primaryKey(),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdAt: text("created_at").notNull(),
+  lastSeenAt: text("last_seen_at").notNull(),
+});
+
+/** The append-only audit log. Database triggers refuse UPDATE and DELETE (see the migration). */
+export const auditEntries = sqliteTable(
+  "audit_entries",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    at: text("at").notNull(),
+    who: text("who").notNull(),
+    action: text("action").notNull(),
+    // No foreign key: an entry outlives its disk.
+    diskId: text("disk_id"),
+    diskName: text("disk_name"),
+    result: text("result").notNull(),
+    detail: text("detail").notNull(),
+  },
+  (table) => [index("audit_entries_at_index").on(table.at), index("audit_entries_disk_at_index").on(table.diskId, table.at)],
+);

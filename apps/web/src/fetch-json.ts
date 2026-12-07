@@ -1,19 +1,76 @@
+import { errorBodySchema, type ErrorBody } from "@notlost/contracts";
 import type { z } from "zod";
 
 /** A request that came back with a status outside 200–299. */
 export class ApiError extends Error {
   override readonly name = "ApiError";
   readonly status: number;
+  /** The parsed error body, when the server sent one. */
+  readonly body: ErrorBody | undefined;
+  /** The whole parsed JSON, for the extra fields some errors carry (`triesLeft`, `pausedUntil`). */
+  readonly payload: unknown;
 
-  constructor(status: number) {
-    super(`The server answered ${status}.`);
+  constructor(status: number, payload?: unknown) {
+    const parsed = errorBodySchema.loose().safeParse(payload);
+    super(parsed.success ? parsed.data.message : `The server answered ${status}.`);
     this.status = status;
+    this.payload = payload;
+    this.body = parsed.success ? { code: parsed.data.code, message: parsed.data.message } : undefined;
   }
+}
+
+type SignedOutHandler = () => void;
+
+let signedOutHandler: SignedOutHandler | null = null;
+
+/**
+ * Registers what happens when the server says the session is gone (401 `signed-out`); the app sets it
+ * once its router and cache exist. Returns a function that removes it.
+ */
+export function onSignedOut(handler: SignedOutHandler): () => void {
+  signedOutHandler = handler;
+  return () => {
+    if (signedOutHandler === handler) signedOutHandler = null;
+  };
+}
+
+export type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE";
+
+async function readPayload(response: Response): Promise<unknown> {
+  if (response.status === 204) return undefined;
+  const text = await response.text();
+  if (text === "") return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+async function request(url: string, init: RequestInit): Promise<unknown> {
+  const response = await fetch(url, { credentials: "same-origin", ...init });
+  const payload = await readPayload(response);
+  if (!response.ok) {
+    const error = new ApiError(response.status, payload);
+    if (response.status === 401 && error.body?.code === "signed-out") signedOutHandler?.();
+    throw error;
+  }
+  return payload;
 }
 
 /** GETs `url` and parses the JSON answer with `schema`, so a body that doesn't match the contract is an error. */
 export async function fetchJson<Schema extends z.ZodType>(schema: Schema, url: string): Promise<z.output<Schema>> {
-  const response = await fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } });
-  if (!response.ok) throw new ApiError(response.status);
-  return schema.parse(await response.json());
+  return schema.parse(await request(url, { headers: { Accept: "application/json" } }));
+}
+
+/**
+ * Sends a write (`POST`, `PUT`, `PATCH`, `DELETE`) with the header every write carries, and
+ * resolves when the server answers with a success status. A 204 has no body to read.
+ */
+export async function sendJson(method: WriteMethod, url: string, body?: unknown): Promise<void> {
+  await request(url, {
+    method,
+    headers: { Accept: "application/json", "Content-Type": "application/json", "X-NotLost-Request": "1" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 }

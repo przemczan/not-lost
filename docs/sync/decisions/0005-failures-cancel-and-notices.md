@@ -18,6 +18,7 @@ In `nas-sync` a failed task does not stop the others and failure is returned at 
 - A queued run can be cancelled and is removed from the queue. A running run is cancelled by stopping rsync and unmounting the share; its status is `cancelled` and the files already copied stay.
 - A run that was running when the helper or the host restarted is marked `failed` ("interrupted") by the server ([platform 0013](../../platform/decisions/0013-helper-protocol.md)).
 - Failed and skipped runs show on the dashboard and in the disk and job lists until the user marks them seen. Every run end is one internal event, so a channel such as email or a webhook can be added later without changing jobs or runs.
+- A notice is not a record of its own: it is the run's own "seen" state. The frame counts notices through providers that feature modules register with the server's notice registry.
 
 ## Consequences
 

@@ -24,4 +24,5 @@ SMB credentials are encrypted at rest in the app's database with a key in a root
 - Decrypted credentials still have to reach `mount.cifs` at mount time; how is a sync open question.
 - Secrets are never returned by the API or written to logs.
 - With a single user, "who" in the audit log is always the admin account.
-- The app offers no way to edit or delete audit entries.
+- The app offers no way to edit or delete audit entries. Database triggers refuse every UPDATE and DELETE on the table.
+- Audit entries are kept for good. Their times are UTC. Features write them only through the server's `audit.record(...)`, in the same flow as the action.

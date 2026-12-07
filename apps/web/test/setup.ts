@@ -20,3 +20,25 @@ if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
     dispatchEvent: () => false,
   });
 }
+
+// jsdom has no Popover API, which the design system's Menu (the account menu) uses. It only has to open and close here.
+if (typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover !== "function") {
+  const OPEN = "data-popover-open";
+  Object.defineProperties(HTMLElement.prototype, {
+    showPopover: {
+      configurable: true,
+      value(this: HTMLElement) {
+        this.setAttribute(OPEN, "");
+      },
+    },
+    hidePopover: {
+      configurable: true,
+      value(this: HTMLElement) {
+        this.removeAttribute(OPEN);
+      },
+    },
+  });
+  const sheet = document.createElement("style");
+  sheet.textContent = `[popover][${OPEN}] { display: block; }`;
+  document.head.append(sheet);
+}

@@ -9,10 +9,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-web.ts",
     "dev": "node --watch --conditions=@notlost/source src/main.ts",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "admin:reset": "node --conditions=@notlost/source src/cli.ts reset-admin"
   },
   "dependencies": {
     "@fastify/static": "10.1.12",
+    "@node-rs/argon2": "2.2.2",
     "@notlost/contracts": "workspace:*",
     "@notlost/core": "workspace:*",
     "fastify": "5.12.8",
