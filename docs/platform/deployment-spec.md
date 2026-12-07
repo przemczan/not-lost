@@ -108,6 +108,8 @@ The installer enables `notlost-helper.socket`, `notlost.service` and `notlost-ba
 
 The install fails when `systemd-analyze security --threshold` finds an exposure above 2.0 in `notlost.service` or `notlost-backup.service`.
 
+Measured on the NAS host (systemd 257, Debian 13 / Proxmox VE, NotLost 0.1.0): `notlost.service` 1.5, `notlost-backup.service` 1.4 ([acceptance](research/acceptance-nas.md)).
+
 ### Sandbox: the helper unit
 
 The helper runs as root and has **no mount namespace**. It has none of `ProtectSystem`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ReadOnlyPaths` or `ProtectKernel*`:
@@ -115,7 +117,7 @@ The helper runs as root and has **no mount namespace**. It has none of `ProtectS
 - `zpool import`, `zfs mount` and `mount.cifs` have to land in the host's mount namespace. In a private one the pools and shares would be mounted where nothing else can see them.
 - Waking and sleeping a disk is a USB bind or unbind: a write to `/sys/bus/usb/drivers/usb/bind` or `unbind` ([devices 0002](../devices/decisions/0002-wake-readiness-and-sleep.md)). That rules out `ProtectKernelTunables` and a read-only `/sys`.
 
-Its hardening is capabilities, system calls, devices and sockets instead. Its exposure is printed by the installer, not limited, and the Acceptance Task measures it on the NAS.
+Its hardening is capabilities, system calls, devices and sockets instead. Its exposure is printed by the installer, not limited: on the NAS host (systemd 257, NotLost 0.1.0) it measured 4.9 ([acceptance](research/acceptance-nas.md)).
 
 | Setting                                                       | Why                                                                                                                                                                                                                                                                  |
 | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

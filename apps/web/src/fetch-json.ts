@@ -68,11 +68,17 @@ export async function fetchJson<Schema extends z.ZodType>(schema: Schema, url: s
  * resolves when the server answers with a success status. A 204 has no body to read.
  */
 export async function sendJson(method: WriteMethod, url: string, body?: unknown): Promise<void> {
-  await request(url, {
-    method,
-    headers: { Accept: "application/json", "Content-Type": "application/json", "X-NotLost-Request": "1" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  await request(url, writeInit(method, body));
+}
+
+/**
+ * A write's request. It declares a JSON body only when it sends one: the server refuses an empty body declared as
+ * JSON, and a write such as Wake has none.
+ */
+function writeInit(method: WriteMethod, body: unknown): RequestInit {
+  const headers = { Accept: "application/json", "X-NotLost-Request": "1" };
+  if (body === undefined) return { method, headers };
+  return { method, headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
 /** Like `sendJson`, for a write whose answer has a body: parses it with `schema`. */
@@ -82,11 +88,5 @@ export async function sendJsonFor<Schema extends z.ZodType>(
   url: string,
   body?: unknown,
 ): Promise<z.output<Schema>> {
-  return schema.parse(
-    await request(url, {
-      method,
-      headers: { Accept: "application/json", "Content-Type": "application/json", "X-NotLost-Request": "1" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }),
-  );
+  return schema.parse(await request(url, writeInit(method, body)));
 }

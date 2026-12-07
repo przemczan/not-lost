@@ -136,6 +136,19 @@ describe("the disks routes", () => {
     await expect.poll(() => server.app.services.disks.state("d1").power).toBe("awake");
   });
 
+  it("wakes a disk on a request without a body, and refuses an empty body declared as JSON with a 400", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfs.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+
+    const emptyJson = await server.request({ method: "POST", url: "/api/disks/d1/wake", headers: { "content-type": "application/json" } });
+    expect(emptyJson.statusCode).toBe(400);
+    expect(emptyJson.json()).toMatchObject({ code: "invalid-request" });
+
+    expect((await server.request({ method: "POST", url: "/api/disks/d1/wake" })).statusCode).toBe(202);
+  });
+
   it("puts a disk to sleep, and refuses while a run or a browse holds it", async () => {
     await start();
     seed("d1", "Photos");

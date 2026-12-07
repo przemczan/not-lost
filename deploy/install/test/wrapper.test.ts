@@ -107,6 +107,7 @@ describe("the notlost wrapper", () => {
         "EnvironmentFile=/etc/notlost/config.env",
         "Environment=NODE_ENV=production NOTLOST_DATABASE_PATH=/var/lib/notlost/notlost.db NOTLOST_HELPER_SOCKET=/run/notlost/helper.sock",
         "StateDirectory=notlost",
+        "StateDirectoryMode=0700",
         "UMask=0077",
         "ProtectSystem=strict",
         "ProtectHome=yes",

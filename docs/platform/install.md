@@ -156,6 +156,8 @@ Before the first release, once:
 4. **Tag `v0.0.0` on main.** semantic-release has no setting for the first version, so the first `feat` after this tag gives 0.1.0. After the NAS acceptance, a commit with a `BREAKING CHANGE` footer gives 1.0.0.
 5. **Last, set the repository variable `RELEASES_ENABLED` to `true`.** Pushes to main, and manual runs of the Release workflow with the dry run unticked, release only then. A manual dry run (`workflow_dispatch`, the default) works without it, once the keys are pinned (step 2), since its build refuses without them.
 
+The repository must be public: the one-line installer downloads the release assets and nothing signs it in, so a private repository answers 404 to every download.
+
 The arm64 tarball is built on GitHub's `ubuntu-24.04-arm` runner, which depends on the repository's visibility and plan. If it is not available, the build fails; ask for x64 only and change [0004](decisions/0004-installer-updates-and-rollback.md) with it.
 
 ### Rotating keys

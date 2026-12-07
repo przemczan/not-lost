@@ -8,7 +8,7 @@ A Task that needs a new operation or a changed argument rule edits this file, th
 
 ## Transport and framing
 
-- **Socket.** The helper listens on fd 3 when systemd passes it (`LISTEN_PID` is the helper's pid and `LISTEN_FDS` is 1). Otherwise it creates `NOTLOST_HELPER_SOCKET` with mode 0600, owned by `NOTLOST_HELPER_PEER_UID`. Dev and tests use that path. With a passed fd the helper cannot read the socket's mode from the fd, so the unit's `ListenStream=` must equal `NOTLOST_HELPER_SOCKET`; the helper `stat`s that path.
+- **Socket.** The helper listens on fd 3 when systemd passes it (`LISTEN_PID` is the helper's pid and `LISTEN_FDS` is 1). Otherwise it creates `NOTLOST_HELPER_SOCKET` with mode 0600, owned by `NOTLOST_HELPER_PEER_USER`. Either way the socket must belong to that user: the unit sets it to the socket's `SocketUser`, and the helper resolves its uid at start with `getent passwd`, since sysusers picks the uid per host. Dev and tests use that path. With a passed fd the helper cannot read the socket's mode from the fd, so the unit's `ListenStream=` must equal `NOTLOST_HELPER_SOCKET`; the helper `stat`s that path.
 - **Peer check.** Node has no `SO_PEERCRED` and the supply-chain rules rule out a native addon, so the check is the socket's permissions: the Installer sets `SocketUser=notlost` and `SocketMode=0600`. At start the helper refuses to serve if the socket is group- or world-accessible or has an unexpected owner. It will not replace a file that is not a socket.
 - **One request per connection.** The request is one line, `{"operation": "...", "arguments": {...}}`, at most 64 KiB, complete within 5 s (`TimedOut` otherwise). At most 64 connections are open at once; further ones are dropped. A client must never half-close (`socket.end()`) after writing: the helper treats that as the client leaving.
 - **Reply lines** (newline-delimited JSON, discriminated by `type`):
@@ -157,15 +157,15 @@ Follows [0002](decisions/0002-secrets-and-audit-log.md).
 
 ## Environment
 
-| Variable                  | Default                               | Meaning                                                                       |
-| ------------------------- | ------------------------------------- | ----------------------------------------------------------------------------- |
-| `NOTLOST_HELPER_SOCKET`   | `/run/notlost/helper.sock`            | The socket path. The server reads the same variable.                          |
-| `NOTLOST_HELPER_PEER_UID` | unset                                 | Owner of the socket the helper creates itself.                                |
-| `NOTLOST_DATABASE_PATH`   | `/var/lib/notlost/notlost.db`         | The database, opened read-only.                                               |
-| `NOTLOST_KEY_PATH`        | `/etc/notlost/credentials/master.key` | The key file.                                                                 |
-| `NOTLOST_SMB_MOUNT_ROOT`  | `/run/notlost/mnt`                    | Where SMB shares are mounted, one directory per mountId.                      |
-| `NOTLOST_PROTECTED_POOLS` | empty                                 | Comma-separated pools the helper never touches, besides the pool holding `/`. |
-| `NOTLOST_LOG_LEVEL`       | `info`                                | pino level.                                                                   |
+| Variable                   | Default                               | Meaning                                                                                           |
+| -------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `NOTLOST_HELPER_SOCKET`    | `/run/notlost/helper.sock`            | The socket path. The server reads the same variable.                                              |
+| `NOTLOST_HELPER_PEER_USER` | unset (the unit: `notlost`)           | The one user that may connect, by name: the socket's owner. Unset, root or the helper's own user. |
+| `NOTLOST_DATABASE_PATH`    | `/var/lib/notlost/notlost.db`         | The database, opened read-only.                                                                   |
+| `NOTLOST_KEY_PATH`         | `/etc/notlost/credentials/master.key` | The key file.                                                                                     |
+| `NOTLOST_SMB_MOUNT_ROOT`   | `/run/notlost/mnt`                    | Where SMB shares are mounted, one directory per mountId.                                          |
+| `NOTLOST_PROTECTED_POOLS`  | empty                                 | Comma-separated pools the helper never touches, besides the pool holding `/`.                     |
+| `NOTLOST_LOG_LEVEL`        | `info`                                | pino level.                                                                                       |
 
 ## Testing
 

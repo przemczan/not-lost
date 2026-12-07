@@ -13,6 +13,7 @@ import {
 } from "@notlost/contracts";
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { answerRequestError } from "../../request-error.ts";
 import { SnapshotError, type SnapshotService, type SnapshotServiceErrorCode } from "./types.ts";
 
 type ErrorStatus = 404 | 409 | 502 | 503;
@@ -32,9 +33,9 @@ const errorSchemas = {
   503: errorBodySchema,
 } as const;
 
-/** A request that fails validation is a 400 in the shape of every other error here; anything else keeps Fastify's own answer. */
+/** A request that fails validation is a 400 in the shape of every other error here; anything else as `answerRequestError` says. */
 function answerValidation(error: FastifyError, _request: FastifyRequest, reply: FastifyReply): void {
-  if (error.validation === undefined) void reply.send(error);
+  if (error.validation === undefined) answerRequestError(error, reply);
   else void reply.code(400).send({ code: "invalid-request", message: error.message });
 }
 

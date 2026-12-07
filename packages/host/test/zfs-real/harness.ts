@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, truncate } from "node:fs/promises";
+import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ZfsHarness } from "../../src/contract/zfs.contract.ts";
@@ -26,6 +26,8 @@ export async function realZfsHarness(): Promise<ZfsHarness> {
     async createExportedPool() {
       const name = `${POOL_PREFIX}${randomBytes(4).toString("hex")}`;
       const file = path.join(directory, `${name}.img`);
+      // `truncate` opens the file for update, so it must exist first; growing it then leaves it sparse.
+      await writeFile(file, "", { flag: "wx" });
       await truncate(file, POOL_SIZE_BYTES);
       await zpool("create", "-O", `mountpoint=${path.join(directory, name)}`, name, file);
       created.push(name);

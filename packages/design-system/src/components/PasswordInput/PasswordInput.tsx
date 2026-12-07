@@ -19,7 +19,7 @@ export interface PasswordInputProps extends Omit<InputProps, "type" | "suffix"> 
  *
  * @example
  * <PasswordInput label="Password" required />
- * <PasswordInput label="New password" autoComplete="new-password" hint="At least 12 characters" />
+ * <PasswordInput label="New password" autoComplete="new-password" hint="At least 6 characters" />
  */
 export function PasswordInput({
   autoComplete = "current-password",

@@ -13,6 +13,8 @@ Environment=NOTLOST_DATABASE_PATH=/var/lib/notlost/notlost.db
 Environment=NOTLOST_KEY_PATH=/etc/notlost/credentials/master.key
 Environment=NOTLOST_SMB_MOUNT_ROOT=/run/notlost/mnt
 Environment=NOTLOST_HELPER_SOCKET=/run/notlost/helper.sock
+# The socket's SocketUser: the helper serves only a socket owned by it.
+Environment=NOTLOST_HELPER_PEER_USER=notlost
 EnvironmentFile=/etc/notlost/config.env
 Restart=on-failure
 RestartSec=5s

@@ -9,7 +9,7 @@ describe("loadHelperConfig", () => {
       mountRoot: "/run/notlost/mnt",
       protectedPools: [],
       socketPath: "/run/notlost/helper.sock",
-      peerUid: undefined,
+      peerUser: undefined,
       logLevel: "info",
     });
   });
@@ -21,7 +21,7 @@ describe("loadHelperConfig", () => {
       NOTLOST_SMB_MOUNT_ROOT: "/m",
       NOTLOST_PROTECTED_POOLS: "rpool, bpool,,",
       NOTLOST_HELPER_SOCKET: "/s.sock",
-      NOTLOST_HELPER_PEER_UID: "996",
+      NOTLOST_HELPER_PEER_USER: "notlost",
       NOTLOST_LOG_LEVEL: "debug",
     });
     expect(config).toMatchObject({
@@ -30,14 +30,14 @@ describe("loadHelperConfig", () => {
       mountRoot: "/m",
       protectedPools: ["rpool", "bpool"],
       socketPath: "/s.sock",
-      peerUid: 996,
+      peerUser: "notlost",
       logLevel: "debug",
     });
   });
 
-  it("refuses a peer uid that is not an integer", () => {
-    expect(() => loadHelperConfig({ NOTLOST_HELPER_PEER_UID: "abc" })).toThrow(/non-negative integer/);
-    expect(() => loadHelperConfig({ NOTLOST_HELPER_PEER_UID: "-1" })).toThrow(/non-negative integer/);
+  it("refuses a peer user that is not a user name", () => {
+    expect(() => loadHelperConfig({ NOTLOST_HELPER_PEER_USER: "997" })).toThrow(/must be a user name/);
+    expect(() => loadHelperConfig({ NOTLOST_HELPER_PEER_USER: "not:lost" })).toThrow(/must be a user name/);
   });
 });
 

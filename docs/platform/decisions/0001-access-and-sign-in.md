@@ -19,7 +19,7 @@ The app runs root operations and can destroy snapshots, so access needs a bounda
 - There is one user, a single admin account, and no roles.
 - The user signs in with a local password stored hashed, and keeps a session cookie.
 - Five wrong passwords in a row pause sign-in for 15 minutes. The pause is account-wide, stored in the database and survives a restart. During the pause the server refuses without checking the password. A correct password resets the count.
-- The password is hashed with argon2id and must be at least 12 characters.
+- The password is hashed with argon2id and must be at least 6 characters. The user lowered it from 12 during the NAS acceptance: the app is LAN-only, and the sign-in pause limits guessing.
 - A session lives on the server: 7 days idle and 30 days absolute. The cookie `nl_session` holds a random token (the server keeps only its SHA-256) and is `HttpOnly; SameSite=Strict; Path=/` with no `Max-Age`. It is `Secure` only when the request came over HTTPS, because the app serves plain HTTP.
 - Every `/api` route except `GET /api/health` and the session routes needs a session. Every write needs the header `X-NotLost-Request: 1` and a same-origin `Origin`, and its body is JSON.
 - The first password is set with `reset-admin` ([platform 0005](0005-management-command.md)), so there is no first-run screen.

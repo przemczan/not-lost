@@ -8,7 +8,13 @@ import { readFirstLine, readHidden } from "./cli-input.ts";
 import { loadConfig } from "./config.ts";
 import { createHelperClient } from "./helper/index.ts";
 import { migrateWithBackup } from "./migrations.ts";
-import { createPasswordHasher, createSessionsService, resetAdminPassword } from "./modules/auth/index.ts";
+import {
+  createPasswordHasher,
+  createSessionsService,
+  MIN_PASSWORD_LENGTH,
+  PasswordTooShortError,
+  resetAdminPassword,
+} from "./modules/auth/index.ts";
 import { runNasSyncImport } from "./modules/import/index.ts";
 import { checkRestore, restoreBackup } from "./restore.ts";
 import { writeStatus } from "./status-report.ts";
@@ -17,7 +23,9 @@ const USAGE = "Usage: cli reset-admin | backup [--with-config] | restore [--chec
 
 async function readNewPassword(): Promise<string> {
   if (!process.stdin.isTTY) return readFirstLine(process.stdin);
-  const password = await readHidden("New password: ", process.stdin, process.stdout);
+  const password = await readHidden(`New password (at least ${MIN_PASSWORD_LENGTH} characters): `, process.stdin, process.stdout);
+  // Refused before it is typed again, so the rule shows at once.
+  if (password.length < MIN_PASSWORD_LENGTH) throw new PasswordTooShortError();
   const again = await readHidden("New password again: ", process.stdin, process.stdout);
   if (password !== again) throw new Error("The two passwords are not the same.");
   return password;

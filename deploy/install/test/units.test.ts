@@ -147,11 +147,17 @@ describe("notlost-helper.service", () => {
       [
         "NOTLOST_DATABASE_PATH=/var/lib/notlost/notlost.db",
         "NOTLOST_HELPER_SOCKET=/run/notlost/helper.sock",
+        "NOTLOST_HELPER_PEER_USER=notlost",
         "NOTLOST_KEY_PATH=/etc/notlost/credentials/master.key",
         "NOTLOST_SMB_MOUNT_ROOT=/run/notlost/mnt",
         "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
       ].toSorted(),
     );
+  });
+
+  it("serves only its socket's user", () => {
+    const peerUser = values(helper, "Service", "Environment").find((line) => line.startsWith("NOTLOST_HELPER_PEER_USER="));
+    expect(peerUser).toBe(`NOTLOST_HELPER_PEER_USER=${values(socket, "Socket", "SocketUser")[0]}`);
   });
 
   it("has no mount namespace", () => {

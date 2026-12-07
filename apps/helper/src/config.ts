@@ -4,19 +4,22 @@ export interface HelperConfig {
   readonly mountRoot: string;
   readonly protectedPools: string[];
   readonly socketPath: string;
-  readonly peerUid: number | undefined;
+  /** The one user that may connect, by name: the socket's owner. */
+  readonly peerUser: string | undefined;
   readonly logLevel: string;
 }
+
+const USER_NAME = /^[a-z_][a-z0-9_-]*$/;
 
 export function loadHelperConfig(env: Readonly<Record<string, string | undefined>>): HelperConfig {
   const text = (name: string, fallback: string): string => {
     const value = env[name];
     return value === undefined || value === "" ? fallback : value;
   };
-  const peerUidText = env["NOTLOST_HELPER_PEER_UID"];
-  const peerUid = peerUidText === undefined || peerUidText === "" ? undefined : Number(peerUidText);
-  if (peerUid !== undefined && !(Number.isInteger(peerUid) && peerUid >= 0)) {
-    throw new Error("NOTLOST_HELPER_PEER_UID must be a non-negative integer.");
+  const peerUserText = env["NOTLOST_HELPER_PEER_USER"];
+  const peerUser = peerUserText === undefined || peerUserText === "" ? undefined : peerUserText;
+  if (peerUser !== undefined && !USER_NAME.test(peerUser)) {
+    throw new Error("NOTLOST_HELPER_PEER_USER must be a user name.");
   }
   return {
     databasePath: text("NOTLOST_DATABASE_PATH", "/var/lib/notlost/notlost.db"),
@@ -27,7 +30,7 @@ export function loadHelperConfig(env: Readonly<Record<string, string | undefined
       .map((name) => name.trim())
       .filter((name) => name !== ""),
     socketPath: text("NOTLOST_HELPER_SOCKET", "/run/notlost/helper.sock"),
-    peerUid,
+    peerUser,
     logLevel: text("NOTLOST_LOG_LEVEL", "info"),
   };
 }

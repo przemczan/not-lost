@@ -3,6 +3,7 @@ import { openDatabase } from "@notlost/core";
 import { createRealHost } from "@notlost/host/real";
 import pino from "pino";
 import { loadHelperConfig, systemdActivatedFd } from "./config.ts";
+import { userIdOf } from "./peer-user.ts";
 import { startHelper } from "./server.ts";
 
 async function main(): Promise<void> {
@@ -11,6 +12,7 @@ async function main(): Promise<void> {
   mkdirSync(config.mountRoot, { recursive: true, mode: 0o700 });
   chmodSync(config.mountRoot, 0o700);
 
+  const peerUid = config.peerUser === undefined ? undefined : userIdOf(config.peerUser);
   const activatedFd = systemdActivatedFd(process.env, process.pid);
   const running = await startHelper({
     ports: createRealHost(),
@@ -18,8 +20,8 @@ async function main(): Promise<void> {
     keyPath: config.keyPath,
     listen:
       activatedFd === null
-        ? { kind: "path", socketPath: config.socketPath, peerUid: config.peerUid }
-        : { kind: "fd", fd: activatedFd, socketPath: config.socketPath, peerUid: config.peerUid },
+        ? { kind: "path", socketPath: config.socketPath, peerUid }
+        : { kind: "fd", fd: activatedFd, socketPath: config.socketPath, peerUid },
     mountRoot: config.mountRoot,
     protectedPools: config.protectedPools,
     logger,

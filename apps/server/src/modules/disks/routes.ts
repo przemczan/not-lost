@@ -22,6 +22,7 @@ import {
 import type { FastifyInstance, FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { answerRequestError } from "../../request-error.ts";
 import { DiskError, type DiskDevices, type DiskErrorCode } from "./types.ts";
 
 export interface DiskRoutesOptions {
@@ -47,9 +48,9 @@ const errorSchemas = { 400: errorBodySchema, 404: errorBodySchema, 409: errorBod
 /** For the 202 of an operation that continues in the background; it has no body. */
 const acceptedSchemas = { 202: z.undefined(), ...errorSchemas } as const;
 
-/** A request that fails validation is a 400 in the shape of every other error here; anything else keeps Fastify's own answer. */
+/** A request that fails validation is a 400 in the shape of every other error here; anything else as `answerRequestError` says. */
 function answerValidation(error: FastifyError, _request: FastifyRequest, reply: FastifyReply): void {
-  if (error.validation === undefined) void reply.send(error);
+  if (error.validation === undefined) answerRequestError(error, reply);
   else void reply.code(400).send({ code: "invalid-request", message: error.message });
 }
 

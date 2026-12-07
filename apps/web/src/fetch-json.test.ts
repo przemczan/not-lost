@@ -42,6 +42,17 @@ describe("sendJson", () => {
     expect(init?.body).toBe(JSON.stringify({ password: "secret" }));
   });
 
+  it("declares no JSON body for a write without one, which the server would refuse", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await sendJson("POST", "/api/disks/d1/wake");
+
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).has("Content-Type")).toBe(false);
+    expect(init?.body).toBeUndefined();
+  });
+
   it("keeps the error body on the ApiError", async () => {
     stubFetch(Response.json({ code: "wrong-password", message: "Nope.", triesLeft: 3 }, { status: 401 }));
 

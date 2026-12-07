@@ -9,6 +9,7 @@ import {
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { answerRequestError } from "../../request-error.ts";
 import { sendDownload } from "./download.ts";
 import { browseErrorStatus } from "./errors.ts";
 import { BrowseError, type BrowseService } from "./types.ts";
@@ -24,10 +25,13 @@ const errorSchemas = {
 
 const isPathProblem = (issue: { readonly instancePath?: string }): boolean => issue.instancePath === "/path";
 
-/** A request that fails validation is a 400 in the shape of every other error here: `invalid-path` when the path is the problem. */
+/**
+ * A request that fails validation is a 400 in the shape of every other error here: `invalid-path` when the path is the
+ * problem. Anything else as `answerRequestError` says.
+ */
 function answerValidation(error: FastifyError, _request: FastifyRequest, reply: FastifyReply): void {
   if (error.validation === undefined) {
-    void reply.send(error);
+    answerRequestError(error, reply);
     return;
   }
   const code = error.validation.some(isPathProblem) ? "invalid-path" : "invalid-request";

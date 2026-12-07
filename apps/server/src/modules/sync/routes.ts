@@ -33,6 +33,7 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 import type { ServerResponse } from "node:http";
 import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { answerRequestError } from "../../request-error.ts";
 import { SyncError, type RunActivity, type SyncService } from "./types.ts";
 
 export interface SyncRoutesOptions {
@@ -68,11 +69,11 @@ const noContentSchemas = { 204: z.undefined(), ...errorSchemas } as const;
 
 /**
  * A request that fails validation is a 400 in the shape of every other error here, with the first message per body
- * field so the form can show it; anything else keeps Fastify's own answer.
+ * field so the form can show it; anything else as `answerRequestError` says.
  */
 function answerValidation(error: FastifyError, _request: FastifyRequest, reply: FastifyReply): void {
   if (error.validation === undefined) {
-    void reply.send(error);
+    answerRequestError(error, reply);
     return;
   }
   const fields: Partial<Record<JobField, string>> = {};

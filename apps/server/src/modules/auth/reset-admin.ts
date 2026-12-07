@@ -4,7 +4,7 @@ import { writePassword } from "./admin-store.ts";
 import type { PasswordHasher } from "./password-hasher.ts";
 import type { SessionsService } from "./sessions-service.ts";
 
-export const MIN_PASSWORD_LENGTH = 12;
+export const MIN_PASSWORD_LENGTH = 6;
 
 export class PasswordTooShortError extends Error {
   constructor() {
