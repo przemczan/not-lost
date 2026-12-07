@@ -441,18 +441,6 @@ describe("the one-line installer (scripts/release/bootstrap-install.sh)", () => 
     expect(sourced(bootstrapScript, `trusted_key ${"0".repeat(16)}`).status).toBe(1);
   });
 
-  // No signing key exists yet; once the first is pinned, this test no longer applies.
-  it.skipIf(pinnedKeyFiles().length > 0)("ships trusting no key, so it refuses every release", () => {
-    releases.publish("1.1.0");
-
-    const result = bootstrap(releases, ["--yes"], { script: bootstrapScript });
-
-    expect(sourced(bootstrapScript, `trusted_key ${pinnedKey.id}`).status).toBe(1);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("SHA256SUMS.sig has no signature by a key this installer trusts");
-    expect(result.stdout).not.toContain("installer:");
-  });
-
   it.skipIf(!installed("openssl"))("verifies a signature made the way sign-checksums.ts makes it, with openssl", () => {
     // The real openssl and base64 against a signature by Node's crypto, as the sign job makes it.
     const folder = temporaryDirectory();
