@@ -75,6 +75,16 @@ describe("Drawer", () => {
     expect(drawer().getAttribute("style")).toBe("--nl-drawer-w: 560px;");
   });
 
+  it("resets text alignment and wrapping, so a right-aligned, single-line host doesn't shape its text", () => {
+    render(
+      <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+        <Drawer title="Details" />
+      </div>,
+    );
+    expect(drawer().classList).toContain("text-start");
+    expect(drawer().classList).toContain("whitespace-normal");
+  });
+
   it("renders inline as a named aside", () => {
     render(
       <Drawer inline title="Preview">

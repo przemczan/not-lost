@@ -7,7 +7,9 @@ import { useModalDialog } from "../../lib/useModalDialog.ts";
 import { Icon } from "../Icon/index.ts";
 import { IconButton } from "../IconButton/index.ts";
 
-const drawerVariants = cva("flex-col bg-surface-raised text-fg-1", {
+// `text-start whitespace-normal`: a drawer shown in the top layer still inherits `text-align` and
+// `white-space` from its DOM parent.
+const drawerVariants = cva("flex-col bg-surface-raised text-start whitespace-normal text-fg-1", {
   variants: {
     inline: {
       // `open:flex`, never `flex`: a display class would show the closed dialog.

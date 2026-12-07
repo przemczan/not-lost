@@ -46,6 +46,9 @@ const scheduleKinds = [
 
 const isoWeekdays: IsoWeekday[] = [1, 2, 3, 4, 5, 6, 7];
 
+/** Two short fields side by side on wide screens, one column on narrow ones. */
+const fieldPairClasses = "grid items-start gap-4 sm:grid-cols-2";
+
 const monthDays = Array.from({ length: MONTHLY_LAST_DAY }, (_, index) => String(index + 1));
 
 function FieldMessage({ id, error }: { readonly id: string; readonly error: string | undefined }) {
@@ -107,28 +110,29 @@ function ScheduleFields({
           <FieldMessage id={`${id}-weekdays-error`} error={errors["schedule.weekdays"]} />
         </fieldset>
       )}
-      {value.kind === "monthly" && (
-        <Select
-          label="Day of the month"
-          required
-          options={monthDays}
-          value={String(value.day)}
-          onChange={(day) => change({ day: Number(day) })}
-          {...(dayError === undefined ? { hint: `1 to ${MONTHLY_LAST_DAY}, so every month has it.` } : { error: dayError })}
-        />
-      )}
       {value.kind !== "none" && (
         <>
-          <Input
-            label="Time"
-            required
-            placeholder="02:00"
-            autoComplete="off"
-            className="w-32"
-            value={value.time}
-            onChange={(event) => change({ time: event.target.value })}
-            {...(timeError === undefined ? { hint: "24-hour, as HH:MM." } : { error: timeError })}
-          />
+          <div className={fieldPairClasses}>
+            {value.kind === "monthly" && (
+              <Select
+                label="Day of the month"
+                required
+                options={monthDays}
+                value={String(value.day)}
+                onChange={(day) => change({ day: Number(day) })}
+                {...(dayError === undefined ? { hint: `1 to ${MONTHLY_LAST_DAY}, so every month has it.` } : { error: dayError })}
+              />
+            )}
+            <Input
+              label="Time"
+              required
+              placeholder="02:00"
+              autoComplete="off"
+              value={value.time}
+              onChange={(event) => change({ time: event.target.value })}
+              {...(timeError === undefined ? { hint: "24-hour, as HH:MM." } : { error: timeError })}
+            />
+          </div>
           <p className="m-0 type-caption text-fg-3">Times are in the host's time zone ({hostTimeZone()}).</p>
         </>
       )}
@@ -196,16 +200,18 @@ export function JobForm({ job, initialDiskId }: JobFormProps) {
       )}
       <Card title="Share" subtitle="The SMB share on your NAS that is copied.">
         <div className="flex flex-col gap-4">
-          <Input label="Name" required value={values.name} onChange={(event) => set("name")(event.target.value)} {...errorOf("name")} />
-          <Input
-            label="Share address"
-            required
-            placeholder="//nas/photos"
-            hint="Write it as //host/share."
-            value={values.address}
-            onChange={(event) => set("address")(event.target.value)}
-            {...errorOf("address")}
-          />
+          <div className={fieldPairClasses}>
+            <Input label="Name" required value={values.name} onChange={(event) => set("name")(event.target.value)} {...errorOf("name")} />
+            <Input
+              label="Share address"
+              required
+              placeholder="//nas/photos"
+              hint="Write it as //host/share."
+              value={values.address}
+              onChange={(event) => set("address")(event.target.value)}
+              {...errorOf("address")}
+            />
+          </div>
           <Input
             label="Subfolder"
             hint="A folder in the share to copy; leave it empty for the whole share."
@@ -213,29 +219,31 @@ export function JobForm({ job, initialDiskId }: JobFormProps) {
             onChange={(event) => set("sourceSubpath")(event.target.value)}
             {...errorOf("sourceSubpath")}
           />
-          <Input
-            label="User name"
-            required
-            autoComplete="off"
-            value={values.username}
-            onChange={(event) => set("username")(event.target.value)}
-            {...errorOf("username")}
-          />
-          <PasswordInput
-            label="Password"
-            required={job === undefined}
-            autoComplete="new-password"
-            {...(job === undefined
-              ? {}
-              : { hint: "Leave it empty to keep the saved password. Changing the address or user name needs it again." })}
-            value={values.password}
-            onChange={(event) => set("password")(event.target.value)}
-            {...errorOf("password")}
-          />
+          <div className={fieldPairClasses}>
+            <Input
+              label="User name"
+              required
+              autoComplete="off"
+              value={values.username}
+              onChange={(event) => set("username")(event.target.value)}
+              {...errorOf("username")}
+            />
+            <PasswordInput
+              label="Password"
+              required={job === undefined}
+              autoComplete="new-password"
+              {...(job === undefined
+                ? {}
+                : { hint: "Leave it empty to keep the saved password. Changing the address or user name needs it again." })}
+              value={values.password}
+              onChange={(event) => set("password")(event.target.value)}
+              {...errorOf("password")}
+            />
+          </div>
         </div>
       </Card>
       <Card title="Destination" subtitle="Where on the disk the copy goes.">
-        <div className="flex flex-col gap-4">
+        <div className={fieldPairClasses}>
           <DiskSelect value={values.diskId} error={errors.diskId} onChange={set("diskId")} />
           <Input
             label="Folder"

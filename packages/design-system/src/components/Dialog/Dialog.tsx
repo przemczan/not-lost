@@ -6,8 +6,10 @@ import { useModalDialog } from "../../lib/useModalDialog.ts";
 import { Icon } from "../Icon/index.ts";
 import { IconButton } from "../IconButton/index.ts";
 
+// `text-start whitespace-normal`: a dialog shown in the top layer still inherits `text-align` and
+// `white-space` from its DOM parent, such as a right-aligned, single-line table cell it is rendered in.
 const panelClasses =
-  "w-(--nl-dialog-w) overflow-hidden rounded-dialog border border-solid border-border bg-surface-raised text-fg-1 shadow-floating";
+  "w-(--nl-dialog-w) overflow-hidden rounded-dialog border border-solid border-border bg-surface-raised text-start whitespace-normal text-fg-1 shadow-floating";
 
 export interface DialogProps {
   /**

@@ -25,7 +25,9 @@ interface TriggerProps {
 const menuVariants = cva(
   [
     "fixed inset-auto top-(--nl-menu-y) left-(--nl-menu-x) z-dropdown m-0 w-(--nl-menu-w) overflow-visible",
-    "rounded-card border border-solid border-border bg-surface-raised p-1 text-fg-1 shadow-floating",
+    // `text-start whitespace-normal`: the popover still inherits `text-align` and `white-space` from
+    // its host, often a right-aligned, single-line Actions cell.
+    "rounded-card border border-solid border-border bg-surface-raised p-1 text-start whitespace-normal text-fg-1 shadow-floating",
   ],
   {
     variants: {

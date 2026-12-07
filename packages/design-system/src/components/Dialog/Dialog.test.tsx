@@ -174,6 +174,16 @@ describe("Dialog", () => {
     expect(dialog().classList).toContain("rounded-dialog");
   });
 
+  it("resets text alignment and wrapping, so a right-aligned, single-line host doesn't shape its text", () => {
+    render(
+      <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+        <Dialog open title="Run now?" />
+      </div>,
+    );
+    expect(dialog().classList).toContain("text-start");
+    expect(dialog().classList).toContain("whitespace-normal");
+  });
+
   it("renders inline as a named section without a modal", () => {
     render(
       <Dialog inline title="Preview">
