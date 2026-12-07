@@ -59,6 +59,8 @@ export interface JobService {
   update(jobId: string, patch: UpdateJobBody): Promise<JobDetail>;
   /** Throws `not-found` and `job-busy`; writes the `sync-job-delete` audit entry. */
   delete(jobId: string): Promise<void>;
+  /** Called after each create, edit and delete; the scheduler listens. Returns the unsubscribe. */
+  onChange(listener: () => void): () => void;
 }
 
 export interface StartRunOptions {

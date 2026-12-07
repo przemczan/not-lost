@@ -2,6 +2,7 @@ import type { JobDetail, RunSummary } from "@notlost/contracts";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { installEventSource, makeDisk, mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
+import { formatTime } from "../ui/index.ts";
 import { makeEndedRun, makeJob, makeRun, makeRunPage } from "./test-helpers.ts";
 
 type Answers = Parameters<typeof mockApi>[0];
@@ -14,6 +15,11 @@ function api(job: JobDetail, runs: RunSummary[] = [], extra: Answers = {}) {
     "GET /api/runs": () => Response.json(makeRunPage(runs)),
     ...extra,
   });
+}
+
+/** The value beside a label in the job's details. */
+function detail(label: string): string | null | undefined {
+  return screen.getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
 }
 
 async function openRunNow() {
@@ -108,6 +114,31 @@ describe("Job", () => {
     expect(screen.getByText("1.0 MB/s")).toBeTruthy();
     const links = screen.getAllByRole("link", { name: "Open run" });
     expect(links[0]?.getAttribute("href")).toBe("/runs/r1");
+  });
+
+  it("shows the job's schedule and its next run", async () => {
+    const nextRunAt = "2026-12-10T01:00:00.000Z";
+    api(makeJob({ schedule: { kind: "weekly", weekdays: [1, 4], time: "02:00" }, nextRunAt }));
+    renderApp("/jobs/j1");
+    await screen.findByRole("heading", { name: "Photos" });
+    expect(detail("Schedule")).toBe("Mon, Thu at 02:00");
+    expect(detail("Next run")).toBe(formatTime(nextRunAt));
+  });
+
+  it("shows None and no next run for a job without a schedule", async () => {
+    api(makeJob());
+    renderApp("/jobs/j1");
+    await screen.findByRole("heading", { name: "Photos" });
+    expect(detail("Schedule")).toBe("None");
+    expect(detail("Next run")).toBe("—");
+  });
+
+  it("says a disabled job's schedule doesn't run", async () => {
+    api(makeJob({ enabled: false, schedule: { kind: "daily", time: "02:00" }, nextRunAt: null }));
+    renderApp("/jobs/j1");
+    await screen.findByRole("heading", { name: "Photos" });
+    expect(detail("Schedule")).toBe("Daily at 02:00");
+    expect(detail("Next run")).toBe("Not scheduled while disabled");
   });
 
   it("says when the job is disabled", async () => {

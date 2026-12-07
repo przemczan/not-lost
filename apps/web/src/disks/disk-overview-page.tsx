@@ -14,7 +14,7 @@ import {
 import type { UseMutationResult } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import { DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
+import { DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
 import { leaseLabels, leaseUntil, RETENTION_LINK_NAME, sleepStepLabels, sleepSteps, wakeStepLabels, wakeSteps } from "./disk-labels.ts";
 import { diskUrl } from "./disk-queries.ts";
@@ -317,7 +317,7 @@ function DetailsCard({ disk }: { readonly disk: DiskDetail }) {
       ),
     },
     { label: "Last woken", value: formatTime(disk.lastWokenAt) },
-    { label: "Next run", value: MISSING_VALUE },
+    { label: "Next run", value: <DiskNextRun diskId={disk.id} /> },
   ];
   return (
     <Card title="Details">

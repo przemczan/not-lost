@@ -3,6 +3,7 @@ import { IN_MEMORY } from "@notlost/core";
 import type { Clock } from "./clock.ts";
 import type { HelperClient } from "./helper/index.ts";
 import type { DiskTimings } from "./modules/disks/index.ts";
+import type { Timers } from "./modules/sync/runs/index.ts";
 import { createPasswordHasher, createSessionsService, resetAdminPassword } from "./modules/auth/index.ts";
 import { buildServer } from "./server.ts";
 
@@ -50,6 +51,10 @@ export interface TestServerOptions {
   readonly diskEventsHeartbeatMs?: number;
   /** The run event streams' heartbeat interval. */
   readonly runEventsHeartbeatMs?: number;
+  /** The IANA time zone schedules use. Default: the host's. */
+  readonly timeZone?: string;
+  /** The scheduler's timers. Default: the system's. */
+  readonly timers?: Timers;
 }
 
 export async function startTestServer(options: TestServerOptions = {}): Promise<TestServer> {
@@ -63,6 +68,8 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.diskTimings === undefined ? {} : { diskTimings: options.diskTimings }),
     ...(options.diskEventsHeartbeatMs === undefined ? {} : { diskEventsHeartbeatMs: options.diskEventsHeartbeatMs }),
     ...(options.runEventsHeartbeatMs === undefined ? {} : { runEventsHeartbeatMs: options.runEventsHeartbeatMs }),
+    ...(options.timeZone === undefined ? {} : { timeZone: options.timeZone }),
+    ...(options.timers === undefined ? {} : { timers: options.timers }),
   });
   if (options.withPassword !== false) {
     await resetAdminPassword(app.database, createPasswordHasher(), createSessionsService(app.database, clock), PASSWORD, clock);

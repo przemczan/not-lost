@@ -2,6 +2,7 @@ import type { JobDetail } from "@notlost/contracts";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { installEventSource, mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
+import { formatTime } from "../ui/index.ts";
 import { makeEndedRun, makeJob, makeRun, summaryOfJob } from "./test-helpers.ts";
 
 const base = { "GET /api/session": signedIn, "GET /api/notices/summary": noUnseen };
@@ -39,6 +40,29 @@ describe("Sync jobs", () => {
     expect(within(table).getByText("Disabled")).toBeTruthy();
     // Music's last run and both next runs.
     expect(within(table).getAllByText("—")).toHaveLength(3);
+  });
+
+  it("shows each job's schedule and next run", async () => {
+    const nextRunAt = "2026-12-08T01:00:00.000Z";
+    const daily = makeJob({ schedule: { kind: "daily", time: "02:00" }, nextRunAt });
+    const weekly = makeJob({ id: "j2", name: "Music", schedule: { kind: "weekly", weekdays: [1, 4], time: "02:00" }, enabled: false });
+    const monthly = makeJob({ id: "j3", name: "Documents", schedule: { kind: "monthly", day: 15, time: "02:00" } });
+    mockApi({ ...base, "GET /api/jobs": list(daily, weekly, monthly, makeJob({ id: "j4", name: "Videos" })) });
+    renderApp("/jobs");
+
+    const table = await screen.findByRole("table");
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent);
+    const cell = (row: number, header: string) =>
+      within(table).getAllByRole("row")[row]?.querySelectorAll("td")[headers.indexOf(header)]?.textContent;
+    expect([1, 2, 3, 4].map((row) => cell(row, "Schedule"))).toEqual([
+      "Daily at 02:00",
+      "Mon, Thu at 02:00",
+      "Monthly on day 15 at 02:00",
+      "None",
+    ]);
+    expect([1, 2, 3, 4].map((row) => cell(row, "Next run"))).toEqual([formatTime(nextRunAt), "—", "—", "—"]);
   });
 
   it("shows the run in progress beside the status", async () => {

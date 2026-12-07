@@ -1,11 +1,13 @@
 import {
   createJobBodySchema,
-  jobFieldSchema,
+  jobFieldOfPath,
+  normalizeSchedule,
   updateJobBodySchema,
   type CreateJobBody,
   type JobDetail,
   type JobField,
   type JobSummary,
+  type Schedule,
   type UpdateJobBody,
 } from "@notlost/contracts";
 import type { Database, SmbShareChange, SyncJobChange, SyncJobWithShare } from "@notlost/core";
@@ -25,6 +27,7 @@ import type { z } from "zod";
 import type { Clock } from "../../clock.ts";
 import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
 import type { AuditLog } from "../audit/audit-log.ts";
+import { createScheduleService, hostTimeZone, readSchedule, type ScheduleService } from "./schedules/index.ts";
 import { SyncError, type EncryptPassword, type JobService } from "./types.ts";
 import { toJobDetail, toJobSummary, type JobRuns } from "./views.ts";
 
@@ -39,6 +42,8 @@ export interface JobServiceDeps {
   readonly isBusy?: (jobId: string) => boolean;
   /** Default `crypto.randomUUID`. */
   readonly newId?: () => string;
+  /** Fills `nextRunAt`. Default: a schedule service in the host's time zone. */
+  readonly schedules?: Pick<ScheduleService, "nextRun">;
 }
 
 /** The helper's `secrets.encrypt`: the blob is bound to the share id, address and user name. */
@@ -55,8 +60,8 @@ export function createJobService(deps: JobServiceDeps): JobService {
 function invalidRequest(error: z.ZodError): SyncError {
   const fields: Partial<Record<JobField, string>> = {};
   for (const issue of error.issues) {
-    const field = jobFieldSchema.safeParse(issue.path[0]);
-    if (field.success && fields[field.data] === undefined) fields[field.data] = issue.message;
+    const field = jobFieldOfPath(issue.path);
+    if (field !== undefined && fields[field] === undefined) fields[field] = issue.message;
   }
   const message = Object.values(fields)[0] ?? error.issues[0]?.message ?? "The request is not valid.";
   return new SyncError("invalid-request", message, { fields });
@@ -85,6 +90,8 @@ class Jobs implements JobService {
   readonly #encrypt: EncryptPassword;
   readonly #isBusy: (jobId: string) => boolean;
   readonly #newId: () => string;
+  readonly #schedules: Pick<ScheduleService, "nextRun">;
+  readonly #listeners = new Set<() => void>();
 
   constructor(deps: JobServiceDeps, encrypt: EncryptPassword) {
     this.#database = deps.database;
@@ -93,15 +100,29 @@ class Jobs implements JobService {
     this.#encrypt = encrypt;
     this.#isBusy = deps.isBusy ?? ((jobId) => findActiveRunForJob(deps.database.db, jobId) !== undefined);
     this.#newId = deps.newId ?? (() => crypto.randomUUID());
+    this.#schedules = deps.schedules ?? createScheduleService({ database: deps.database, clock: deps.clock, timeZone: hostTimeZone() });
   }
 
   list(filter: { readonly diskId?: string } = {}): JobSummary[] {
-    return listSyncJobs(this.#database.db, filter).map((job) => toJobSummary(job, this.#runs(job.job.id)));
+    return listSyncJobs(this.#database.db, filter).map((job) =>
+      toJobSummary(job, this.#runs(job.job.id), this.#schedules.nextRun(job.job.id)),
+    );
   }
 
   get(jobId: string): JobDetail | null {
     const job = getSyncJob(this.#database.db, jobId);
-    return job === undefined ? null : toJobDetail(job, this.#runs(jobId));
+    return job === undefined ? null : toJobDetail(job, this.#runs(jobId), this.#schedules.nextRun(jobId));
+  }
+
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) listener();
   }
 
   async create(input: CreateJobBody): Promise<JobDetail> {
@@ -137,10 +158,13 @@ class Jobs implements JobService {
         mirror: body.mirror,
         excludes: [...body.excludes],
         enabled: body.enabled,
+        schedule: body.schedule === null ? null : normalizeSchedule(body.schedule),
+        scheduleSetAt: now,
         createdAt: now,
         updatedAt: now,
       },
     });
+    this.#changed();
     return this.#detail(jobId);
   }
 
@@ -191,8 +215,13 @@ class Jobs implements JobService {
     if (body.mirror !== undefined) job.mirror = body.mirror;
     if (body.excludes !== undefined) job.excludes = [...body.excludes];
     if (body.enabled !== undefined) job.enabled = body.enabled;
+    const schedule = body.schedule === undefined || body.schedule === null ? body.schedule : normalizeSchedule(body.schedule);
+    if (schedule !== undefined && !sameSchedule(schedule, readSchedule(current.job.schedule))) job.schedule = schedule;
+    // The catch-up baseline (sync 0002): times missed before a schedule change or while disabled are never caught up.
+    if (job.schedule !== undefined || (body.enabled === true && !current.job.enabled)) job.scheduleSetAt = now;
 
     if (!updateSyncJob(this.#database.db, jobId, { job, share })) throw notFound();
+    this.#changed();
     return this.#detail(jobId);
   }
 
@@ -217,6 +246,7 @@ class Jobs implements JobService {
     }
     if (!deleted) throw notFound();
     record("succeeded", `Deleted ${subject}.`);
+    this.#changed();
   }
 
   #runs(jobId: string): JobRuns {
@@ -229,7 +259,7 @@ class Jobs implements JobService {
   #detail(jobId: string): JobDetail {
     const job: SyncJobWithShare | undefined = getSyncJob(this.#database.db, jobId);
     if (job === undefined) throw notFound();
-    return toJobDetail(job, this.#runs(jobId));
+    return toJobDetail(job, this.#runs(jobId), this.#schedules.nextRun(jobId));
   }
 
   #checkDisk(diskId: string): void {
@@ -271,6 +301,15 @@ class Jobs implements JobService {
       throw error;
     }
   }
+}
+
+/** Both in their stored form, so key order and weekday order don't count. */
+function sameSchedule(a: Schedule | null, b: Schedule | null): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.kind !== b.kind || a.time !== b.time) return false;
+  if (a.kind === "weekly" && b.kind === "weekly") return a.weekdays.join(",") === b.weekdays.join(",");
+  if (a.kind === "monthly" && b.kind === "monthly") return a.day === b.day;
+  return true;
 }
 
 function notFound(): SyncError {

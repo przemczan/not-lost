@@ -6,7 +6,7 @@ import {
   diskQueueRoute,
   getJobRoute,
   getRunRoute,
-  jobFieldSchema,
+  jobFieldOfPath,
   jobIdParamsSchema,
   listJobsRoute,
   listRunsRoute,
@@ -78,8 +78,8 @@ function answerValidation(error: FastifyError, _request: FastifyRequest, reply: 
   const fields: Partial<Record<JobField, string>> = {};
   if (error.validationContext === "body") {
     for (const issue of error.validation) {
-      const field = jobFieldSchema.safeParse(issue.instancePath.split("/")[1]);
-      if (field.success && fields[field.data] === undefined && issue.message !== undefined) fields[field.data] = issue.message;
+      const field = jobFieldOfPath(issue.instancePath.split("/").slice(1));
+      if (field !== undefined && fields[field] === undefined && issue.message !== undefined) fields[field] = issue.message;
     }
   }
   const message = Object.values(fields)[0] ?? error.message;

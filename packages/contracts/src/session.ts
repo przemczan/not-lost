@@ -6,6 +6,8 @@ export const sessionStateSchema = z.strictObject({
   pausedUntil: z.iso.datetime().nullable(),
   /** False until `reset-admin` has set the password. */
   passwordSet: z.boolean(),
+  /** The host's IANA time zone, read when the server started; the screens show times in it. */
+  timeZone: z.string(),
 });
 
 export type SessionState = z.infer<typeof sessionStateSchema>;

@@ -7,7 +7,13 @@ import type { SessionsService } from "./sessions-service.ts";
 import type { SignInService } from "./sign-in-service.ts";
 
 /** `GET`, `POST` and `DELETE /api/session`, from their contracts. */
-export function registerSessionRoutes(app: FastifyInstance, signIn: SignInService, sessions: SessionsService): void {
+export function registerSessionRoutes(
+  app: FastifyInstance,
+  signIn: SignInService,
+  sessions: SessionsService,
+  /** The host's IANA time zone, which the screens show times in. */
+  timeZone: string,
+): void {
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
   typed.route({
@@ -18,6 +24,7 @@ export function registerSessionRoutes(app: FastifyInstance, signIn: SignInServic
       signedIn: sessions.isSignedIn(readSessionToken(request.headers.cookie)),
       pausedUntil: signIn.pausedUntil(),
       passwordSet: signIn.hasPassword(),
+      timeZone,
     }),
   });
 

@@ -1,11 +1,21 @@
-import type { JobDetail, JobField } from "@notlost/contracts";
-import { Alert, Button, Card, Input, PasswordInput, Select, Switch, Textarea } from "@notlost/design-system";
-import { useState } from "react";
+import { MONTHLY_LAST_DAY, type IsoWeekday, type JobDetail, type JobField } from "@notlost/contracts";
+import { Alert, Button, Card, Input, PasswordInput, SegmentedControl, Select, Switch, Tag, Textarea } from "@notlost/design-system";
+import { useId, useState } from "react";
 import { useNavigate } from "react-router";
 import { useDisksQuery } from "../disks/index.ts";
+import { hostTimeZone } from "../ui/index.ts";
 import { jobPath } from "./job-actions.tsx";
-import { createBodyOf, emptyJobForm, jobFormOf, updateBodyOf, type JobFieldErrors, type JobFormValues } from "./job-form-values.ts";
+import {
+  createBodyOf,
+  emptyJobForm,
+  jobFormOf,
+  updateBodyOf,
+  type JobFieldErrors,
+  type JobFormValues,
+  type ScheduleFormValues,
+} from "./job-form-values.ts";
 import { errorMessage, jobFieldErrors } from "./sync-errors.ts";
+import { weekdayLabels } from "./sync-labels.ts";
 import { useCreateJob, useUpdateJob } from "./sync-queries.ts";
 
 export const MIRROR_DESCRIPTION =
@@ -24,6 +34,105 @@ function DiskSelect({ value, error, onChange }: { value: string; error: string |
       onChange={onChange}
       {...(error === undefined ? (disks.isError ? { hint: "Couldn't load the disks." } : {}) : { error })}
     />
+  );
+}
+
+const scheduleKinds = [
+  { value: "none", label: "None" },
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" },
+] as const satisfies readonly { value: ScheduleFormValues["kind"]; label: string }[];
+
+const isoWeekdays: IsoWeekday[] = [1, 2, 3, 4, 5, 6, 7];
+
+const monthDays = Array.from({ length: MONTHLY_LAST_DAY }, (_, index) => String(index + 1));
+
+function FieldMessage({ id, error }: { readonly id: string; readonly error: string | undefined }) {
+  if (error === undefined) return null;
+  return (
+    <p id={id} className="m-0 type-caption text-danger-fg">
+      {error}
+    </p>
+  );
+}
+
+function ScheduleFields({
+  value,
+  errors,
+  onChange,
+}: {
+  readonly value: ScheduleFormValues;
+  readonly errors: JobFieldErrors;
+  readonly onChange: (value: ScheduleFormValues) => void;
+}) {
+  const id = useId();
+  const change = (patch: Partial<ScheduleFormValues>) => onChange({ ...value, ...patch });
+  const toggleWeekday = (day: IsoWeekday) =>
+    change({ weekdays: value.weekdays.includes(day) ? value.weekdays.filter((item) => item !== day) : [...value.weekdays, day] });
+  const dayError = errors["schedule.day"];
+  const timeError = errors["schedule.time"];
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1.5">
+        <span id={`${id}-repeats`} className="type-label text-fg-1">
+          Repeats
+        </span>
+        <SegmentedControl
+          aria-labelledby={`${id}-repeats`}
+          {...(errors.schedule === undefined ? {} : { "aria-describedby": `${id}-schedule-error` })}
+          options={[...scheduleKinds]}
+          value={value.kind}
+          onChange={(kind) => {
+            const chosen = scheduleKinds.find((item) => item.value === kind);
+            if (chosen !== undefined) change({ kind: chosen.value });
+          }}
+        />
+        <FieldMessage id={`${id}-schedule-error`} error={errors.schedule} />
+      </div>
+      {value.kind === "weekly" && (
+        <fieldset
+          className="m-0 flex flex-col gap-1.5 border-0 p-0"
+          {...(errors["schedule.weekdays"] === undefined ? {} : { "aria-describedby": `${id}-weekdays-error` })}
+        >
+          <legend className="mb-1.5 p-0 type-label text-fg-1">Weekdays</legend>
+          <div className="flex flex-wrap gap-2">
+            {isoWeekdays.map((day) => (
+              <Tag key={day} selected={value.weekdays.includes(day)} onClick={() => toggleWeekday(day)}>
+                {weekdayLabels[day]}
+              </Tag>
+            ))}
+          </div>
+          <FieldMessage id={`${id}-weekdays-error`} error={errors["schedule.weekdays"]} />
+        </fieldset>
+      )}
+      {value.kind === "monthly" && (
+        <Select
+          label="Day of the month"
+          required
+          options={monthDays}
+          value={String(value.day)}
+          onChange={(day) => change({ day: Number(day) })}
+          {...(dayError === undefined ? { hint: `1 to ${MONTHLY_LAST_DAY}, so every month has it.` } : { error: dayError })}
+        />
+      )}
+      {value.kind !== "none" && (
+        <>
+          <Input
+            label="Time"
+            required
+            placeholder="02:00"
+            autoComplete="off"
+            className="w-32"
+            value={value.time}
+            onChange={(event) => change({ time: event.target.value })}
+            {...(timeError === undefined ? { hint: "24-hour, as HH:MM." } : { error: timeError })}
+          />
+          <p className="m-0 type-caption text-fg-3">Times are in the host's time zone ({hostTimeZone()}).</p>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -47,7 +156,8 @@ export function JobForm({ job, initialDiskId }: JobFormProps) {
     <Field extends keyof JobFormValues>(field: Field) =>
     (value: JobFormValues[Field]) => {
       setValues((current) => ({ ...current, [field]: value }));
-      setErrors(({ [field]: _gone, ...rest }) => rest);
+      // A schedule's own fields are named `schedule.<field>`: changing it clears them too.
+      setErrors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== field && !key.startsWith(`${field}.`))));
       save.reset();
     };
   const errorOf = (field: JobField) => (errors[field] === undefined ? {} : { error: errors[field] });
@@ -137,6 +247,9 @@ export function JobForm({ job, initialDiskId }: JobFormProps) {
             {...errorOf("destinationPath")}
           />
         </div>
+      </Card>
+      <Card title="Schedule" subtitle="When the job runs by itself. Run now still starts it by hand.">
+        <ScheduleFields value={values.schedule} errors={errors} onChange={set("schedule")} />
       </Card>
       <Card title="Options">
         <div className="flex flex-col gap-4">

@@ -1,6 +1,7 @@
 import type { RunDetail } from "@notlost/contracts";
 import { Alert, Button } from "@notlost/design-system";
 import { Link } from "react-router";
+import { formatTime } from "../ui/index.ts";
 import { diskPath } from "./run-cells.tsx";
 import { runErrorLabels, runSkipReasonLabels, runWarningText } from "./sync-labels.ts";
 
@@ -37,7 +38,8 @@ export function RunOutcomeAlert({ run }: { readonly run: RunDetail }) {
     case "skipped":
       return (
         <Alert tone="warning" title="The run was skipped">
-          {run.skipReason === null ? null : runSkipReasonLabels[run.skipReason]}
+          {run.skipReason !== null && <span className="block">{runSkipReasonLabels[run.skipReason]}</span>}
+          {run.scheduledFor !== null && <span className="block">Scheduled for {formatTime(run.scheduledFor)}</span>}
         </Alert>
       );
     case "cancelled":

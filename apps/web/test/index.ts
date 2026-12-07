@@ -36,8 +36,11 @@ export function mockApi(answers: Record<string, Answer>): FetchCall[] {
   return calls;
 }
 
-export const signedIn = () => Response.json({ signedIn: true, pausedUntil: null, passwordSet: true });
-export const signedOut = () => Response.json({ signedIn: false, pausedUntil: null, passwordSet: true });
+/** The zone the session reports: the test machine's own, so times show as they did before a session set one. */
+export const TEST_TIME_ZONE = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+export const signedIn = () => Response.json({ signedIn: true, pausedUntil: null, passwordSet: true, timeZone: TEST_TIME_ZONE });
+export const signedOut = () => Response.json({ signedIn: false, pausedUntil: null, passwordSet: true, timeZone: TEST_TIME_ZONE });
 export const noUnseen = () => Response.json({ unseen: 0 });
 
 export function renderApp(path: string) {

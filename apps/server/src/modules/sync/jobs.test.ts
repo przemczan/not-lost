@@ -1,11 +1,23 @@
 import type { AuditRecord } from "../audit/audit-log.ts";
-import type { CreateJobBody, UpdateJobBody } from "@notlost/contracts";
-import { eq, IN_MEMORY, insertDisk, insertSyncRun, migrate, openDatabase, smbShares, syncRuns, type Database } from "@notlost/core";
+import type { CreateJobBody, Schedule, UpdateJobBody } from "@notlost/contracts";
+import {
+  eq,
+  getSyncJob,
+  IN_MEMORY,
+  insertDisk,
+  insertSyncRun,
+  migrate,
+  openDatabase,
+  smbShares,
+  syncRuns,
+  type Database,
+} from "@notlost/core";
 import { beforeEach, describe, expect, it } from "vitest";
 import { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
 import { HelperError, HelperUnavailable } from "../../helper/index.ts";
 import { createFakeHelperClient } from "../disks/testing.ts";
 import { createJobService, type JobServiceDeps } from "./jobs.ts";
+import { createScheduleService } from "./schedules/index.ts";
 import { SyncError, type EncryptPassword, type JobService } from "./types.ts";
 
 const NOW = "2026-01-01T00:00:00.000Z";
@@ -387,5 +399,107 @@ describe("delete", () => {
     expect(audit[0]).toMatchObject({ action: "sync-job-delete", disk: { id: "d1", name: "Disk one" }, result: "succeeded" });
     expect(audit[0]?.detail).toBe('Deleted job "Photos" (//nas/photos to photos).');
     expect(audit[0]?.detail).not.toContain("secret");
+  });
+});
+
+function scheduleSetAt(jobId: string): string | null | undefined {
+  return getSyncJob(database.db, jobId)?.job.scheduleSetAt;
+}
+
+describe("schedules", () => {
+  let now: Date;
+  const clock = (): Date => now;
+  const setAt = (minutes: number): string => {
+    now = new Date(Date.parse("2026-03-10T12:00:00.000Z") + minutes * 60_000);
+    return now.toISOString();
+  };
+
+  function scheduledService(): JobService {
+    return service({ clock, schedules: createScheduleService({ database, clock, timeZone: "UTC" }) });
+  }
+
+  beforeEach(() => {
+    now = new Date("2026-03-10T12:00:00.000Z");
+  });
+
+  it("stores a new job's schedule with its weekdays sorted, sets the baseline and fills the next run", async () => {
+    const jobs = scheduledService();
+    const detail = await jobs.create(body({ schedule: { kind: "weekly", weekdays: [5, 2], time: "02:00" } }));
+
+    expect(detail).toMatchObject({ schedule: { kind: "weekly", weekdays: [2, 5], time: "02:00" }, nextRunAt: "2026-03-13T02:00:00.000Z" });
+    expect(getSyncJob(database.db, detail.id)?.job.schedule).toEqual({ kind: "weekly", weekdays: [2, 5], time: "02:00" });
+    expect(scheduleSetAt(detail.id)).toBe("2026-03-10T12:00:00.000Z");
+    expect(jobs.list()[0]).toMatchObject({ nextRunAt: "2026-03-13T02:00:00.000Z" });
+
+    const none = await jobs.create(body({ name: "Music", destinationPath: "music" }));
+    expect(none).toMatchObject({ schedule: null, nextRunAt: null });
+  });
+
+  it("has no next run while disabled", async () => {
+    const jobs = scheduledService();
+    const { id } = await jobs.create(body({ enabled: false, schedule: { kind: "daily", time: "02:00" } }));
+    expect(jobs.get(id)).toMatchObject({ schedule: { kind: "daily", time: "02:00" }, nextRunAt: null });
+  });
+
+  it("moves the baseline when the schedule changes or the job is enabled, and only then", async () => {
+    const jobs = scheduledService();
+    const { id } = await jobs.create(body({ schedule: { kind: "weekly", weekdays: [1, 3], time: "02:00" } }));
+    setAt(1);
+    await jobs.update(id, { name: "Pictures", schedule: { kind: "weekly", weekdays: [3, 1], time: "02:00" } });
+    expect(scheduleSetAt(id)).toBe("2026-03-10T12:00:00.000Z");
+
+    const changed = setAt(2);
+    expect(await jobs.update(id, { schedule: { kind: "daily", time: "13:00" } })).toMatchObject({
+      schedule: { kind: "daily", time: "13:00" },
+      nextRunAt: "2026-03-10T13:00:00.000Z",
+    });
+    expect(scheduleSetAt(id)).toBe(changed);
+
+    setAt(3);
+    await jobs.update(id, { enabled: false });
+    expect(scheduleSetAt(id)).toBe(changed);
+    const enabled = setAt(4);
+    await jobs.update(id, { enabled: true });
+    expect(scheduleSetAt(id)).toBe(enabled);
+    setAt(5);
+    await jobs.update(id, { enabled: true });
+    expect(scheduleSetAt(id)).toBe(enabled);
+
+    const cleared = setAt(6);
+    expect(await jobs.update(id, { schedule: null })).toMatchObject({ schedule: null, nextRunAt: null });
+    expect(scheduleSetAt(id)).toBe(cleared);
+  });
+
+  it.each<[string, Schedule, string]>([
+    ["a time out of range", { kind: "daily", time: "24:00" }, "schedule.time"],
+    ["no weekdays", { kind: "weekly", weekdays: [], time: "02:00" }, "schedule.weekdays"],
+    ["a weekday out of range", { kind: "weekly", weekdays: [8], time: "02:00" }, "schedule.weekdays"],
+    ["a repeated weekday", { kind: "weekly", weekdays: [1, 1], time: "02:00" }, "schedule.weekdays"],
+    ["a day out of range", { kind: "monthly", day: 29, time: "02:00" }, "schedule.day"],
+  ])("refuses %s with the schedule's field", async (_label, schedule, field) => {
+    const jobs = scheduledService();
+    const onCreate = await refusal(jobs.create(body({ schedule })));
+    expect(onCreate.code).toBe("invalid-request");
+    expect(onCreate.fields).toHaveProperty([field]);
+    const id = await created(jobs, { name: "Other", destinationPath: "other" });
+    const updated = await refusal(jobs.update(id, { schedule }));
+    expect(updated.fields).toHaveProperty([field]);
+  });
+
+  it("tells its listeners after each create, edit and delete, until they unsubscribe", async () => {
+    const jobs = scheduledService();
+    let calls = 0;
+    const off = jobs.onChange(() => {
+      calls += 1;
+    });
+    const { id } = await jobs.create(body());
+    await jobs.update(id, { name: "Pictures" });
+    await refusal(jobs.update(id, { username: "a%b" }));
+    await jobs.delete(id);
+    expect(calls).toBe(3);
+
+    off();
+    await jobs.create(body());
+    expect(calls).toBe(3);
   });
 });

@@ -1,7 +1,9 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { MONTHLY_LAST_DAY } from "@notlost/contracts";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { installEventSource, makeDisk, mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
-import { excludesOf, trimSlashes } from "./job-form-values.ts";
+import { setHostTimeZone } from "../ui/index.ts";
+import { excludesOf, scheduleOf, trimSlashes } from "./job-form-values.ts";
 import { makeJob, makeRun } from "./test-helpers.ts";
 
 const disks = () =>
@@ -29,6 +31,27 @@ function type(label: RegExp, value: string) {
 
 async function diskOptionsLoaded() {
   await screen.findByRole("option", { name: "Backup B" });
+}
+
+/** Fills the fields Create needs, on disk d1. */
+function fillRequired() {
+  type(/^Name/, "Photos");
+  type(/^Share address/, "//nas/photos");
+  type(/^User name/, "backup");
+  type(/^Password/, "secret");
+  type(/^Folder/, "photos");
+}
+
+function repeats(kind: "None" | "Daily" | "Weekly" | "Monthly") {
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "Repeats" })).getByRole("radio", { name: kind }));
+}
+
+function weekday(name: string): HTMLElement {
+  return within(screen.getByRole("group", { name: "Weekdays" })).getByRole("button", { name });
+}
+
+function sentBody(calls: ReturnType<typeof mockApi>, method: string): unknown {
+  return JSON.parse(calls.find((call) => call.method === method)?.body ?? "null");
 }
 
 describe("Create sync job", () => {
@@ -102,6 +125,7 @@ describe("Create sync job", () => {
       mirror: false,
       excludes: ["*.tmp", ".DS_Store"],
       enabled: true,
+      schedule: null,
     });
   });
 
@@ -145,6 +169,156 @@ describe("Create sync job", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
     expect(await screen.findByText("Another job has this name.")).toBeTruthy();
     expect(field(/^Name/).getAttribute("aria-invalid")).toBe("true");
+  });
+});
+
+describe("Create sync job › Schedule", () => {
+  beforeEach(installEventSource);
+  afterEach(() => setHostTimeZone(null));
+
+  const created = { "POST /api/jobs": () => Response.json(makeJob(), { status: 201 }), "GET /api/jobs/j1": () => Response.json(makeJob()) };
+
+  it("starts on None, without a time", async () => {
+    mockApi(base);
+    renderApp("/jobs/new?diskId=d1");
+    await diskOptionsLoaded();
+    expect(screen.getByRole("radio", { name: "None" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByLabelText(/^Time/)).toBeNull();
+    expect(screen.queryByText(/Times are in the host's time zone/)).toBeNull();
+  });
+
+  it("sends a daily schedule at 02:00 by default, and says times are in the host's time zone", async () => {
+    const calls = mockApi({
+      ...base,
+      ...created,
+      "GET /api/session": () => Response.json({ signedIn: true, pausedUntil: null, passwordSet: true, timeZone: "Asia/Tokyo" }),
+    });
+    const router = renderApp("/jobs/new?diskId=d1");
+    await diskOptionsLoaded();
+    fillRequired();
+    repeats("Daily");
+    expect(field(/^Time/).value).toBe("02:00");
+    expect(screen.getByText("Times are in the host's time zone (Asia/Tokyo).")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/jobs/j1"));
+    expect(sentBody(calls, "POST")).toHaveProperty("schedule", { kind: "daily", time: "02:00" });
+  });
+
+  it("sends a weekly schedule with the chosen weekdays, Monday first", async () => {
+    const calls = mockApi({ ...base, ...created });
+    const router = renderApp("/jobs/new?diskId=d1");
+    await diskOptionsLoaded();
+    fillRequired();
+    repeats("Weekly");
+    expect(
+      within(screen.getByRole("group", { name: "Weekdays" }))
+        .getAllByRole("button")
+        .map((tag) => tag.textContent),
+    ).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
+    expect(weekday("Mon").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(weekday("Sat"));
+    fireEvent.click(weekday("Thu"));
+    fireEvent.click(weekday("Mon"));
+    expect(weekday("Mon").getAttribute("aria-pressed")).toBe("false");
+    type(/^Time/, "21:30");
+    fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/jobs/j1"));
+    expect(sentBody(calls, "POST")).toHaveProperty("schedule", { kind: "weekly", weekdays: [4, 6], time: "21:30" });
+  });
+
+  it("sends a monthly schedule on the chosen day, 1 to 28", async () => {
+    const calls = mockApi({ ...base, ...created });
+    const router = renderApp("/jobs/new?diskId=d1");
+    await diskOptionsLoaded();
+    fillRequired();
+    repeats("Monthly");
+    const day = screen.getByLabelText<HTMLSelectElement>(/^Day of the month/);
+    expect(day.value).toBe("1");
+    expect(within(day).getAllByRole("option")).toHaveLength(MONTHLY_LAST_DAY);
+    fireEvent.change(day, { target: { value: "15" } });
+    type(/^Time/, "07:05");
+    fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/jobs/j1"));
+    expect(sentBody(calls, "POST")).toHaveProperty("schedule", { kind: "monthly", day: 15, time: "07:05" });
+  });
+
+  it("shows the schedule's errors under its fields without sending", async () => {
+    const calls = mockApi(base);
+    renderApp("/jobs/new?diskId=d1");
+    await diskOptionsLoaded();
+    fillRequired();
+    repeats("Weekly");
+    fireEvent.click(weekday("Mon"));
+    type(/^Time/, "25:00");
+    fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
+
+    expect(screen.getByText("Choose at least one weekday.")).toBeTruthy();
+    expect(screen.getByText("Enter a time as HH:MM, such as 02:00.")).toBeTruthy();
+    expect(field(/^Time/).getAttribute("aria-invalid")).toBe("true");
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+
+    // Changing the schedule clears its errors.
+    type(/^Time/, "02:00");
+    expect(screen.queryByText("Enter a time as HH:MM, such as 02:00.")).toBeNull();
+    expect(screen.queryByText("Choose at least one weekday.")).toBeNull();
+  });
+
+  it("shows the server's schedule errors under their fields", async () => {
+    mockApi({
+      ...base,
+      "POST /api/jobs": () =>
+        Response.json(
+          {
+            code: "invalid-request",
+            message: "Check the fields.",
+            fields: { "schedule.time": "The server wants another time.", "schedule.weekdays": "The server wants other weekdays." },
+          },
+          { status: 400 },
+        ),
+    });
+    renderApp("/jobs/new?diskId=d1");
+    await diskOptionsLoaded();
+    fillRequired();
+    repeats("Weekly");
+    fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
+
+    expect(await screen.findByText("The server wants another time.")).toBeTruthy();
+    expect(field(/^Time/).getAttribute("aria-invalid")).toBe("true");
+    expect(within(screen.getByRole("group", { name: "Weekdays" })).getByText("The server wants other weekdays.")).toBeTruthy();
+    expect(screen.queryByText("Couldn't save the sync job")).toBeNull();
+  });
+
+  it("shows the server's day error, and a schedule error of no one field under Repeats", async () => {
+    let answer = 0;
+    mockApi({
+      ...base,
+      "POST /api/jobs": () =>
+        Response.json(
+          {
+            code: "invalid-request",
+            message: "Check the fields.",
+            fields:
+              ++answer === 1 ? { "schedule.day": "The server wants another day." } : { schedule: "The server wants another schedule." },
+          },
+          { status: 400 },
+        ),
+    });
+    renderApp("/jobs/new?diskId=d1");
+    await diskOptionsLoaded();
+    fillRequired();
+    repeats("Monthly");
+    fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
+    expect(await screen.findByText("The server wants another day.")).toBeTruthy();
+    expect(screen.getByLabelText(/^Day of the month/).getAttribute("aria-invalid")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
+    expect(await screen.findByText("The server wants another schedule.")).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Repeats" }).getAttribute("aria-describedby")).toBe(
+      screen.getByText("The server wants another schedule.").id,
+    );
   });
 });
 
@@ -213,6 +387,56 @@ describe("Edit sync job", () => {
     expect(screen.getByText(/Changes apply from the next run/)).toBeTruthy();
   });
 
+  it("fills in the job's weekly schedule and sends None as null", async () => {
+    const calls = mockApi({
+      ...base,
+      "GET /api/jobs/j1": () => Response.json(makeJob({ schedule: { kind: "weekly", weekdays: [1, 4], time: "03:15" } })),
+      "PATCH /api/jobs/j1": () => Response.json(makeJob()),
+    });
+    const router = renderApp("/jobs/j1/edit");
+    await diskOptionsLoaded();
+    expect(screen.getByRole("radio", { name: "Weekly" }).getAttribute("aria-checked")).toBe("true");
+    expect(weekday("Mon").getAttribute("aria-pressed")).toBe("true");
+    expect(weekday("Thu").getAttribute("aria-pressed")).toBe("true");
+    expect(weekday("Tue").getAttribute("aria-pressed")).toBe("false");
+    expect(field(/^Time/).value).toBe("03:15");
+
+    repeats("None");
+    expect(screen.queryByRole("group", { name: "Weekdays" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/jobs/j1"));
+    expect(sentBody(calls, "PATCH")).toHaveProperty("schedule", null);
+  });
+
+  it("fills in the job's monthly schedule and sends it changed", async () => {
+    const calls = mockApi({
+      ...base,
+      "GET /api/jobs/j1": () => Response.json(makeJob({ schedule: { kind: "monthly", day: 15, time: "02:00" } })),
+      "PATCH /api/jobs/j1": () => Response.json(makeJob()),
+    });
+    renderApp("/jobs/j1/edit");
+    await diskOptionsLoaded();
+    expect(screen.getByLabelText<HTMLSelectElement>(/^Day of the month/).value).toBe("15");
+    fireEvent.change(screen.getByLabelText(/^Day of the month/), { target: { value: "28" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(calls.some((call) => call.method === "PATCH")).toBe(true));
+    expect(sentBody(calls, "PATCH")).toHaveProperty("schedule", { kind: "monthly", day: 28, time: "02:00" });
+  });
+
+  it("keeps a schedule untouched when other fields change", async () => {
+    const calls = mockApi({
+      ...base,
+      "GET /api/jobs/j1": () => Response.json(makeJob({ schedule: { kind: "daily", time: "23:59" } })),
+      "PATCH /api/jobs/j1": () => Response.json(makeJob()),
+    });
+    renderApp("/jobs/j1/edit");
+    await diskOptionsLoaded();
+    type(/^Name/, "Pictures");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(calls.some((call) => call.method === "PATCH")).toBe(true));
+    expect(sentBody(calls, "PATCH")).toHaveProperty("schedule", { kind: "daily", time: "23:59" });
+  });
+
   it("shows an error when the job can't be loaded", async () => {
     mockApi(base);
     renderApp("/jobs/j1/edit");
@@ -226,5 +450,13 @@ describe("job form values", () => {
     expect(trimSlashes(" //photos/2024// ")).toBe("photos/2024");
     expect(trimSlashes("/")).toBe("");
     expect(excludesOf("a\r\n\n   \nb ")).toEqual(["a", "b "]);
+  });
+
+  it("sends only the fields a schedule's kind has, weekdays sorted and the time trimmed", () => {
+    const form = { kind: "none" as const, time: " 02:00 ", weekdays: [5, 1], day: 3 };
+    expect(scheduleOf(form)).toBeNull();
+    expect(scheduleOf({ ...form, kind: "daily" })).toEqual({ kind: "daily", time: "02:00" });
+    expect(scheduleOf({ ...form, kind: "weekly" })).toEqual({ kind: "weekly", weekdays: [1, 5], time: "02:00" });
+    expect(scheduleOf({ ...form, kind: "monthly" })).toEqual({ kind: "monthly", day: 3, time: "02:00" });
   });
 });

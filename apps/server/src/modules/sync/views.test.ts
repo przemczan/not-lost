@@ -146,6 +146,8 @@ describe("job views", () => {
       mirror: true,
       excludes: [],
       enabled: true,
+      schedule: { kind: "weekly", weekdays: [1, 4], time: "02:00" },
+      scheduleSetAt: AT,
       createdAt: AT,
       updatedAt: AT,
     },
@@ -154,16 +156,27 @@ describe("job views", () => {
   };
 
   it("maps a job with its runs and never its password", () => {
-    const detail = jobDetailSchema.parse(toJobDetail(job, { activeRun: run(), lastRun: run({ ...ended, id: "r0", status: "succeeded" }) }));
+    const detail = jobDetailSchema.parse(
+      toJobDetail(job, { activeRun: run(), lastRun: run({ ...ended, id: "r0", status: "succeeded" }) }, "2026-11-20T01:00:00.000Z"),
+    );
     expect(detail).toMatchObject({ address: "//nas/photos", diskLabel: "Disk one", passwordSet: true });
+    expect(detail).toMatchObject({
+      schedule: { kind: "weekly", weekdays: [1, 4], time: "02:00" },
+      nextRunAt: "2026-11-20T01:00:00.000Z",
+    });
     expect(detail.activeRun?.id).toBe("r1");
     expect(detail.lastRun?.id).toBe("r0");
     expect(
-      toJobDetail({ ...job, share: { ...job.share, encryptedPassword: "" } }, { activeRun: undefined, lastRun: undefined }),
+      toJobDetail({ ...job, share: { ...job.share, encryptedPassword: "" } }, { activeRun: undefined, lastRun: undefined }, null),
     ).toMatchObject({
       passwordSet: false,
       activeRun: null,
       lastRun: null,
     });
+  });
+
+  it("reads a stored schedule that isn't valid as None", () => {
+    const stored = { ...job, job: { ...job.job, schedule: { kind: "daily", time: "25:00" } as const } };
+    expect(toJobDetail(stored, { activeRun: undefined, lastRun: undefined }, null).schedule).toBeNull();
   });
 });

@@ -11,7 +11,7 @@ import { useState, type SyntheticEvent } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { ApiError, sendJson } from "../fetch-json.ts";
 import { formatTime } from "../ui/index.ts";
-import { fetchSession, safeNext, sessionQueryKey } from "./session.ts";
+import { cachedTimeZone, fetchSession, safeNext, sessionQueryKey } from "./session.ts";
 import { usePauseActive } from "./use-pause.ts";
 
 const RESET_COMMAND = "sudo notlost reset-admin";
@@ -66,7 +66,12 @@ export function SignInPage() {
   const signIn = useMutation({
     mutationFn: () => sendJson(signInRoute.method, signInRoute.path, { password }),
     onSuccess: () => {
-      queryClient.setQueryData<SessionState>(sessionQueryKey, { signedIn: true, pausedUntil: null, passwordSet: true });
+      queryClient.setQueryData<SessionState>(sessionQueryKey, {
+        signedIn: true,
+        pausedUntil: null,
+        passwordSet: true,
+        timeZone: cachedTimeZone(queryClient),
+      });
       void navigate(next, { replace: true });
     },
     onError: (error) => {

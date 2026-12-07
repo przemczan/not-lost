@@ -1,10 +1,12 @@
 import {
   createJobBodySchema,
-  jobFieldSchema,
+  jobFieldOfPath,
   updateJobBodySchema,
   type CreateJobBody,
   type JobDetail,
   type JobField,
+  type Schedule,
+  type ScheduleKind,
   type UpdateJobBody,
 } from "@notlost/contracts";
 import type { z } from "zod";
@@ -22,6 +24,35 @@ export interface JobFormValues {
   /** One pattern per line. */
   excludes: string;
   enabled: boolean;
+  schedule: ScheduleFormValues;
+}
+
+/** The Schedule section: what each kind needs is kept while another kind is chosen. */
+export interface ScheduleFormValues {
+  kind: ScheduleKind | "none";
+  /** `HH:MM`, as typed. */
+  time: string;
+  /** ISO weekdays, 1 is Monday. */
+  weekdays: number[];
+  day: number;
+}
+
+export const DEFAULT_SCHEDULE_FORM: ScheduleFormValues = { kind: "none", time: "02:00", weekdays: [1], day: 1 };
+
+export function scheduleFormOf(schedule: Schedule | null): ScheduleFormValues {
+  if (schedule === null) return DEFAULT_SCHEDULE_FORM;
+  if (schedule.kind === "daily") return { ...DEFAULT_SCHEDULE_FORM, kind: "daily", time: schedule.time };
+  if (schedule.kind === "weekly") return { ...DEFAULT_SCHEDULE_FORM, kind: "weekly", time: schedule.time, weekdays: schedule.weekdays };
+  return { ...DEFAULT_SCHEDULE_FORM, kind: "monthly", time: schedule.time, day: schedule.day };
+}
+
+/** The schedule to send: null for None, and only the fields its kind has. */
+export function scheduleOf(values: ScheduleFormValues) {
+  const time = values.time.trim();
+  if (values.kind === "none") return null;
+  if (values.kind === "daily") return { kind: values.kind, time };
+  if (values.kind === "weekly") return { kind: values.kind, time, weekdays: values.weekdays.toSorted((a, b) => a - b) };
+  return { kind: values.kind, time, day: values.day };
 }
 
 export type JobFieldErrors = Partial<Record<JobField, string>>;
@@ -38,6 +69,7 @@ export function emptyJobForm(diskId = ""): JobFormValues {
     mirror: true,
     excludes: "",
     enabled: true,
+    schedule: DEFAULT_SCHEDULE_FORM,
   };
 }
 
@@ -54,6 +86,7 @@ export function jobFormOf(job: JobDetail): JobFormValues {
     mirror: job.mirror,
     excludes: job.excludes.join("\n"),
     enabled: job.enabled,
+    schedule: scheduleFormOf(job.schedule),
   };
 }
 
@@ -82,16 +115,17 @@ function bodyOf(values: JobFormValues) {
     mirror: values.mirror,
     excludes: excludesOf(values.excludes),
     enabled: values.enabled,
+    schedule: scheduleOf(values.schedule),
   };
 }
 
 function errorsOf(error: z.ZodError): JobFieldErrors {
   const errors: JobFieldErrors = {};
   for (const issue of error.issues) {
-    const field = jobFieldSchema.safeParse(issue.path[0]);
-    if (!field.success || errors[field.data] !== undefined) continue;
+    const field = jobFieldOfPath(issue.path);
+    if (field === undefined || errors[field] !== undefined) continue;
     const line = issue.path[1];
-    errors[field.data] = field.data === "excludes" && typeof line === "number" ? `Line ${line + 1}: ${issue.message}` : issue.message;
+    errors[field] = field === "excludes" && typeof line === "number" ? `Line ${line + 1}: ${issue.message}` : issue.message;
   }
   return errors;
 }

@@ -1,0 +1,114 @@
+import { scheduleSchema, UPCOMING_RUNS_DEFAULT_LIMIT, type Schedule, type UpcomingRun } from "@notlost/contracts";
+import { lastScheduledFor, listScheduledJobs, type Database, type ScheduledJob } from "@notlost/core";
+import type { Clock } from "../../../clock.ts";
+import { CATCH_UP_LIMIT_MS } from "../runs/limits.ts";
+import { latestOccurrence, nextOccurrence } from "./occurrences.ts";
+
+/** A scheduled time not yet handled: run it, or record it as missed when it is too late. */
+export interface DueTime {
+  readonly jobId: string;
+  readonly jobName: string;
+  readonly diskId: string;
+  readonly scheduledFor: Date;
+  /** `CATCH_UP_LIMIT_MS` or more after `scheduledFor`: recorded as skipped `missed`. */
+  readonly tooLate: boolean;
+}
+
+/** `services.schedules`: reads only, so it is built without HTTP or the scheduler loop (the management command's `status`). */
+export interface ScheduleService {
+  /** The host's IANA time zone, which schedules use. */
+  readonly timeZone: string;
+  /** ISO UTC; null when the job is disabled, has no schedule or doesn't exist. */
+  nextRun(jobId: string): string | null;
+  nextForDisk(diskId: string): { readonly jobId: string; readonly at: string } | null;
+  /** Each enabled job's next run, soonest first, then by name. */
+  upcoming(query?: { readonly diskId?: string; readonly limit?: number }): UpcomingRun[];
+  /** The latest scheduled time of each enabled job not yet handled, soonest first, then by name. */
+  due(now: Date): DueTime[];
+  /** The soonest next scheduled time of any enabled job, or null with none. */
+  nextDueAfter(now: Date): Date | null;
+}
+
+export interface ScheduleServiceDeps {
+  readonly database: Database;
+  readonly clock: Clock;
+  readonly timeZone: string;
+}
+
+/**
+ * A stored schedule, validated on read: a row a newer or older version wrote in a shape this one doesn't know counts
+ * as None rather than breaking every job list.
+ */
+export function readSchedule(stored: unknown): Schedule | null {
+  const parsed = scheduleSchema.safeParse(stored);
+  return parsed.success ? parsed.data : null;
+}
+
+const laterOf = (a: string | null | undefined, b: string | null | undefined): number | undefined => {
+  const times = [a, b].filter((time) => typeof time === "string").map((time) => Date.parse(time));
+  return times.length === 0 ? undefined : Math.max(...times);
+};
+
+export function createScheduleService(deps: ScheduleServiceDeps): ScheduleService {
+  const { database, clock, timeZone } = deps;
+  const db = database.db;
+
+  const withSchedules = (filter: { readonly diskId?: string; readonly jobId?: string } = {}) =>
+    listScheduledJobs(db, filter).flatMap((job) => {
+      const schedule = readSchedule(job.schedule);
+      return schedule === null ? [] : [{ job, schedule }];
+    });
+
+  const nextRuns = (jobs: readonly { job: ScheduledJob; schedule: Schedule }[], now: Date): UpcomingRun[] =>
+    jobs
+      .flatMap(({ job, schedule }) => {
+        const at = nextOccurrence(schedule, now, timeZone);
+        return at === null ? [] : [{ jobId: job.id, jobName: job.name, diskId: job.diskId, at: at.toISOString() }];
+      })
+      // Jobs come sorted by name and the sort is stable, so ties stay by name.
+      .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
+  return {
+    timeZone,
+
+    nextRun(jobId) {
+      return nextRuns(withSchedules({ jobId }), clock())[0]?.at ?? null;
+    },
+
+    nextForDisk(diskId) {
+      const next = nextRuns(withSchedules({ diskId }), clock())[0];
+      return next === undefined ? null : { jobId: next.jobId, at: next.at };
+    },
+
+    upcoming(query = {}) {
+      const jobs = withSchedules(query.diskId === undefined ? {} : { diskId: query.diskId });
+      return nextRuns(jobs, clock()).slice(0, query.limit ?? UPCOMING_RUNS_DEFAULT_LIMIT);
+    },
+
+    due(now) {
+      return withSchedules()
+        .flatMap(({ job, schedule }): DueTime[] => {
+          const latest = latestOccurrence(schedule, now, timeZone);
+          if (latest === null) return [];
+          // Times at or before the baseline were handled already, or came before the schedule was set or enabled.
+          const handledUntil = laterOf(job.scheduleSetAt, lastScheduledFor(db, job.id));
+          if (handledUntil !== undefined && latest.getTime() <= handledUntil) return [];
+          return [
+            {
+              jobId: job.id,
+              jobName: job.name,
+              diskId: job.diskId,
+              scheduledFor: latest,
+              tooLate: now.getTime() - latest.getTime() >= CATCH_UP_LIMIT_MS,
+            },
+          ];
+        })
+        .toSorted((a, b) => a.scheduledFor.getTime() - b.scheduledFor.getTime());
+    },
+
+    nextDueAfter(now) {
+      const next = nextRuns(withSchedules(), now)[0];
+      return next === undefined ? null : new Date(next.at);
+    },
+  };
+}

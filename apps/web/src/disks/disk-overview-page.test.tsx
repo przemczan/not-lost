@@ -2,6 +2,7 @@ import type { DiskDetail, DiskLease } from "@notlost/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
+import { formatTime } from "../ui/index.ts";
 import { installEventSource, makeDisk, MockEventSource } from "./test-helpers.ts";
 
 const base = { "GET /api/session": signedIn, "GET /api/notices/summary": noUnseen };
@@ -40,6 +41,27 @@ describe("Disk › Overview", () => {
     expect(screen.getByRole("progressbar", { name: "Space" })).toBeTruthy();
     expect(screen.getByText("What keeps it awake")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Retention not set, open Snapshots" }).getAttribute("href")).toBe("/disks/d1/snapshots");
+  });
+
+  it("shows the disk's next scheduled run in its details", async () => {
+    const at = "2026-12-08T01:00:00.000Z";
+    const calls = mockApi({
+      ...serve(makeDisk()),
+      "GET /api/schedules/upcoming?diskId=d1&limit=1": () =>
+        Response.json({ timeZone: "UTC", runs: [{ jobId: "j1", jobName: "Photos", diskId: "d1", at }] }),
+    });
+    renderApp("/disks/d1");
+    await screen.findByRole("heading", { name: "Backup A" });
+    const nextRun = screen.getByText("Next run", { selector: "dt" });
+    await waitFor(() => expect(nextRun.nextElementSibling?.textContent).toBe(formatTime(at)));
+    expect(calls.some((call) => call.url === "/api/schedules/upcoming?diskId=d1&limit=1")).toBe(true);
+  });
+
+  it("shows an em dash for Next run when no job of the disk is scheduled", async () => {
+    mockApi({ ...serve(makeDisk()), "GET /api/schedules/upcoming": () => Response.json({ timeZone: "UTC", runs: [] }) });
+    renderApp("/disks/d1");
+    await screen.findByRole("heading", { name: "Backup A" });
+    expect(screen.getByText("Next run", { selector: "dt" }).nextElementSibling?.textContent).toBe("—");
   });
 
   it("lists what keeps the disk awake, with until when", async () => {

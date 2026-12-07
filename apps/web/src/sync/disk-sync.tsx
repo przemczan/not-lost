@@ -1,4 +1,4 @@
-import type { RunSummary } from "@notlost/contracts";
+import { UPCOMING_RUNS_MAX_LIMIT, type RunSummary } from "@notlost/contracts";
 import { Button, Card, DataTable, EmptyState, type DataTableColumn } from "@notlost/design-system";
 import { Link, useNavigate } from "react-router";
 import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
@@ -8,7 +8,7 @@ import { RunJobName, RunLinkCell } from "./run-cells.tsx";
 import { runPath } from "./run-now-dialog.tsx";
 import { RunProgress } from "./run-progress.tsx";
 import { RunStatusBadge } from "./run-status-badge.tsx";
-import { useDiskQueue, useJobs, useRuns } from "./sync-queries.ts";
+import { useDiskQueue, useJobs, useRuns, useUpcomingRuns } from "./sync-queries.ts";
 
 /** How many runs Disk › Overview shows under Recent runs. */
 export const RECENT_RUNS = 5;
@@ -118,6 +118,21 @@ export function DiskLastRunCell({ diskId }: { readonly diskId: string }) {
   const page = useRuns({ diskId }).data;
   if (page === undefined) return MISSING_VALUE;
   return <LastRunCell job={{ lastRun: page.runs.find((run) => run.endedAt !== null) ?? null }} />;
+}
+
+/**
+ * Disks' Next run column: the soonest scheduled run to the disk. Every row reads the same query of every disk's next
+ * runs, so the table asks once.
+ */
+export function DiskNextRunCell({ diskId }: { readonly diskId: string }) {
+  const upcoming = useUpcomingRuns({ limit: UPCOMING_RUNS_MAX_LIMIT }).data;
+  return formatTime(upcoming?.runs.find((run) => run.diskId === diskId)?.at);
+}
+
+/** Disk › Overview's Next run: the soonest scheduled run of the disk's jobs. */
+export function DiskNextRun({ diskId }: { readonly diskId: string }) {
+  const upcoming = useUpcomingRuns({ diskId, limit: 1 }).data;
+  return formatTime(upcoming?.runs[0]?.at);
 }
 
 const diskJobColumns = jobColumns.filter((column) => column.key !== "disk");

@@ -2,6 +2,7 @@ import type { DiskDetail, JobDetail, RunSummary } from "@notlost/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { installEventSource, makeDisk, mockApi, MockEventSource, noUnseen, renderApp, signedIn } from "../../test/index.ts";
+import { formatTime } from "../ui/index.ts";
 import { makeEndedRun, makeJob, makeQueue, makeRun, makeRunPage, summaryOfJob } from "./test-helpers.ts";
 
 type Answers = Parameters<typeof mockApi>[0];
@@ -155,6 +156,28 @@ describe("Disk › Sync jobs", () => {
     expect(within(table).getByRole("button", { name: "Run Music now" })).toBeTruthy();
   });
 
+  it("shows each job's schedule and next run", async () => {
+    const nextRunAt = "2026-12-08T01:00:00.000Z";
+    api({
+      "GET /api/jobs": jobs(
+        makeJob({ schedule: { kind: "daily", time: "02:00" }, nextRunAt }),
+        makeJob({ id: "j2", name: "Music", schedule: { kind: "monthly", day: 1, time: "04:30" }, enabled: false }),
+      ),
+    });
+    renderApp("/disks/d1/jobs");
+
+    const table = await screen.findByRole("table", { name: "Sync jobs to this disk" });
+    const [photos, music] = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row));
+    expect(photos?.getByText("Daily at 02:00")).toBeTruthy();
+    expect(photos?.getByText(formatTime(nextRunAt))).toBeTruthy();
+    expect(music?.getByText("Monthly on day 1 at 04:30")).toBeTruthy();
+    // Music has no last run and, disabled, no next run.
+    expect(music?.getAllByText("—")).toHaveLength(2);
+  });
+
   it("leads to Create sync job for this disk", async () => {
     api({ "GET /api/jobs": jobs(makeJob()) });
     const router = renderApp("/disks/d1/jobs");
@@ -191,7 +214,7 @@ describe("Disk › Sync jobs", () => {
   });
 });
 
-describe("Disks: Queue and Last run", () => {
+describe("Disks: Queue, Last run and Next run", () => {
   beforeEach(installEventSource);
 
   it("shows each disk's queue and its newest ended run", async () => {
@@ -222,5 +245,43 @@ describe("Disks: Queue and Last run", () => {
     expect(first?.getByText("New")).toBeTruthy();
     expect(first?.getAllByRole("link").some((link) => link.getAttribute("href") === "/runs/r5")).toBe(true);
     expect(await second?.findByText("Empty")).toBeTruthy();
+  });
+
+  it("shows each disk's soonest scheduled run, from one request for every disk", async () => {
+    const soon = "2026-12-08T01:00:00.000Z";
+    const later = "2026-12-09T01:00:00.000Z";
+    const other = makeDisk({ id: "d2", label: "Backup B" });
+    const third = makeDisk({ id: "d3", label: "Backup C" });
+    const calls = mockApi({
+      "GET /api/session": signedIn,
+      "GET /api/notices/summary": noUnseen,
+      "GET /api/disks": () =>
+        Response.json({
+          disks: [awakeDisk, other, third].map(({ id, label, model, poolName, state }) => ({ id, label, model, poolName, state })),
+        }),
+      "GET /api/schedules/upcoming": () =>
+        Response.json({
+          timeZone: "UTC",
+          runs: [
+            { jobId: "j2", jobName: "Music", diskId: "d2", at: soon },
+            { jobId: "j1", jobName: "Photos", diskId: "d1", at: later },
+            { jobId: "j3", jobName: "Videos", diskId: "d2", at: "2026-12-10T01:00:00.000Z" },
+          ],
+        }),
+    });
+    renderApp("/disks");
+
+    const table = await screen.findByRole("table", { name: "Disks" });
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent);
+    const nextRun = (row: number) =>
+      within(table).getAllByRole("row")[row]?.querySelectorAll("td")[headers.indexOf("Next run")]?.textContent;
+    await waitFor(() => expect(nextRun(1)).toBe(formatTime(later)));
+    expect(nextRun(2)).toBe(formatTime(soon));
+    expect(nextRun(3)).toBe("—");
+    expect(calls.filter((call) => call.url.startsWith("/api/schedules/upcoming")).map((call) => call.url)).toEqual([
+      "/api/schedules/upcoming?limit=100",
+    ]);
   });
 });

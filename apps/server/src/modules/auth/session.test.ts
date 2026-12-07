@@ -103,6 +103,25 @@ async function failFive(server: TestServer): Promise<void> {
   for (let attempt = 0; attempt < 5; attempt += 1) await server.signIn("wrong");
 }
 
+describe("GET /api/session", () => {
+  it("gives the server's time zone, signed in or not", async () => {
+    const server = await start({ timeZone: "Europe/Warsaw" });
+    const state = getSessionRoute.response.parse((await server.request({ method: "GET", url: "/api/session" })).json());
+    expect(state).toMatchObject({ signedIn: false, timeZone: "Europe/Warsaw" });
+    await server.signIn();
+    expect((await server.request({ method: "GET", url: "/api/session" })).json()).toMatchObject({
+      signedIn: true,
+      timeZone: "Europe/Warsaw",
+    });
+  });
+
+  it("gives the host's time zone by default", async () => {
+    const server = await start();
+    const state = getSessionRoute.response.parse((await server.request({ method: "GET", url: "/api/session" })).json());
+    expect(state.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  });
+});
+
 describe("the sign-in pause", () => {
   it("starts after the fifth wrong password and refuses even the right one", async () => {
     const clock = fakeClock();

@@ -21,5 +21,11 @@ export const REATTACH_BACKOFF_MAX_MS = 5000;
 
 export const RETENTION_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
+/** A scheduled run this late or later is recorded as skipped `missed` instead of run (sync 0002). */
+export const CATCH_UP_LIMIT_MS = 12 * 60 * 60 * 1000;
+
+/** The scheduler wakes at least this often, so a wall-clock jump is caught (sync 0002). */
+export const SCHEDULER_MAX_SLEEP_MS = 60_000;
+
 /** The deleted paths a `mirror-delete` audit entry lists. */
 export const MIRROR_AUDIT_MAX_PATHS = 100;

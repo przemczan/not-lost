@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mockApi, noUnseen, renderApp, signedOut } from "../../test/index.ts";
+import { mockApi, noUnseen, renderApp, signedOut, TEST_TIME_ZONE } from "../../test/index.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -89,7 +89,7 @@ describe("Sign in", () => {
   it("is paused after too many attempts, then opens again by itself", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const pausedUntil = new Date(Date.now() + 60_000).toISOString();
-    mockApi({ "GET /api/session": () => Response.json({ signedIn: false, pausedUntil, passwordSet: true }) });
+    mockApi({ "GET /api/session": () => Response.json({ signedIn: false, pausedUntil, passwordSet: true, timeZone: TEST_TIME_ZONE }) });
     renderApp("/sign-in");
 
     expect(await screen.findByText("Too many attempts")).toBeTruthy();
@@ -108,7 +108,8 @@ describe("Sign in", () => {
     const pausedUntil = new Date(Date.now() + 15 * 60_000).toISOString();
     let pauseStarted = false;
     mockApi({
-      "GET /api/session": () => Response.json({ signedIn: false, pausedUntil: pauseStarted ? pausedUntil : null, passwordSet: true }),
+      "GET /api/session": () =>
+        Response.json({ signedIn: false, pausedUntil: pauseStarted ? pausedUntil : null, passwordSet: true, timeZone: TEST_TIME_ZONE }),
       "POST /api/session": () => {
         pauseStarted = true;
         return Response.json({ code: "wrong-password", message: "Wrong password.", triesLeft: 0 }, { status: 401 });
@@ -140,7 +141,9 @@ describe("Sign in", () => {
   });
 
   it("points to reset-admin when no password is set", async () => {
-    mockApi({ "GET /api/session": () => Response.json({ signedIn: false, pausedUntil: null, passwordSet: false }) });
+    mockApi({
+      "GET /api/session": () => Response.json({ signedIn: false, pausedUntil: null, passwordSet: false, timeZone: TEST_TIME_ZONE }),
+    });
     renderApp("/sign-in");
 
     expect(await screen.findByText("No password is set yet")).toBeTruthy();

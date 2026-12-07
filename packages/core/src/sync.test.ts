@@ -14,11 +14,13 @@ import {
   insertSyncRun,
   lastEndedRunForDisk,
   lastEndedRunForJob,
+  lastScheduledFor,
   listJobDestinations,
   listQueuedRuns,
   listRunLog,
   listRunsPage,
   listRunsWithStatus,
+  listScheduledJobs,
   listSyncJobs,
   markRunsSeen,
   migrate,
@@ -126,6 +128,8 @@ describe("sync jobs", () => {
         mirror: true,
         excludes: ["*.tmp"],
         enabled: true,
+        schedule: null,
+        scheduleSetAt: null,
         createdAt: NOW,
         updatedAt: NOW,
       },
@@ -177,6 +181,66 @@ describe("sync jobs", () => {
     expect(getSyncJob(database.db, "j1")).toBeUndefined();
     expect(database.db.select().from(smbShares).all()).toEqual([]);
     expect(getSyncRun(database.db, "r1")).toMatchObject({ jobId: null, jobName: "Photos" });
+  });
+});
+
+describe("scheduled jobs", () => {
+  const daily = { kind: "daily", time: "02:00" } as const;
+
+  it("lists only the enabled jobs with a schedule, by name, on a disk or by id", () => {
+    addJob("j1", "photos");
+    addJob("j2", "Archive", "d2");
+    addJob("j3", "Music");
+    addJob("j4", "Disabled");
+    updateSyncJob(database.db, "j1", { job: { schedule: daily, scheduleSetAt: at(1) } });
+    updateSyncJob(database.db, "j2", { job: { schedule: { kind: "weekly", weekdays: [1, 5], time: "03:00" } } });
+    updateSyncJob(database.db, "j4", { job: { schedule: daily, enabled: false } });
+
+    expect(listScheduledJobs(database.db)).toEqual([
+      { id: "j2", name: "Archive", diskId: "d2", schedule: { kind: "weekly", weekdays: [1, 5], time: "03:00" }, scheduleSetAt: null },
+      { id: "j1", name: "photos", diskId: "d1", schedule: daily, scheduleSetAt: at(1) },
+    ]);
+    expect(listScheduledJobs(database.db, { diskId: "d1" }).map((job) => job.id)).toEqual(["j1"]);
+    expect(listScheduledJobs(database.db, { jobId: "j2" }).map((job) => job.id)).toEqual(["j2"]);
+    expect(listScheduledJobs(database.db, { jobId: "j3" })).toEqual([]);
+    expect(listScheduledJobs(database.db, { jobId: "j4" })).toEqual([]);
+
+    updateSyncJob(database.db, "j1", { job: { schedule: null } });
+    expect(listScheduledJobs(database.db).map((job) => job.id)).toEqual(["j2"]);
+  });
+
+  it("finds the latest scheduled time of a job's runs, whatever their status", () => {
+    addJob("j1", "Photos");
+    addJob("j2", "Music");
+    expect(lastScheduledFor(database.db, "j1")).toBeUndefined();
+
+    addRun("manual", { status: "succeeded", queuedAt: at(9) });
+    expect(lastScheduledFor(database.db, "j1")).toBeUndefined();
+    addRun("ran", { status: "succeeded", trigger: "schedule", scheduledFor: at(3) });
+    addRun("missed", { status: "skipped", errorCode: "missed", trigger: "schedule", scheduledFor: at(5) });
+    addRun("older", { status: "failed", trigger: "schedule", scheduledFor: at(1) });
+    addRun("other-job", { jobId: "j2", trigger: "schedule", scheduledFor: at(8) });
+    expect(lastScheduledFor(database.db, "j1")).toBe(at(5));
+
+    addRun("queued", { trigger: "schedule", scheduledFor: at(7) });
+    expect(lastScheduledFor(database.db, "j1")).toBe(at(7));
+    expect(lastScheduledFor(database.db, "nope")).toBeUndefined();
+  });
+
+  it("refuses a second run for the same job and scheduled time, and allows any number without one", () => {
+    addJob("j1", "Photos");
+    addJob("j2", "Music");
+    addRun("r1", { trigger: "schedule", scheduledFor: at(3), status: "succeeded" });
+
+    expect(() => {
+      addRun("r2", { trigger: "schedule", scheduledFor: at(3), status: "skipped" });
+    }).toThrow(expect.objectContaining({ code: "SQLITE_CONSTRAINT_UNIQUE" }));
+    addRun("r3", { jobId: "j2", trigger: "schedule", scheduledFor: at(3) });
+    addRun("r4", { trigger: "schedule", scheduledFor: at(4) });
+    addRun("m1", { status: "succeeded" });
+    addRun("m2", { status: "succeeded" });
+    expect(getSyncRun(database.db, "r2")).toBeUndefined();
+    expect(["r3", "r4", "m1", "m2"].map((id) => getSyncRun(database.db, id)?.id)).toEqual(["r3", "r4", "m1", "m2"]);
   });
 });
 

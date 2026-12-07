@@ -13,6 +13,7 @@ import {
   type RunWarning,
 } from "@notlost/contracts";
 import type { SyncJobWithShare, SyncRunRow } from "@notlost/core";
+import { readSchedule } from "./schedules/service.ts";
 
 export interface JobRuns {
   readonly activeRun: SyncRunRow | undefined;
@@ -99,7 +100,8 @@ export function toRunDetail(row: SyncRunRow, plannedSteps: readonly RunStep[]): 
   };
 }
 
-export function toJobSummary(job: SyncJobWithShare, runs: JobRuns): JobSummary {
+/** `nextRunAt` comes from the schedule service, which knows the host's time zone. */
+export function toJobSummary(job: SyncJobWithShare, runs: JobRuns, nextRunAt: string | null): JobSummary {
   return {
     id: job.job.id,
     name: job.job.name,
@@ -112,6 +114,8 @@ export function toJobSummary(job: SyncJobWithShare, runs: JobRuns): JobSummary {
     mirror: job.job.mirror,
     excludes: [...job.job.excludes],
     enabled: job.job.enabled,
+    schedule: readSchedule(job.job.schedule),
+    nextRunAt,
     activeRun: runs.activeRun === undefined ? null : toRunSummary(runs.activeRun),
     lastRun: runs.lastRun === undefined ? null : toRunSummary(runs.lastRun),
     createdAt: job.job.createdAt,
@@ -120,6 +124,6 @@ export function toJobSummary(job: SyncJobWithShare, runs: JobRuns): JobSummary {
 }
 
 /** Never the password: only whether one is saved. */
-export function toJobDetail(job: SyncJobWithShare, runs: JobRuns): JobDetail {
-  return { ...toJobSummary(job, runs), passwordSet: job.share.encryptedPassword !== "" };
+export function toJobDetail(job: SyncJobWithShare, runs: JobRuns, nextRunAt: string | null): JobDetail {
+  return { ...toJobSummary(job, runs, nextRunAt), passwordSet: job.share.encryptedPassword !== "" };
 }

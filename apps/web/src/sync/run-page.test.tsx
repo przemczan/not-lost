@@ -2,6 +2,7 @@ import type { RunDetail, RunLogLine, RunLogPage, RunStepRecord } from "@notlost/
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { installEventSource, mockApi, MockEventSource, noUnseen, renderApp, signedIn } from "../../test/index.ts";
+import { formatTime } from "../ui/index.ts";
 import { makeJob, makeLogLine, makeRun, makeRunDetail } from "./test-helpers.ts";
 
 type Answers = Parameters<typeof mockApi>[0];
@@ -194,12 +195,29 @@ describe("Run", () => {
     expect(alert.textContent).toContain("Run again to continue: the files copied so far stay.");
   });
 
-  it("shows a skipped run with its reason", async () => {
-    api(endedRun({ status: "skipped", skipReason: "missed", startedAt: null, steps: [], notice: true }), logPage());
+  it("shows a run missed while NotLost was stopped, with the time it was scheduled for", async () => {
+    const scheduledFor = "2026-12-07T02:00:00.000Z";
+    api(
+      endedRun({ status: "skipped", trigger: "schedule", scheduledFor, skipReason: "missed", startedAt: null, steps: [], notice: true }),
+      logPage(),
+    );
     await openRun();
     expect(screen.getByText("The run was skipped")).toBeTruthy();
-    expect(screen.getByText("The server was off at the scheduled time, so this run was missed.")).toBeTruthy();
+    expect(screen.getByText("Missed while NotLost was stopped")).toBeTruthy();
+    expect(screen.getByText(`Scheduled for ${formatTime(scheduledFor)}`)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Run again" })).toBeTruthy();
+  });
+
+  it("shows a run skipped because the job was already running", async () => {
+    const scheduledFor = "2026-12-07T02:00:00.000Z";
+    api(
+      endedRun({ status: "skipped", trigger: "schedule", scheduledFor, skipReason: "already-running", startedAt: null, steps: [] }),
+      logPage(),
+    );
+    await openRun();
+    expect(screen.getByText("The run was skipped")).toBeTruthy();
+    expect(screen.getByText("Already running")).toBeTruthy();
+    expect(screen.getByText(`Scheduled for ${formatTime(scheduledFor)}`)).toBeTruthy();
   });
 
   it("shows a run that succeeded with a warning", async () => {

@@ -1,2 +1,2 @@
 // What other modules use of the sync module.
-export { DiskJobs, DiskLastRunCell, DiskQueueCard, DiskQueueCell, DiskRecentRuns } from "./disk-sync.tsx";
+export { DiskJobs, DiskLastRunCell, DiskNextRun, DiskNextRunCell, DiskQueueCard, DiskQueueCell, DiskRecentRuns } from "./disk-sync.tsx";

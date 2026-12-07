@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../fetch-json.ts";
-import { formatTime, formatUtcTime } from "./format-time.ts";
+import { formatTime, formatUtcTime, hostTimeZone, setHostTimeZone } from "./format-time.ts";
 import { NewBadge } from "./new-badge.tsx";
 import { NoticeAlert } from "./notice-alert.tsx";
 import { PageError } from "./page-error.tsx";
@@ -53,6 +53,33 @@ describe("formatTime", () => {
       Date.parse("2026-12-07T14:05:09Z"),
     );
     expect(formatTime("2026-12-07T14:05:09Z")).toBe(expected);
+  });
+
+  it("formats in the zone the host reports once it is set, and in the browser's again after a reset", () => {
+    const browser = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(
+      Date.parse("2026-12-07T14:05:09Z"),
+    );
+    try {
+      setHostTimeZone("Asia/Tokyo");
+      expect(hostTimeZone()).toBe("Asia/Tokyo");
+      // 14:05 UTC is 23:05 in Tokyo (UTC+9).
+      expect(formatTime("2026-12-07T14:05:09Z")).toBe("7 Dec 2026, 23:05");
+      // The audit log stays in UTC.
+      expect(formatUtcTime("2026-12-07T14:05:09Z")).toBe("7 Dec 2026, 14:05:09");
+    } finally {
+      setHostTimeZone(null);
+    }
+    expect(formatTime("2026-12-07T14:05:09Z")).toBe(browser);
+  });
+
+  it("keeps the browser's zone when the host's is unknown", () => {
+    const browser = hostTimeZone();
+    try {
+      setHostTimeZone("Not/AZone");
+      expect(hostTimeZone()).toBe(browser);
+    } finally {
+      setHostTimeZone(null);
+    }
   });
 });
 

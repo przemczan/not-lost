@@ -2,13 +2,19 @@ import { describe, expect, it } from "vitest";
 import {
   auditEntrySchema,
   auditQuerySchema,
+  createJobBodySchema,
   errorBodySchema,
   healthRoute,
   healthSchema,
+  jobFieldOfPath,
+  normalizeSchedule,
   noticeSummarySchema,
+  scheduleSchema,
   sessionStateSchema,
   signInPausedBodySchema,
   signInRequestSchema,
+  updateJobBodySchema,
+  upcomingRunsQuerySchema,
   wrongPasswordBodySchema,
 } from "./index.ts";
 
@@ -34,9 +40,10 @@ describe("error body", () => {
 
 describe("session contract", () => {
   it("parses the session state", () => {
-    const state = { signedIn: false, pausedUntil: "2026-01-01T10:15:00.000Z", passwordSet: true };
+    const state = { signedIn: false, pausedUntil: "2026-01-01T10:15:00.000Z", passwordSet: true, timeZone: "Europe/Warsaw" };
     expect(sessionStateSchema.parse(state)).toEqual(state);
     expect(sessionStateSchema.safeParse({ ...state, pausedUntil: "soon" }).success).toBe(false);
+    expect(sessionStateSchema.safeParse({ ...state, timeZone: undefined }).success).toBe(false);
     expect(sessionStateSchema.safeParse({ signedIn: true }).success).toBe(false);
   });
 
@@ -88,5 +95,106 @@ describe("notices contract", () => {
   it("counts unseen notices", () => {
     expect(noticeSummarySchema.parse({ unseen: 2 })).toEqual({ unseen: 2 });
     expect(noticeSummarySchema.safeParse({ unseen: -1 }).success).toBe(false);
+  });
+});
+
+function scheduleIssuePaths(value: unknown): string[] {
+  const parsed = scheduleSchema.safeParse(value);
+  return parsed.success ? [] : parsed.error.issues.map((issue) => issue.path.join("."));
+}
+
+describe("schedule contract", () => {
+  it("accepts daily, weekly and monthly schedules", () => {
+    expect(scheduleSchema.parse({ kind: "daily", time: "00:00" })).toEqual({ kind: "daily", time: "00:00" });
+    expect(scheduleSchema.parse({ kind: "daily", time: "23:59" }).time).toBe("23:59");
+    expect(scheduleSchema.parse({ kind: "weekly", weekdays: [7, 1], time: "02:00" })).toEqual({
+      kind: "weekly",
+      weekdays: [7, 1],
+      time: "02:00",
+    });
+    expect(scheduleSchema.parse({ kind: "monthly", day: 1, time: "02:00" })).toEqual({
+      kind: "monthly",
+      day: 1,
+      time: "02:00",
+    });
+    expect(scheduleSchema.parse({ kind: "monthly", day: 28, time: "02:00" })).toMatchObject({ day: 28 });
+  });
+
+  it("refuses a time that isn't HH:MM on a 24-hour clock", () => {
+    for (const time of ["24:00", "2:00", "02:60", "02:00:00", "", "noon"]) {
+      expect(scheduleIssuePaths({ kind: "daily", time }), time).toEqual(["time"]);
+    }
+  });
+
+  it("refuses no weekdays, a weekday out of range and a repeated weekday", () => {
+    expect(scheduleIssuePaths({ kind: "weekly", weekdays: [], time: "02:00" })).toEqual(["weekdays"]);
+    expect(scheduleIssuePaths({ kind: "weekly", weekdays: [8], time: "02:00" })).toEqual(["weekdays.0"]);
+    expect(scheduleIssuePaths({ kind: "weekly", weekdays: [0], time: "02:00" })).toEqual(["weekdays.0"]);
+    expect(scheduleIssuePaths({ kind: "weekly", weekdays: [1.5], time: "02:00" })).toEqual(["weekdays.0"]);
+    expect(scheduleIssuePaths({ kind: "weekly", weekdays: [1, 1], time: "02:00" })).toEqual(["weekdays"]);
+  });
+
+  it("refuses a monthly day outside 1 to 28", () => {
+    expect(scheduleIssuePaths({ kind: "monthly", day: 0, time: "02:00" })).toEqual(["day"]);
+    expect(scheduleIssuePaths({ kind: "monthly", day: 29, time: "02:00" })).toEqual(["day"]);
+    expect(scheduleIssuePaths({ kind: "monthly", day: 31, time: "02:00" })).toEqual(["day"]);
+  });
+
+  it("refuses an unknown kind and fields of another kind", () => {
+    expect(scheduleSchema.safeParse({ kind: "hourly", time: "02:00" }).success).toBe(false);
+    expect(scheduleSchema.safeParse({ kind: "daily", time: "02:00", day: 3 }).success).toBe(false);
+    expect(scheduleSchema.safeParse({ kind: "monthly", time: "02:00" }).success).toBe(false);
+  });
+
+  it("normalizes a weekly schedule by sorting its weekdays and leaves the others as they are", () => {
+    expect(normalizeSchedule({ kind: "weekly", weekdays: [7, 3, 1], time: "02:00" })).toEqual({
+      kind: "weekly",
+      weekdays: [1, 3, 7],
+      time: "02:00",
+    });
+    const monthly = { kind: "monthly", day: 5, time: "02:00" } as const;
+    expect(normalizeSchedule(monthly)).toEqual(monthly);
+  });
+
+  it("names the form field of a validation issue's path", () => {
+    expect(jobFieldOfPath(["name"])).toBe("name");
+    expect(jobFieldOfPath(["schedule", "time"])).toBe("schedule.time");
+    expect(jobFieldOfPath(["schedule", "weekdays", 0])).toBe("schedule.weekdays");
+    expect(jobFieldOfPath(["schedule", "day"])).toBe("schedule.day");
+    expect(jobFieldOfPath(["schedule", "kind"])).toBe("schedule");
+    expect(jobFieldOfPath(["schedule"])).toBe("schedule");
+    expect(jobFieldOfPath(["password"])).toBe("password");
+    expect(jobFieldOfPath(["nope"])).toBeUndefined();
+    expect(jobFieldOfPath([])).toBeUndefined();
+  });
+
+  it("defaults a new job's schedule to None and lets an edit set, clear or keep it", () => {
+    const job = {
+      name: "Photos",
+      address: "//nas/photos",
+      username: "me",
+      password: "secret",
+      sourceSubpath: "",
+      diskId: "d1",
+      destinationPath: "photos",
+      mirror: true,
+      excludes: [],
+      enabled: true,
+    };
+    expect(createJobBodySchema.parse(job).schedule).toBeNull();
+    expect(createJobBodySchema.parse({ ...job, schedule: { kind: "daily", time: "02:00" } }).schedule).toEqual({
+      kind: "daily",
+      time: "02:00",
+    });
+    expect(createJobBodySchema.safeParse({ ...job, schedule: { kind: "daily", time: "2:00" } }).success).toBe(false);
+    expect(updateJobBodySchema.parse({}).schedule).toBeUndefined();
+    expect(updateJobBodySchema.parse({ schedule: null }).schedule).toBeNull();
+  });
+
+  it("reads the upcoming runs query with a default and maximum limit", () => {
+    expect(upcomingRunsQuerySchema.parse({})).toEqual({ limit: 10 });
+    expect(upcomingRunsQuerySchema.parse({ diskId: "d1", limit: "3" })).toEqual({ diskId: "d1", limit: 3 });
+    expect(upcomingRunsQuerySchema.safeParse({ limit: "0" }).success).toBe(false);
+    expect(upcomingRunsQuerySchema.safeParse({ limit: "101" }).success).toBe(false);
   });
 });

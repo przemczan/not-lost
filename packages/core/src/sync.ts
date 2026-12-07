@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, max, ne, or, sql, type SQL } from "drizzle-orm";
 import type { RunResult } from "better-sqlite3";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import type { Db } from "./database.ts";
@@ -15,7 +15,10 @@ export type NewSyncRunLogLine = Omit<typeof syncRunLog.$inferInsert, "runId">;
 
 /** The job columns an edit may change. */
 export type SyncJobChange = Partial<
-  Pick<NewSyncJob, "name" | "sourceSubpath" | "diskId" | "destinationPath" | "mirror" | "excludes" | "enabled" | "updatedAt">
+  Pick<
+    NewSyncJob,
+    "name" | "sourceSubpath" | "diskId" | "destinationPath" | "mirror" | "excludes" | "enabled" | "schedule" | "scheduleSetAt" | "updatedAt"
+  >
 >;
 /** The share columns an edit may change; the password blob is already encrypted. */
 export type SmbShareChange = Partial<Pick<NewSmbShare, "address" | "username" | "encryptedPassword" | "updatedAt">>;
@@ -135,6 +138,31 @@ export function findSyncJobIdByName(db: Db, name: string): string | undefined {
     .find((job) => job.name.toLowerCase() === key)?.id;
 }
 
+export type ScheduledJob = Pick<SyncJobRow, "id" | "name" | "diskId" | "schedule" | "scheduleSetAt">;
+
+/** Enabled jobs with a schedule, optionally on one disk, by name without regard to case. */
+export function listScheduledJobs(db: Db, filter: { readonly diskId?: string; readonly jobId?: string } = {}): ScheduledJob[] {
+  return db
+    .select({
+      id: syncJobs.id,
+      name: syncJobs.name,
+      diskId: syncJobs.diskId,
+      schedule: syncJobs.schedule,
+      scheduleSetAt: syncJobs.scheduleSetAt,
+    })
+    .from(syncJobs)
+    .where(
+      and(
+        eq(syncJobs.enabled, true),
+        isNotNull(syncJobs.schedule),
+        filter.diskId === undefined ? undefined : eq(syncJobs.diskId, filter.diskId),
+        filter.jobId === undefined ? undefined : eq(syncJobs.id, filter.jobId),
+      ),
+    )
+    .orderBy(asc(sql`lower(${syncJobs.name})`), asc(syncJobs.id))
+    .all();
+}
+
 export function listJobDestinations(db: Db, diskId: string): JobDestination[] {
   return db
     .select({ id: syncJobs.id, name: syncJobs.name, destinationPath: syncJobs.destinationPath })
@@ -209,6 +237,17 @@ export function lastEndedRunForJob(db: Db, jobId: string): SyncRunRow | undefine
 
 export function lastEndedRunForDisk(db: Db, diskId: string): SyncRunRow | undefined {
   return lastEndedRun(db, eq(syncRuns.diskId, diskId));
+}
+
+/** The latest scheduled time the job's runs were written for, whatever their status: the times already handled. */
+export function lastScheduledFor(db: Db, jobId: string): string | undefined {
+  return (
+    db
+      .select({ latest: max(syncRuns.scheduledFor) })
+      .from(syncRuns)
+      .where(eq(syncRuns.jobId, jobId))
+      .get()?.latest ?? undefined
+  );
 }
 
 const FILTER_CONDITIONS: Record<SyncRunFilter, SQL | undefined> = {

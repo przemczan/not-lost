@@ -17,7 +17,7 @@ import { runPath } from "./run-now-dialog.tsx";
 import { RunProgress } from "./run-progress.tsx";
 import { RunStatusBadge } from "./run-status-badge.tsx";
 import { errorMessage } from "./sync-errors.ts";
-import { formatCopied, formatCount, formatDuration, runNotice, runTriggerLabels, shareSource } from "./sync-labels.ts";
+import { describeSchedule, formatCopied, formatCount, formatDuration, runNotice, runTriggerLabels, shareSource } from "./sync-labels.ts";
 import { useJob, useMarkRunSeen, useRuns } from "./sync-queries.ts";
 
 function JobNotice({ run, onRunAgain }: { readonly run: RunSummary; readonly onRunAgain: () => void }) {
@@ -100,6 +100,11 @@ function JobHistory({ jobId }: { readonly jobId: string }) {
   );
 }
 
+function nextRunText(job: Pick<JobDetail, "enabled" | "schedule" | "nextRunAt">): string {
+  if (!job.enabled && job.schedule !== null) return "Not scheduled while disabled";
+  return formatTime(job.nextRunAt);
+}
+
 function JobDetails({ job }: { readonly job: JobDetail }) {
   return (
     <Card title="Details">
@@ -110,7 +115,8 @@ function JobDetails({ job }: { readonly job: JobDetail }) {
           { label: "User name", value: job.username, mono: true },
           { label: "Disk", value: <Link to={`/disks/${encodeURIComponent(job.diskId)}`}>{job.diskLabel}</Link> },
           { label: "Folder", value: job.destinationPath, mono: true },
-          { label: "Schedule", value: "None" },
+          { label: "Schedule", value: describeSchedule(job.schedule) },
+          { label: "Next run", value: nextRunText(job) },
           { label: "Mirror", value: job.mirror ? "On: files gone from the share are deleted on the disk" : "Off" },
           { label: "Exclude patterns", value: job.excludes.length === 0 ? MISSING_VALUE : job.excludes.join("\n"), mono: true },
           { label: "Enabled", value: job.enabled ? "Yes" : "No" },

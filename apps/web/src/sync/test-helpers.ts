@@ -73,6 +73,8 @@ export function makeJob(overrides: Partial<JobDetail> = {}): JobDetail {
     mirror: true,
     excludes: [],
     enabled: true,
+    schedule: null,
+    nextRunAt: null,
     activeRun: null,
     lastRun: null,
     createdAt: "2026-12-01T10:00:00.000Z",

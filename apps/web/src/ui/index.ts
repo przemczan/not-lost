@@ -1,4 +1,4 @@
-export { formatTime, formatUtcTime, MISSING_VALUE } from "./format-time.ts";
+export { formatTime, formatUtcTime, hostTimeZone, MISSING_VALUE, setHostTimeZone } from "./format-time.ts";
 export { NewBadge } from "./new-badge.tsx";
 export { NoticeAlert, type NoticeAlertProps, type NoticeKind } from "./notice-alert.tsx";
 export { PageError, type PageErrorProps } from "./page-error.tsx";

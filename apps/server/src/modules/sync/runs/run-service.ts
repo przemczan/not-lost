@@ -60,6 +60,8 @@ export interface RunServiceDeps {
   readonly newId?: () => string;
   readonly timers?: Timers;
   readonly logger?: RunLogger;
+  /** The job's next scheduled run, for the job an after-run hook sees. Default: none. */
+  readonly nextRun?: (jobId: string) => string | null;
 }
 
 export interface RunEngine extends RunService {
@@ -127,6 +129,7 @@ class Runs implements RunEngine {
       audit: this.#audit,
       newId: this.#newId,
       hooks: this.#hooks,
+      nextRun: deps.nextRun ?? (() => null),
       closing: this.#closing.signal,
       failQueued: (diskId, error) => {
         this.#failQueued(diskId, error);

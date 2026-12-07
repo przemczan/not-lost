@@ -64,6 +64,55 @@ export const excludePatternsSchema = z
   .max(MAX_RSYNC_EXCLUDES, { message: `Use at most ${MAX_RSYNC_EXCLUDES} patterns.` });
 
 // ---------------------------------------------------------------------------------------------------------------
+// Schedules (sync 0002): structured, in the host's time zone, to the minute.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** `HH:MM`, 24-hour, minutes only. */
+const TIME_MESSAGE = "Enter a time as HH:MM, such as 02:00.";
+export const scheduleTimeSchema = z.string({ message: TIME_MESSAGE }).regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, { message: TIME_MESSAGE });
+
+export const MONTHLY_LAST_DAY = 28;
+
+/** ISO weekday: 1 is Monday, 7 is Sunday. */
+const WEEKDAY_MESSAGE = "Choose weekdays from Monday to Sunday.";
+export const isoWeekdaySchema = z
+  .number({ message: WEEKDAY_MESSAGE })
+  .int({ message: WEEKDAY_MESSAGE })
+  .min(1, { message: WEEKDAY_MESSAGE })
+  .max(7, { message: WEEKDAY_MESSAGE });
+export type IsoWeekday = z.infer<typeof isoWeekdaySchema>;
+
+export const scheduleWeekdaysSchema = z
+  .array(isoWeekdaySchema, { message: "Choose at least one weekday." })
+  .min(1, { message: "Choose at least one weekday." })
+  .refine((weekdays) => new Set(weekdays).size === weekdays.length, { message: "Choose each weekday once." });
+
+export const scheduleDaySchema = z
+  .number({ message: `Choose a day from 1 to ${MONTHLY_LAST_DAY}.` })
+  .int({ message: `Choose a day from 1 to ${MONTHLY_LAST_DAY}.` })
+  .min(1, { message: `Choose a day from 1 to ${MONTHLY_LAST_DAY}.` })
+  .max(MONTHLY_LAST_DAY, { message: `Choose a day from 1 to ${MONTHLY_LAST_DAY}.` });
+
+export const dailyScheduleSchema = z.strictObject({ kind: z.literal("daily"), time: scheduleTimeSchema });
+/** `weekdays` are stored sorted; `normalizeSchedule` sorts them. */
+export const weeklyScheduleSchema = z.strictObject({
+  kind: z.literal("weekly"),
+  weekdays: scheduleWeekdaysSchema,
+  time: scheduleTimeSchema,
+});
+/** Day 1 to 28, so every month has it. */
+export const monthlyScheduleSchema = z.strictObject({ kind: z.literal("monthly"), day: scheduleDaySchema, time: scheduleTimeSchema });
+
+export const scheduleSchema = z.discriminatedUnion("kind", [dailyScheduleSchema, weeklyScheduleSchema, monthlyScheduleSchema]);
+export type Schedule = z.infer<typeof scheduleSchema>;
+export type ScheduleKind = Schedule["kind"];
+
+/** The stored form: weekdays sorted. */
+export function normalizeSchedule(schedule: Schedule): Schedule {
+  return schedule.kind === "weekly" ? { ...schedule, weekdays: [...schedule.weekdays].toSorted((a, b) => a - b) } : schedule;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Runs
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -219,6 +268,10 @@ export const jobSummarySchema = z.strictObject({
   mirror: z.boolean(),
   excludes: z.array(z.string()),
   enabled: z.boolean(),
+  /** Null is None. */
+  schedule: scheduleSchema.nullable(),
+  /** ISO UTC; null when the job is disabled or has no schedule. */
+  nextRunAt: z.iso.datetime().nullable(),
   /** The queued or running run; a job with one is busy and can't be deleted. */
   activeRun: runSummarySchema.nullable(),
   /** The newest run that ended. */
@@ -243,8 +296,11 @@ export const createJobBodySchema = z.strictObject({
   mirror: z.boolean(),
   excludes: excludePatternsSchema,
   enabled: z.boolean(),
+  /** Null, the default, is None. */
+  schedule: scheduleSchema.nullable().default(null),
 });
-export type CreateJobBody = z.infer<typeof createJobBodySchema>;
+/** What a client sends: `schedule` may be left out. */
+export type CreateJobBody = z.input<typeof createJobBodySchema>;
 
 /** Every field optional. An empty or missing password keeps the saved one; changing the address or user name needs it. */
 export const updateJobBodySchema = z.strictObject({
@@ -258,9 +314,11 @@ export const updateJobBodySchema = z.strictObject({
   mirror: z.boolean().optional(),
   excludes: excludePatternsSchema.optional(),
   enabled: z.boolean().optional(),
+  schedule: scheduleSchema.nullable().optional(),
 });
 export type UpdateJobBody = z.infer<typeof updateJobBodySchema>;
 
+/** The form's fields; a schedule's own fields are named `schedule.<field>`, and `schedule` holds any other schedule error. */
 export const jobFieldSchema = z.enum([
   "name",
   "address",
@@ -272,8 +330,23 @@ export const jobFieldSchema = z.enum([
   "mirror",
   "excludes",
   "enabled",
+  "schedule",
+  "schedule.time",
+  "schedule.weekdays",
+  "schedule.day",
 ]);
 export type JobField = z.infer<typeof jobFieldSchema>;
+
+/** The form field a validation issue's path points at, such as `schedule.time` for `["schedule", "time"]`. */
+export function jobFieldOfPath(path: readonly PropertyKey[]): JobField | undefined {
+  const [head, next] = path;
+  if (head === "schedule") {
+    const scheduleField = jobFieldSchema.safeParse(`schedule.${String(next)}`);
+    return scheduleField.success ? scheduleField.data : "schedule";
+  }
+  const field = jobFieldSchema.safeParse(head);
+  return field.success ? field.data : undefined;
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Errors
@@ -446,6 +519,41 @@ export type DiskQueue = z.infer<typeof diskQueueSchema>;
 
 /** `GET /api/disks/:diskId/queue`; 404. */
 export const diskQueueRoute = { method: "GET", path: "/api/disks/:diskId/queue", response: diskQueueSchema } as const;
+
+/** The next scheduled run of one enabled job. */
+export const upcomingRunSchema = z.strictObject({
+  jobId: z.string(),
+  jobName: z.string(),
+  diskId: z.string(),
+  /** ISO UTC. */
+  at: z.iso.datetime(),
+});
+export type UpcomingRun = z.infer<typeof upcomingRunSchema>;
+
+export const UPCOMING_RUNS_DEFAULT_LIMIT = 10;
+export const UPCOMING_RUNS_MAX_LIMIT = 100;
+
+export const upcomingRunsQuerySchema = z.strictObject({
+  diskId: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(UPCOMING_RUNS_MAX_LIMIT).default(UPCOMING_RUNS_DEFAULT_LIMIT),
+});
+export type UpcomingRunsQuery = z.infer<typeof upcomingRunsQuerySchema>;
+
+export const upcomingRunsSchema = z.strictObject({
+  /** The host's IANA time zone, which schedules use. */
+  timeZone: z.string(),
+  /** One per enabled job with a schedule, soonest first. */
+  runs: z.array(upcomingRunSchema),
+});
+export type UpcomingRuns = z.infer<typeof upcomingRunsSchema>;
+
+/** `GET /api/schedules/upcoming?diskId=&limit=`: each enabled job's next scheduled run, soonest first. */
+export const upcomingRunsRoute = {
+  method: "GET",
+  path: "/api/schedules/upcoming",
+  query: upcomingRunsQuerySchema,
+  response: upcomingRunsSchema,
+} as const;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Streams (platform 0011)

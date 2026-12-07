@@ -124,7 +124,20 @@ export interface StoredRunSettings {
   readonly excludes: string[];
 }
 
-/** A sync job. Each job owns its own `smb_shares` row; `source_subpath` `''` is the share root. */
+/**
+ * `sync_jobs.schedule`, shaped as the contracts' `Schedule` (sync 0002). The server validates it on write and on
+ * read; core doesn't depend on @notlost/contracts.
+ */
+export type StoredSchedule =
+  | { readonly kind: "daily"; readonly time: string }
+  | { readonly kind: "weekly"; readonly weekdays: readonly number[]; readonly time: string }
+  | { readonly kind: "monthly"; readonly day: number; readonly time: string };
+
+/**
+ * A sync job. Each job owns its own `smb_shares` row; `source_subpath` `''` is the share root. `schedule_set_at` is
+ * the catch-up baseline: set when the schedule changes or the job is enabled, and no time at or before it is caught
+ * up (sync 0002).
+ */
 export const syncJobs = sqliteTable(
   "sync_jobs",
   {
@@ -142,6 +155,8 @@ export const syncJobs = sqliteTable(
     mirror: integer("mirror", { mode: "boolean" }).notNull().default(true),
     excludes: text("excludes", { mode: "json" }).$type<string[]>().notNull(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    schedule: text("schedule", { mode: "json" }).$type<StoredSchedule>(),
+    scheduleSetAt: text("schedule_set_at"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -206,6 +221,10 @@ export const syncRuns = sqliteTable(
     index("sync_runs_job_index").on(table.jobId, table.queuedAt),
     index("sync_runs_queued_at_index").on(table.queuedAt),
     index("sync_runs_seen_at_index").on(table.seenAt),
+    // A scheduled time is handled once: run or skipped (sync 0002).
+    uniqueIndex("sync_runs_job_scheduled_for_index")
+      .on(table.jobId, table.scheduledFor)
+      .where(sql`${table.scheduledFor} IS NOT NULL`),
   ],
 );
 

@@ -21,6 +21,8 @@ export interface LifecycleEnv extends CopyLogEnv {
   readonly audit: Pick<AuditLog, "record">;
   readonly newId: () => string;
   readonly hooks: ReadonlyMap<string, AfterRunHook>;
+  /** The job's next scheduled run, ISO UTC, for the job a hook sees. */
+  readonly nextRun: (jobId: string) => string | null;
   /** Aborted by `close()`: a run stops where it is and leaves its row for the next start. */
   readonly closing: AbortSignal;
   /** Fails the runs still waiting in the disk's queue, after its wake failed. */
@@ -280,7 +282,10 @@ class Lifecycle {
     const job = row.jobId === null ? undefined : getSyncJob(this.#env.db, row.jobId);
     const context: AfterRunContext = {
       run: this.#env.store.detail(row),
-      job: job === undefined ? null : toJobDetail(job, { activeRun: row, lastRun: lastEndedRunForJob(this.#env.db, job.job.id) }),
+      job:
+        job === undefined
+          ? null
+          : toJobDetail(job, { activeRun: row, lastRun: lastEndedRunForJob(this.#env.db, job.job.id) }, this.#env.nextRun(job.job.id)),
       disk: this.#disk,
       signal: run.afterRunSignal,
       step: (name) => {

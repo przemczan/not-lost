@@ -13,6 +13,7 @@ import {
   runLogRoute,
   startRunRoute,
   updateJobRoute,
+  upcomingRunsRoute,
   type CreateJobBody,
   type JobDetail,
   type ListRunsQuery,
@@ -20,6 +21,7 @@ import {
   type RunLogLine,
   type RunLogQuery,
   type StartRunBody,
+  type UpcomingRunsQuery,
   type UpdateJobBody,
 } from "@notlost/contracts";
 import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -36,6 +38,9 @@ export const jobsQueryKey = ["jobs"] as const;
 export const jobListsQueryKey = [...jobsQueryKey, "list"] as const;
 export const jobListQueryKey = (diskId?: string) => [...jobListsQueryKey, { diskId: diskId ?? null }] as const;
 export const jobQueryKey = (jobId: string) => [...jobsQueryKey, "detail", jobId] as const;
+/** Each enabled job's next scheduled run: under the jobs, so whatever asks for the jobs again asks for these too. */
+export const upcomingRunsQueryKey = [...jobsQueryKey, "upcoming"] as const;
+export const upcomingRunsQueryKeyOf = (query: UpcomingRunsQuery) => [...upcomingRunsQueryKey, query] as const;
 
 /** Every run query: pages, details, stored log pages and disk queues. The live log lines are kept apart. */
 export const runsQueryKey = ["runs"] as const;
@@ -102,6 +107,16 @@ export function useJob(jobId: string) {
   return useQuery({
     queryKey: jobQueryKey(jobId),
     queryFn: () => fetchJson(getJobRoute.response, jobUrl(jobId)),
+    refetchInterval,
+  });
+}
+
+/** Each enabled job's next scheduled run, soonest first: of every disk, or of one with `diskId`. */
+export function useUpcomingRuns(query: UpcomingRunsQuery) {
+  const refetchInterval = useSyncPollInterval();
+  return useQuery({
+    queryKey: upcomingRunsQueryKeyOf(query),
+    queryFn: () => fetchJson(upcomingRunsRoute.response, withQuery(upcomingRunsRoute.path, { ...query })),
     refetchInterval,
   });
 }
@@ -195,13 +210,21 @@ export function invalidateSync(queryClient: QueryClient): Promise<void> {
   ]).then(() => undefined);
 }
 
+/** After a job is created or changed: the lists and the next scheduled runs ask again. */
+function invalidateJobLists(queryClient: QueryClient): Promise<void> {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: jobListsQueryKey }),
+    queryClient.invalidateQueries({ queryKey: upcomingRunsQueryKey }),
+  ]).then(() => undefined);
+}
+
 export function useCreateJob() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateJobBody) => sendJsonFor(createJobRoute.response, "POST", createJobRoute.path, body),
     onSuccess: (job) => {
       queryClient.setQueryData<JobDetail>(jobQueryKey(job.id), job);
-      return queryClient.invalidateQueries({ queryKey: jobListsQueryKey });
+      return invalidateJobLists(queryClient);
     },
   });
 }
@@ -212,7 +235,7 @@ export function useUpdateJob(jobId: string) {
     mutationFn: (body: UpdateJobBody) => sendJsonFor(updateJobRoute.response, "PATCH", jobUrl(jobId), body),
     onSuccess: (job) => {
       queryClient.setQueryData<JobDetail>(jobQueryKey(job.id), job);
-      return queryClient.invalidateQueries({ queryKey: jobListsQueryKey });
+      return invalidateJobLists(queryClient);
     },
   });
 }
@@ -225,7 +248,7 @@ export function useSetJobEnabled() {
       sendJsonFor(updateJobRoute.response, "PATCH", jobUrl(jobId), { enabled } satisfies UpdateJobBody),
     onSuccess: (job) => {
       queryClient.setQueryData<JobDetail>(jobQueryKey(job.id), job);
-      return queryClient.invalidateQueries({ queryKey: jobListsQueryKey });
+      return invalidateJobLists(queryClient);
     },
   });
 }

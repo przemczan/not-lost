@@ -19,7 +19,18 @@ import {
 import { registerDiskRoutes } from "./modules/disks/routes.ts";
 import { createDiskDevices, type DiskDevices, type DiskTimings } from "./modules/disks/index.ts";
 import { NoticeRegistry, registerNoticesRoute } from "./modules/notices/notice-registry.ts";
-import { createSyncService, registerSyncRoutes, type SyncService } from "./modules/sync/index.ts";
+import {
+  createScheduleService,
+  createSyncService,
+  hostTimeZone,
+  registerScheduleRoutes,
+  registerSyncRoutes,
+  startScheduler,
+  type Scheduler,
+  type ScheduleService,
+  type SyncService,
+} from "./modules/sync/index.ts";
+import type { Timers } from "./modules/sync/runs/index.ts";
 import { registerWebAndNotFound } from "./static-web.ts";
 
 export interface ServerOptions {
@@ -41,6 +52,10 @@ export interface ServerOptions {
   readonly diskEventsHeartbeatMs?: number;
   /** The run event streams' heartbeat interval; tests shorten it. */
   readonly runEventsHeartbeatMs?: number;
+  /** The IANA time zone schedules use. Default: the host's, read here once, so a change applies at the next start. */
+  readonly timeZone?: string;
+  /** The scheduler's timers; tests pass their own. */
+  readonly timers?: Timers;
 }
 
 /** What routes and later features use; `audit.record(...)` writes an audit entry. */
@@ -48,6 +63,9 @@ export interface Services {
   readonly audit: AuditLog;
   readonly disks: DiskDevices;
   readonly notices: NoticeRegistry;
+  readonly schedules: ScheduleService;
+  /** Started after `sync.ready`; tests call its `tick`. */
+  readonly scheduler: Scheduler;
   readonly sessions: SessionsService;
   readonly signIn: SignInService;
   readonly sync: SyncService;
@@ -63,6 +81,7 @@ declare module "fastify" {
 /** Builds the server without listening, so tests use `inject()`: opens the database and applies its migrations. */
 export async function buildServer(options: ServerOptions): Promise<FastifyInstance> {
   const clock = options.clock ?? systemClock;
+  const timeZone = options.timeZone ?? hostTimeZone();
   const database = openDatabase(options.databasePath);
   try {
     migrateWithBackup(database, options.databasePath, clock);
@@ -91,14 +110,26 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
       disks.close();
     });
     const notices = new NoticeRegistry();
-    const sync = createSyncService({ database, helper, disks, audit, notices, clock, logger: app.log });
+    const schedules = createScheduleService({ database, clock, timeZone });
+    const sync = createSyncService({ database, helper, disks, audit, notices, clock, schedules, logger: app.log });
     // After the disks' hook, so it runs before it: workers stop and hooks abort while the disks still answer.
     app.addHook("onClose", () => sync.close());
-    const services: Services = { audit, disks, notices, sessions, signIn, sync };
+    const scheduler = startScheduler({
+      sync,
+      jobs: sync.jobs,
+      schedules,
+      clock,
+      log: app.log,
+      ...(options.timers === undefined ? {} : { timers: options.timers }),
+    });
+    // After the sync's hook, so it runs before it: no scheduled run starts while the workers stop.
+    app.addHook("onClose", () => scheduler.stop());
+    const services: Services = { audit, disks, notices, schedules, scheduler, sessions, signIn, sync };
     app.decorate("services", services);
     registerApiGuard(app, sessions);
     registerHealthRoute(app);
-    registerSessionRoutes(app, signIn, sessions);
+    registerSessionRoutes(app, signIn, sessions, timeZone);
+    registerScheduleRoutes(app, schedules);
     registerAuditRoute(app, services.audit);
     registerNoticesRoute(app, services.notices);
     registerDiskRoutes(

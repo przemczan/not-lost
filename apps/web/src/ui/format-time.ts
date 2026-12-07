@@ -1,7 +1,28 @@
 export const MISSING_VALUE = "—";
 
-const hostFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
+function hostFormatIn(timeZone: string | undefined): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", ...(timeZone === undefined ? {} : { timeZone }) });
+}
+
+let hostFormat = hostFormatIn(undefined);
 const utcFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "medium", timeZone: "UTC" });
+
+/**
+ * Shows times in the host's IANA time zone from now on, as the session reports it; null goes back to the browser's.
+ * A zone the browser doesn't know leaves the browser's in place.
+ */
+export function setHostTimeZone(timeZone: string | null): void {
+  try {
+    hostFormat = hostFormatIn(timeZone ?? undefined);
+  } catch {
+    hostFormat = hostFormatIn(undefined);
+  }
+}
+
+/** The zone `formatTime` uses: the host's once the session has loaded, else the browser's. */
+export function hostTimeZone(): string {
+  return hostFormat.resolvedOptions().timeZone;
+}
 
 function format(formatter: Intl.DateTimeFormat, value: string | null | undefined): string {
   if (value === null || value === undefined) return MISSING_VALUE;

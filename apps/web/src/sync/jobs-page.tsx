@@ -5,7 +5,7 @@ import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.t
 import { JobMenu, jobPath, useJobActions } from "./job-actions.tsx";
 import { runPath } from "./run-now-dialog.tsx";
 import { RunStatusBadge } from "./run-status-badge.tsx";
-import { shareSource } from "./sync-labels.ts";
+import { describeSchedule, shareSource } from "./sync-labels.ts";
 import { useJobs } from "./sync-queries.ts";
 
 export const NEW_JOB_PATH = "/jobs/new";
@@ -71,10 +71,9 @@ export const jobColumns: DataTableColumn<JobSummary>[] = [
     ),
   },
   { key: "folder", header: "Folder", mono: true, render: (job) => job.destinationPath },
-  // Schedules come with sync 0002.
-  { key: "schedule", header: "Schedule", muted: true, render: () => "None" },
+  { key: "schedule", header: "Schedule", muted: true, render: (job) => describeSchedule(job.schedule) },
   { key: "lastRun", header: "Last run", render: (job) => <LastRunCell job={job} /> },
-  { key: "nextRun", header: "Next run", muted: true, render: () => MISSING_VALUE },
+  { key: "nextRun", header: "Next run", muted: true, render: (job) => formatTime(job.nextRunAt) },
   { key: "status", header: "Status", render: (job) => <JobStatusCell job={job} /> },
   { key: "actions", header: <span className="sr-only">Actions</span>, align: "right", render: (job) => <JobRowActions job={job} /> },
 ];
