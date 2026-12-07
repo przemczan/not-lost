@@ -1,10 +1,19 @@
+// The server's one-shot entries, run by the root `notlost` command as the service user in the web
+// unit's sandbox (platform 0005, 0010): each opens the database itself, so the server's code stays
+// its only writer.
 import { openDatabase } from "@notlost/core";
-import { backUpScheduled } from "./backups.ts";
+import { backUpScheduled, backUpWithConfig } from "./backups.ts";
 import { systemClock } from "./clock.ts";
 import { readFirstLine, readHidden } from "./cli-input.ts";
 import { loadConfig } from "./config.ts";
+import { createHelperClient } from "./helper/index.ts";
 import { migrateWithBackup } from "./migrations.ts";
 import { createPasswordHasher, createSessionsService, resetAdminPassword } from "./modules/auth/index.ts";
+import { runNasSyncImport } from "./modules/import/index.ts";
+import { checkRestore, restoreBackup } from "./restore.ts";
+import { writeStatus } from "./status-report.ts";
+
+const USAGE = "Usage: cli reset-admin | backup [--with-config] | restore [--check] <name> | status | import-nas-sync";
 
 async function readNewPassword(): Promise<string> {
   if (!process.stdin.isTTY) return readFirstLine(process.stdin);
@@ -27,21 +36,53 @@ async function resetAdmin(): Promise<void> {
   process.stdout.write("The admin password is set. Every session is signed out.\n");
 }
 
-function backup(): void {
-  const { databasePath } = loadConfig(process.env);
+function backup(args: readonly string[]): void {
+  const withConfig = args[0] === "--with-config";
+  if (args.length > (withConfig ? 1 : 0)) throw new Error(USAGE);
+  const { databasePath, configFilePath } = loadConfig(process.env);
   const database = openDatabase(databasePath, { readonly: true });
   try {
-    process.stdout.write(`${backUpScheduled(database.sqlite, databasePath, systemClock())}\n`);
+    const written = withConfig
+      ? backUpWithConfig(database.sqlite, databasePath, configFilePath, systemClock())
+      : [backUpScheduled(database.sqlite, databasePath, systemClock())];
+    for (const path of written) process.stdout.write(`${path}\n`);
   } finally {
     database.sqlite.close();
   }
 }
 
+function restore(args: readonly string[]): void {
+  const { databasePath } = loadConfig(process.env);
+  if (args.length === 2 && args[0] === "--check" && args[1] !== undefined) {
+    checkRestore(databasePath, args[1]);
+    process.stdout.write(`${args[1]} passed the integrity and schema checks.\n`);
+  } else if (args.length === 1 && args[0] !== undefined && args[0] !== "--check") {
+    restoreBackup(databasePath, args[0], systemClock());
+    process.stdout.write(`${args[0]} is restored.\n`);
+  } else {
+    throw new Error(USAGE);
+  }
+}
+
+async function importNasSync(): Promise<void> {
+  const config = loadConfig(process.env);
+  process.exitCode = await runNasSyncImport({
+    databasePath: config.databasePath,
+    helper: createHelperClient({ socketPath: config.helperSocketPath }),
+    clock: systemClock,
+    input: process.stdin,
+    output: process.stdout,
+  });
+}
+
 try {
-  const command = process.argv[2];
+  const [command, ...args] = process.argv.slice(2);
   if (command === "reset-admin") await resetAdmin();
-  else if (command === "backup") backup();
-  else throw new Error("Usage: cli reset-admin | backup");
+  else if (command === "backup") backup(args);
+  else if (command === "restore") restore(args);
+  else if (command === "status") writeStatus(loadConfig(process.env).databasePath, process.stdout);
+  else if (command === "import-nas-sync") await importNasSync();
+  else throw new Error(USAGE);
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;

@@ -18,7 +18,6 @@ const ELEVEN = [
   "uninstall",
   "logs",
 ];
-const UNBUILT = ELEVEN.filter((name) => name !== "upgrade" && name !== "rollback");
 
 /** Runs the wrapper's `main` with `id` faked, so the test needs not be root. */
 function dispatch(args: string, options: { uid?: number; installRoot?: string } = {}) {
@@ -81,30 +80,24 @@ describe("the notlost wrapper", () => {
     expect(ran.stdout).toBe("install.sh [--rollback]\n");
   });
 
-  it.each(UNBUILT)("%s is not in this release yet", (name) => {
-    const ran = dispatch(name);
-    expect(ran.status).toBe(2);
-    expect(ran.stderr).toBe(`notlost ${name}: not in this release yet\n`);
-    expect(ran.stdout).toBe("");
-  });
-
   it("refuses an unknown command", () => {
     const ran = dispatch("drop-database");
     expect(ran.status).toBe(2);
     expect(ran.stderr).toContain("unknown command: drop-database");
   });
 
-  it("run_as_service_user passes the service's sandbox to systemd-run", () => {
+  it.each(["--pipe", "--pty"])("run_as_service_user %s passes the mode and the service's sandbox to systemd-run", (mode) => {
     const bin = join(temporaryDirectory(), "bin");
     mkdirSync(bin);
     const stub = join(bin, "systemd-run");
     writeFileSync(stub, '#!/bin/bash\nprintf "[%s]\\n" "$@"\n');
     chmodSync(stub, 0o755);
     // The wrapper resets PATH when sourced, so the stub is a function that calls the file.
-    const ran = sourced(wrapperScript, `systemd-run() { "${stub}" "$@"; }; run_as_service_user /usr/bin/node dist/x.js a`);
+    const ran = sourced(wrapperScript, `systemd-run() { "${stub}" "$@"; }; run_as_service_user ${mode} /usr/bin/node dist/x.js a`);
     expect(ran.status).toBe(0);
     const lines = ran.stdout.split("\n");
-    for (const flag of ["--wait", "--pipe", "--collect"]) expect(lines).toContain(`[${flag}]`);
+    expect(lines.slice(0, 4)).toEqual(["[--wait]", `[${mode}]`, "[--collect]", "[--description=notlost /usr/bin/node]"]);
+    expect(lines).not.toContain(mode === "--pipe" ? "[--pty]" : "[--pipe]");
     const properties = lines.flatMap((line, index) => (lines[index - 1] === "[-p]" ? [line.slice(1, -1)] : []));
     expect(properties).toEqual(
       expect.arrayContaining([
@@ -143,5 +136,11 @@ describe("the notlost wrapper", () => {
       ]),
     );
     expect(lines.slice(-5, -1)).toEqual(["[--]", "[/usr/bin/node]", "[dist/x.js]", "[a]"]);
+  });
+
+  it.each(["", "--tty /usr/bin/node", "/usr/bin/node dist/x.js"])("run_as_service_user refuses %j without a mode", (args) => {
+    const ran = sourced(wrapperScript, `systemd-run() { echo ran; }; run_as_service_user ${args}`);
+    expect(ran.status).toBe(1);
+    expect(ran.stdout).toBe("");
   });
 });

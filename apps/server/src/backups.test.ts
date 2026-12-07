@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { defaultMigrationsFolder, openDatabase, type Database } from "@notlost/core";
 import { z } from "zod";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { backUpScheduled, backupsFolder, backupTimestamp } from "./backups.ts";
+import { backUpScheduled, backupsFolder, backupTimestamp, backUpWithConfig } from "./backups.ts";
 import { hasPendingMigrations, migrateWithBackup } from "./migrations.ts";
 import { notifyReady } from "./ready.ts";
 
@@ -106,6 +106,28 @@ describe("scheduled backup", () => {
     } finally {
       reader.sqlite.close();
     }
+  });
+});
+
+describe("backup with the settings file", () => {
+  it("copies both under one timestamp, the settings for their owner only, and keeps the newest 7 of each", () => {
+    const db = open();
+    migrateWithBackup(db, databaseFile(), at("2026-12-07T10:00:00Z"));
+    const configFile = join(folder, "config.env");
+    writeFileSync(configFile, "NOTLOST_SECRETS_KEY=abc\n", { mode: 0o644 });
+    const first = backUpWithConfig(db.sqlite, databaseFile(), configFile, new Date(Date.UTC(2026, 11, 1)));
+    expect(first).toEqual([
+      join(backupsFolder(databaseFile()), "notlost-20261201T000000Z.sqlite"),
+      join(backupsFolder(databaseFile()), "notlost-20261201T000000Z.config.env"),
+    ]);
+    expect(readFileSync(first[1] ?? "", "utf8")).toBe("NOTLOST_SECRETS_KEY=abc\n");
+    expect(statSync(first[1] ?? "").mode & 0o777).toBe(0o600);
+    for (let day = 2; day <= 9; day += 1) {
+      backUpWithConfig(db.sqlite, databaseFile(), configFile, new Date(Date.UTC(2026, 11, day)));
+    }
+    const days = [3, 4, 5, 6, 7, 8, 9].map((day) => `notlost-202612${String(day).padStart(2, "0")}T000000Z`);
+    expect(backupNames().filter((name) => name.endsWith(".sqlite"))).toEqual(days.map((name) => `${name}.sqlite`));
+    expect(backupNames().filter((name) => name.endsWith(".config.env"))).toEqual(days.map((name) => `${name}.config.env`));
   });
 });
 

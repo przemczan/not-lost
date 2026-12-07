@@ -2,23 +2,48 @@
 # notlost: the management command, installed as /usr/local/bin/notlost (root 0755)
 # (docs/platform/decisions/0005-management-command.md).
 #
-# Only root runs it. This release ships the frame: help, upgrade, rollback and the helper that runs a
-# command as the service user in the web unit's sandbox. The other subcommands come in later releases.
+# Only root runs it. Whatever touches the database (backup, restore, reset-admin, the nas-sync import
+# and the server's part of status) runs as the service user in the web unit's sandbox, through the
+# server's dist/cli.js: the server stays the only writer of the database, and root never reads the
+# master key for it.
 set -euo pipefail
 
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 readonly SERVICE_USER=notlost
-# Only the tests set NOTLOST_INSTALL_ROOT, to point the command at stub scripts in a temp folder.
-readonly INSTALL_ROOT="${NOTLOST_INSTALL_ROOT:-/opt/notlost}"
+# Only the tests set these. NOTLOST_ROOT is put in front of every host path the command reads or
+# writes itself, as DESTDIR is for install.sh; NOTLOST_INSTALL_ROOT points /opt/notlost elsewhere.
+readonly ROOT="${NOTLOST_ROOT:-}"
+readonly INSTALL_ROOT="${NOTLOST_INSTALL_ROOT:-$ROOT/opt/notlost}"
 readonly RELEASE_DIR="$INSTALL_ROOT/current"
+readonly INSTALLER_DIR="$RELEASE_DIR/installer"
 readonly CONFIG_FILE=/etc/notlost/config.env
+readonly MASTER_KEY_FILE=/etc/notlost/credentials/master.key
+readonly DATA_DIR=/var/lib/notlost
+readonly BACKUP_DIR=$DATA_DIR/backups
+readonly SYSUSERS_FILE=/usr/lib/sysusers.d/notlost.conf
+readonly ZFS_DEVICE=/dev/zfs
+readonly WEB_UNIT=notlost.service
+readonly HELPER_SOCKET_UNIT=notlost-helper.socket
+readonly HELPER_UNIT=notlost-helper.service
+readonly BACKUP_UNIT=notlost-backup.service
+readonly BACKUP_TIMER=notlost-backup.timer
+# The units install.sh enables; the helper service starts from its socket.
+readonly ENABLED_UNITS=("$HELPER_SOCKET_UNIT" "$WEB_UNIT" "$BACKUP_TIMER")
+readonly DEFAULT_PORT=8480
+readonly HEALTH_SECONDS=3
+# The most the server's import-nas-sync reads (MAX_IMPORT_INPUT_BYTES in apps/server/src/modules/import),
+# config.json and the crontab lines together: migrate-nas-sync checks it before it stops the service.
+readonly MAX_IMPORT_INPUT_BYTES=1048576
+# The line between config.json and the crontab lines on the import's stdin (CRONTAB_MARKER there).
+readonly CRONTAB_MARKER='#notlost-crontab'
+# The server's one-shot entries, run in the release's server/ (the sandbox's WorkingDirectory).
+readonly SERVER_CLI=(/usr/bin/node --disable-proto=delete dist/cli.js)
 
 readonly SUBCOMMANDS=(status setup doctor upgrade rollback backup restore reset-admin migrate-nas-sync uninstall logs)
 
 # The web unit's settings that shape what a process sees, for run_as_service_user.
-# shellcheck disable=SC2034 # read through run_as_service_user's nameref.
 readonly SANDBOX_PROPERTIES=(
   "User=$SERVICE_USER"
   "Group=$SERVICE_USER"
@@ -59,9 +84,20 @@ die() {
   exit "${2:-1}"
 }
 
-# Runs a command as the service user in a transient unit with the web unit's sandbox.
+warn() { printf 'notlost: warning: %s\n' "$1" >&2; }
+
+# A host path, under NOTLOST_ROOT when the tests set one.
+on_host() { printf '%s%s' "$ROOT" "$1"; }
+
+# Runs a command as the service user in a transient unit with the web unit's sandbox. The mode comes
+# first: --pipe passes stdin, stdout and stderr through (piped input, output captured by the caller);
+# --pty gives the command the terminal, for a password typed twice without echo.
 run_as_service_user() {
-  local arguments=(--wait --pipe --collect "--description=notlost $1")
+  local mode="${1:-}"
+  [[ "$mode" == --pipe || "$mode" == --pty ]] || die "run_as_service_user: the mode is --pipe or --pty, not \"$mode\"."
+  shift
+  (($# > 0)) || die "run_as_service_user: no command to run."
+  local arguments=(--wait "$mode" --collect "--description=notlost $1")
   local property
   for property in "${SANDBOX_PROPERTIES[@]}"; do
     arguments+=(-p "$property")
@@ -69,24 +105,417 @@ run_as_service_user() {
   systemd-run "${arguments[@]}" -- "$@"
 }
 
+# Runs one of the server's dist/cli.js entries as the service user: server_cli <mode> <entry> [args].
+server_cli() {
+  local mode="$1"
+  shift
+  run_as_service_user "$mode" "${SERVER_CLI[@]}" "$@"
+}
+
 show_usage() {
   cat <<'USAGE'
 Usage: sudo notlost <command>
 
 Commands:
-  status                         Version in use, service and helper state, host tool check.
-  setup                          Checks and installs host tools, and checks the pool and permissions.
-  doctor                         Same checks as setup, reported only.
-  backup                         Backs up the database and config now.
-  restore <file>                 Stops the service, puts a backup back, starts the service.
+  status                         Version in use, service, helper, timer and health state, master key,
+                                 newest backup, host tools and the server's own report. Exits 1 on a
+                                 problem.
+  setup                          Installs the missing rsync and cifs-utils, puts owners and modes back,
+                                 creates the service user, enables the units, then runs doctor.
+                                 Never installs ZFS and never touches the master key.
+  doctor                         The checks setup makes (host tools, ZFS, owners and modes, service
+                                 user, master key, units), reported only. Exits 1 on a problem.
+  backup                         Backs up the database and config now, in /var/lib/notlost/backups.
+  restore <file>                 Checks a backup (a name in /var/lib/notlost/backups, or a file to copy
+                                 there), then stops the service, puts it back and starts it again.
   upgrade [--version <v>]        Fetches, verifies and installs the latest or the given release.
   rollback                       Returns to the previous release and the pre-migration database.
-  reset-admin                    Sets a new admin password, for first run or when it is forgotten.
-  migrate-nas-sync <config.json> Imports an existing nas-sync config.
-  uninstall [--purge]            Removes the app; keeps config, key and data unless --purge.
-  logs                           Wraps journalctl for the NotLost units.
+  reset-admin                    Sets a new admin password, for first run or when it is forgotten:
+                                 typed twice on a terminal, or the first line of piped input.
+  migrate-nas-sync <config.json> [--crontab <file>]
+                                 Imports an existing nas-sync config and its tagged crontab lines (root's
+                                 crontab, or the given file). Backs up the database first; the service
+                                 is stopped meanwhile.
+  uninstall [--purge]            Removes the app; keeps config, key and data unless --purge, which asks
+                                 you to type "purge notlost" on a terminal.
+  logs [journalctl options]      Wraps journalctl for the NotLost units, such as: notlost logs -f
   help                           Shows this text.
 USAGE
+}
+
+# ---------------------------------------------------------------------------------------------------
+# What status, doctor and setup read
+
+# The version `current` points at, from the VERSION file install.sh keeps in each release.
+release_version() {
+  local file="$INSTALLER_DIR/VERSION"
+  [[ -r "$file" ]] || return 1
+  tr -d '[:space:]' <"$file"
+}
+
+# The release's host tool checks (deploy/lib/host-tools.sh, kept in installer/deploy/lib/).
+load_host_tools() {
+  declare -F check_host_tools >/dev/null && return 0
+  local file="$INSTALLER_DIR/deploy/lib/host-tools.sh"
+  [[ -r "$file" ]] || return 1
+  # shellcheck source=deploy/lib/host-tools.sh
+  source "$file"
+}
+
+# Runs a function of the release's install.sh with its layout (VERSION) loaded, in a shell of its own:
+# install.sh sets its own options and read-only names, which must not clash with these.
+release_installer() {
+  DESTDIR="$ROOT" bash -c 'source "$1" && locate_release && "$2"' notlost "$INSTALLER_DIR/install.sh" "$1"
+}
+
+# The value of KEY in config.env, or nothing.
+config_value() {
+  local config line
+  config=$(on_host "$CONFIG_FILE")
+  [[ -r "$config" ]] || return 0
+  while IFS= read -r line; do
+    [[ "$line" == "$1="* ]] && printf '%s' "${line#*=}"
+  done <"$config"
+  return 0
+}
+
+# The health route for the address the web process binds, as install.sh's health_url.
+health_url() {
+  local host port
+  host=$(config_value NOTLOST_HOST)
+  port=$(config_value NOTLOST_PORT)
+  case "$host" in
+    0.0.0.0 | '') host=127.0.0.1 ;;
+    ::) host='[::1]' ;;
+    *:*) host="[$host]" ;;
+  esac
+  printf 'http://%s:%s/api/health' "$host" "${port:-$DEFAULT_PORT}"
+}
+
+# Prints the master key's problem, or nothing when it is a root-owned file of mode 600. Only its
+# metadata is read, never its content. Owners are not checked under NOTLOST_ROOT (the tests).
+master_key_problem() {
+  local key mode owner
+  key=$(on_host "$MASTER_KEY_FILE")
+  if [[ ! -f "$key" || -L "$key" ]]; then
+    printf '%s is missing' "$MASTER_KEY_FILE"
+    return
+  fi
+  mode=$(stat -c '%a' -- "$key")
+  [[ "$mode" == 600 ]] || { printf '%s has mode %s, not 600' "$MASTER_KEY_FILE" "$mode"; return; }
+  if [[ -z "$ROOT" ]]; then
+    owner=$(stat -c '%U:%G' -- "$key")
+    [[ "$owner" == root:root ]] || printf '%s belongs to %s, not root:root' "$MASTER_KEY_FILE" "$owner"
+  fi
+  return 0
+}
+
+# One line per check: `ok <what>` or `problem <what>`. PROBLEMS counts the problems.
+PROBLEMS=0
+report() {
+  local verdict="$1"
+  shift
+  printf '  %-8s %s\n' "$verdict" "$*"
+  [[ "$verdict" == ok ]] || PROBLEMS=$((PROBLEMS + 1))
+}
+
+# ---------------------------------------------------------------------------------------------------
+# status
+
+status() {
+  local version state unit next url code key_problem newest
+  PROBLEMS=0
+  version=$(release_version) || version=""
+  if [[ -n "$version" ]]; then report ok "version $version"; else report problem "no release in $RELEASE_DIR"; fi
+
+  for unit in "$WEB_UNIT" "$HELPER_SOCKET_UNIT" "$HELPER_UNIT"; do
+    state=$(systemctl is-active "$unit" || true)
+    case "$unit:$state" in
+      *:active) report ok "$unit active" ;;
+      # The socket starts the helper on demand, so an idle helper is fine.
+      "$HELPER_UNIT:inactive") report ok "$unit inactive (started on demand by its socket)" ;;
+      *) report problem "$unit ${state:-unknown}" ;;
+    esac
+  done
+
+  next=$(systemctl show --property=NextElapseUSecRealtime --value "$BACKUP_TIMER" || true)
+  if [[ -n "$next" && "$next" != n/a ]]; then
+    report ok "$BACKUP_TIMER next run $next"
+  else
+    report problem "$BACKUP_TIMER has no next run"
+  fi
+
+  url=$(health_url)
+  code=$(curl --silent --max-time "$HEALTH_SECONDS" --output /dev/null --write-out '%{http_code}' "$url" || true)
+  if [[ "$code" == 200 ]]; then report ok "$url answers 200"; else report problem "$url answers ${code:-nothing}"; fi
+
+  key_problem=$(master_key_problem)
+  if [[ -z "$key_problem" ]]; then report ok "$MASTER_KEY_FILE present, mode 600"; else report problem "$key_problem"; fi
+
+  # The names carry a UTC timestamp, but kinds differ (notlost-, pre-migration-, restore-), so the
+  # newest is the last changed.
+  # A missing folder is no backup yet, not a reason for set -e to end the report here.
+  newest=$(find "$(on_host "$BACKUP_DIR")" -maxdepth 1 -type f -printf '%T@ %TF %TR %f\n' 2>/dev/null | sort -n | tail -n 1 | cut -d ' ' -f 2- || true)
+  report ok "newest backup: ${newest:-none yet}"
+
+  host_tools_report
+
+  printf '\n'
+  server_cli --pipe status "$@" || PROBLEMS=$((PROBLEMS + 1))
+
+  ((PROBLEMS == 0)) || die "$PROBLEMS problem(s); notlost doctor checks the install, notlost logs shows the journal."
+}
+
+# The host tool lines, each an ok or a problem.
+host_tools_report() {
+  local line
+  if ! load_host_tools; then
+    report problem "the release has no host tool checks ($INSTALLER_DIR/deploy/lib/host-tools.sh)"
+    return
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      ok\ *) report ok "${line#ok }" ;;
+      *) report problem "$line" ;;
+    esac
+  done < <(check_host_tools || true)
+}
+
+# ---------------------------------------------------------------------------------------------------
+# doctor and setup
+
+# Every check doctor and setup make; only reads. PROBLEMS ends as the number of problems.
+run_checks() {
+  local unit key_problem audit
+  PROBLEMS=0
+  printf 'Host tools:\n'
+  host_tools_report
+
+  printf 'ZFS:\n'
+  if [[ ! -e "$(on_host "$ZFS_DEVICE")" ]]; then
+    report problem "$ZFS_DEVICE is missing: the ZFS kernel module is not loaded"
+  elif zpool list -H >/dev/null; then
+    report ok "$ZFS_DEVICE present, zpool list runs"
+  else
+    report problem "zpool list -H failed"
+  fi
+
+  printf 'Owners and modes:\n'
+  if [[ ! -f "$INSTALLER_DIR/install.sh" ]]; then
+    report problem "no installer in $INSTALLER_DIR to check the layout with"
+  elif audit=$(release_installer audit_layout 2>&1); then
+    report ok "every installed path has the owner and mode deployment-spec.md lists"
+  else
+    printf '%s\n' "$audit" | grep -v '^==>' | sed 's/^/           /' || true
+    report problem "some installed paths differ from deployment-spec.md"
+  fi
+
+  printf 'Service user:\n'
+  if getent passwd "$SERVICE_USER" >/dev/null; then report ok "$SERVICE_USER exists"; else report problem "no user $SERVICE_USER"; fi
+
+  printf 'Master key:\n'
+  key_problem=$(master_key_problem)
+  if [[ -z "$key_problem" ]]; then report ok "$MASTER_KEY_FILE present, mode 600"; else report problem "$key_problem"; fi
+
+  printf 'Units:\n'
+  for unit in "${ENABLED_UNITS[@]}"; do
+    if systemctl is-enabled --quiet "$unit"; then report ok "$unit enabled"; else report problem "$unit is not enabled"; fi
+  done
+}
+
+doctor() {
+  (($# == 0)) || die "usage: notlost doctor" 2
+  run_checks
+  ((PROBLEMS == 0)) || die "$PROBLEMS problem(s); sudo notlost setup fixes what it can."
+  printf 'No problems.\n'
+}
+
+# The apt packages of the host tools that are missing. ZFS is never one: it comes with the system.
+missing_packages() {
+  check_rsync >/dev/null || printf 'rsync\n'
+  check_mount_cifs >/dev/null || printf 'cifs-utils\n'
+  return 0
+}
+
+# Puts back the owner and mode of every installed path that exists, from install.sh's layout_rows.
+# The master key is left as it is: setup never touches it.
+fix_layout() {
+  local rows path owner mode kind file
+  rows=$(release_installer layout_rows) || die "could not read the layout from $INSTALLER_DIR/install.sh."
+  while read -r path owner mode kind; do
+    file=$(on_host "$path")
+    [[ "$kind" != l && "$path" != "$MASTER_KEY_FILE" ]] || continue
+    [[ -e "$file" && ! -L "$file" ]] || continue
+    chown "$owner" "$file"
+    chmod "$mode" "$file"
+  done <<<"$rows"
+  # The release is root's and read-only for everyone else, as the audit checks.
+  chown -R -h root:root "$(readlink -f "$RELEASE_DIR")"
+  chmod -R go-w "$(readlink -f "$RELEASE_DIR")"
+}
+
+setup() {
+  (($# == 0)) || die "usage: notlost setup" 2
+  [[ -f "$INSTALLER_DIR/install.sh" ]] || die "no release in $RELEASE_DIR: install NotLost first."
+  load_host_tools || die "the release has no host tool checks ($INSTALLER_DIR/deploy/lib/host-tools.sh)."
+  local packages
+  mapfile -t packages < <(missing_packages)
+  if ((${#packages[@]} > 0)); then
+    printf '==> Installing %s\n' "${packages[*]}"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${packages[@]}"
+  fi
+  check_zfs >/dev/null || warn "ZFS is missing or too old; setup does not install it: install OpenZFS 2.1 or later from your distribution."
+
+  printf '==> Creating the service user %s\n' "$SERVICE_USER"
+  systemd-sysusers "$SYSUSERS_FILE"
+  printf '==> Putting back owners and modes\n'
+  fix_layout
+  printf '==> Enabling %s\n' "${ENABLED_UNITS[*]}"
+  systemctl enable "${ENABLED_UNITS[@]}"
+
+  printf '\n'
+  doctor
+}
+
+# ---------------------------------------------------------------------------------------------------
+# Database work, as the service user
+
+backup() {
+  (($# == 0)) || die "usage: notlost backup" 2
+  local written path
+  written=$(server_cli --pipe backup --with-config)
+  printf 'Backed up to:\n'
+  while IFS= read -r path; do
+    [[ -z "$path" ]] || printf '  %s\n' "$path"
+  done <<<"$written"
+}
+
+# Stops the web service when it runs, and has it started again when this command exits, whatever the
+# outcome. A service that was stopped stays stopped.
+stop_web_service() {
+  if systemctl is-active --quiet "$WEB_UNIT"; then
+    trap start_web_service EXIT
+    printf '==> Stopping %s\n' "$WEB_UNIT"
+    systemctl stop "$WEB_UNIT"
+  fi
+}
+
+start_web_service() {
+  printf '==> Starting %s again\n' "$WEB_UNIT"
+  systemctl start "$WEB_UNIT" || warn "$WEB_UNIT did not start; see notlost logs."
+}
+
+# A regular file, not a symlink or a device: what restore and migrate-nas-sync take from outside.
+regular_file() { [[ -f "$1" && ! -L "$1" ]]; }
+
+restore() {
+  (($# == 1)) && [[ -n "$1" ]] || die "usage: notlost restore <file>" 2
+  local file="$1" backups name
+  backups=$(on_host "$BACKUP_DIR")
+  if [[ "$file" != */* ]] && regular_file "$backups/$file"; then
+    name="$file"
+  else
+    regular_file "$file" || die "$file is not a regular file (a symlink, a device or a missing file is refused). Nothing changed."
+    # The server reads backups only from its own folder, so the file is copied there, as its user.
+    name="restore-$(date -u +%Y%m%dT%H%M%SZ).sqlite"
+    install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0600 -- "$file" "$backups/$name"
+  fi
+
+  # Before any downtime: a backup that fails the check never stops the service.
+  printf '==> Checking %s\n' "$name"
+  server_cli --pipe restore --check "$name" || die "$name did not pass the check; the service was not stopped and nothing changed."
+  stop_web_service
+  printf '==> Restoring %s\n' "$name"
+  server_cli --pipe restore "$name"
+}
+
+reset_admin() {
+  (($# == 0)) || die "usage: notlost reset-admin" 2
+  if [[ -t 0 ]]; then
+    server_cli --pty reset-admin
+  else
+    server_cli --pipe reset-admin
+  fi
+}
+
+# The crontab lines nas-sync tagged with its disk, `... # nas-sync-device:<id>` (an exact suffix, as
+# nas-sync matches it), from the file or else root's crontab (none when root has no crontab).
+nas_sync_crontab_lines() {
+  local file="$1"
+  if [[ -n "$file" ]]; then
+    cat -- "$file"
+  else
+    crontab -l 2>/dev/null || true
+  fi | grep -E '# nas-sync-device:[^[:space:]]+[[:space:]]*$' || true
+}
+
+migrate_nas_sync() {
+  local config="" crontab_file=""
+  while (($# > 0)); do
+    case "$1" in
+      --crontab) (($# >= 2)) && [[ -n "$2" ]] || die "usage: notlost migrate-nas-sync <config.json> [--crontab <file>]" 2; crontab_file="$2"; shift ;;
+      -*) die "usage: notlost migrate-nas-sync <config.json> [--crontab <file>]" 2 ;;
+      *) [[ -z "$config" ]] || die "usage: notlost migrate-nas-sync <config.json> [--crontab <file>]" 2; config="$1" ;;
+    esac
+    shift
+  done
+  [[ -n "$config" ]] || die "usage: notlost migrate-nas-sync <config.json> [--crontab <file>]" 2
+
+  # Checked before anything happens.
+  regular_file "$config" || die "$config is not a regular file (a symlink, a device or a missing file is refused). Nothing changed."
+  local size
+  size=$(stat -c '%s' -- "$config")
+  ((size <= MAX_IMPORT_INPUT_BYTES)) || die "$config is larger than 1 MiB; it is not a nas-sync config. Nothing changed."
+  [[ -z "$crontab_file" ]] || regular_file "$crontab_file" || die "$crontab_file is not a regular file. Nothing changed."
+  local lines
+  mapfile -t lines < <(nas_sync_crontab_lines "$crontab_file")
+  printf '==> Found %d tagged crontab line(s)\n' "${#lines[@]}"
+  ((size + $(crontab_section "${lines[@]}" | wc -c) <= MAX_IMPORT_INPUT_BYTES)) ||
+    die "$config and its tagged crontab lines are larger than 1 MiB together, more than the import reads. Nothing changed."
+
+  stop_web_service
+  printf '==> Backing up the database first\n'
+  server_cli --pipe backup
+
+  # The config, with its plaintext SMB passwords, goes to the server only through this pipe: never in
+  # an argument, the environment, a file or a log. Root never parses it and never writes the database.
+  printf '==> Importing %s\n' "$config"
+  local status=0
+  {
+    head -c "$size" -- "$config"
+    crontab_section "${lines[@]}"
+  } | server_cli --pipe import-nas-sync || status=$?
+  exit "$status"
+}
+
+# What follows the config's bytes on the import's stdin: a newline, the marker line, then each tagged
+# crontab line.
+crontab_section() {
+  printf '\n%s\n' "$CRONTAB_MARKER"
+  (($# == 0)) || printf '%s\n' "$@"
+}
+
+# ---------------------------------------------------------------------------------------------------
+# uninstall, logs, upgrade, rollback
+
+# Runs the release's install.sh --uninstall from a copy: it removes /opt/notlost, where it lives.
+# Through bash, as the temporary folder may be mounted noexec.
+uninstall() {
+  case "$#:${1:-}" in
+    0: | 1:--purge) ;;
+    *) die "usage: notlost uninstall [--purge]" 2 ;;
+  esac
+  [[ -f "$INSTALLER_DIR/install.sh" ]] || die "no installer in $INSTALLER_DIR to uninstall with."
+  local copy status=0
+  copy=$(mktemp -d)
+  cp -R -- "$INSTALLER_DIR/." "$copy/"
+  DESTDIR="$ROOT" bash "$copy/install.sh" --uninstall "$@" || status=$?
+  rm -rf -- "$copy"
+  exit "$status"
+}
+
+logs() {
+  journalctl -u "$WEB_UNIT" -u "$HELPER_UNIT" -u "$BACKUP_UNIT" "$@"
 }
 
 upgrade() {
@@ -121,23 +550,21 @@ main() {
       ;;
   esac
   [[ "$(id -u)" == 0 ]] || die "run it as root, such as with sudo. Nothing changed."
+  contains "$command" "${SUBCOMMANDS[@]}" || die "unknown command: $command (see notlost help)" 2
+  shift
 
   case "$command" in
-    upgrade)
-      shift
-      upgrade "$@"
-      ;;
-    rollback)
-      shift
-      rollback "$@"
-      ;;
-    *)
-      if contains "$command" "${SUBCOMMANDS[@]}"; then
-        printf 'notlost %s: not in this release yet\n' "$command" >&2
-        exit 2
-      fi
-      die "unknown command: $command (see notlost help)" 2
-      ;;
+    status) status "$@" ;;
+    setup) setup "$@" ;;
+    doctor) doctor "$@" ;;
+    upgrade) upgrade "$@" ;;
+    rollback) rollback "$@" ;;
+    backup) backup "$@" ;;
+    restore) restore "$@" ;;
+    reset-admin) reset_admin "$@" ;;
+    migrate-nas-sync) migrate_nas_sync "$@" ;;
+    uninstall) uninstall "$@" ;;
+    logs) logs "$@" ;;
   esac
 }
 

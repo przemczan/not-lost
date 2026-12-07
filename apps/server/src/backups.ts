@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Sqlite } from "@notlost/core";
 
@@ -7,6 +7,7 @@ export const PRE_MIGRATION_PREFIX = "pre-migration-";
 export const KEPT_SCHEDULED_BACKUPS = 7;
 
 const SUFFIX = ".sqlite";
+const CONFIG_SUFFIX = ".config.env";
 
 /** `backups/`, next to the database file. */
 export function backupsFolder(databasePath: string): string {
@@ -36,19 +37,34 @@ export function backUpBeforeMigration(sqlite: Sqlite, databasePath: string, now:
 export function backUpScheduled(sqlite: Sqlite, databasePath: string, now: Date): string {
   const folder = backupsFolder(databasePath);
   const path = backUpTo(sqlite, folder, `${SCHEDULED_PREFIX}${backupTimestamp(now)}${SUFFIX}`);
-  removeAllButNewest(folder, SCHEDULED_PREFIX, KEPT_SCHEDULED_BACKUPS);
+  removeAllButNewest(folder, SCHEDULED_PREFIX, SUFFIX, KEPT_SCHEDULED_BACKUPS);
   return path;
+}
+
+/**
+ * The scheduled backup plus a copy of the settings file under the same timestamp, `notlost-<ts>.config.env`, readable
+ * by its owner only, as the database copies are. Both kinds keep their newest 7.
+ */
+export function backUpWithConfig(sqlite: Sqlite, databasePath: string, configFilePath: string, now: Date): string[] {
+  const databaseCopy = backUpScheduled(sqlite, databasePath, now);
+  const folder = backupsFolder(databasePath);
+  const configCopy = join(folder, `${SCHEDULED_PREFIX}${backupTimestamp(now)}${CONFIG_SUFFIX}`);
+  writeFileSync(configCopy, readFileSync(configFilePath), { mode: 0o600 });
+  // The mode above applies only to a new file; a second backup within the same second reuses the name.
+  chmodSync(configCopy, 0o600);
+  removeAllButNewest(folder, SCHEDULED_PREFIX, CONFIG_SUFFIX, KEPT_SCHEDULED_BACKUPS);
+  return [databaseCopy, configCopy];
 }
 
 /** Drops the pre-migration backups older than the one just taken, which is the newest by name. */
 export function removeOlderPreMigrationBackups(databasePath: string): void {
-  removeAllButNewest(backupsFolder(databasePath), PRE_MIGRATION_PREFIX, 1);
+  removeAllButNewest(backupsFolder(databasePath), PRE_MIGRATION_PREFIX, SUFFIX, 1);
 }
 
-/** Only files with the given prefix and `.sqlite` suffix are touched; the timestamp makes name order time order. */
-function removeAllButNewest(folder: string, prefix: string, keep: number): void {
+/** Only files with the given prefix and suffix are touched; the timestamp makes name order time order. */
+function removeAllButNewest(folder: string, prefix: string, suffix: string, keep: number): void {
   const names = readdirSync(folder)
-    .filter((name) => name.startsWith(prefix) && name.endsWith(SUFFIX))
+    .filter((name) => name.startsWith(prefix) && name.endsWith(suffix))
     .toSorted();
   for (const name of names.slice(0, Math.max(0, names.length - keep))) rmSync(join(folder, name), { force: true });
 }

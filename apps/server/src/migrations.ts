@@ -30,6 +30,16 @@ export function hasPendingMigrations(database: Database, migrationsFolder: strin
   return journalTimes(migrationsFolder).some((when) => when > applied);
 }
 
+/** No migration recorded at all: not a database NotLost has ever migrated. */
+export function hasNoMigrations(database: Database): boolean {
+  return lastAppliedTime(database) === -1;
+}
+
+/** A newer release applied a migration this one doesn't ship, so this release may not understand its tables. */
+export function hasNewerSchema(database: Database, migrationsFolder: string = defaultMigrationsFolder): boolean {
+  return lastAppliedTime(database) > Math.max(-1, ...journalTimes(migrationsFolder));
+}
+
 /**
  * Applies the pending migrations. Before that it saves a copy of the database in `backups/`, and after a
  * successful migration it removes the older pre-migration copies. A brand-new database with no tables has

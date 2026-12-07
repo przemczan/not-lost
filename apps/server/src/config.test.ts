@@ -8,6 +8,7 @@ describe("loadConfig", () => {
     expect(config.databasePath).toBe("/var/lib/notlost/notlost.db");
     expect(config.port).toBe(8480);
     expect(config.helperSocketPath).toBe("/run/notlost/helper.sock");
+    expect(config.configFilePath).toBe("/etc/notlost/config.env");
   });
 
   it("reads the environment", () => {
@@ -16,8 +17,15 @@ describe("loadConfig", () => {
       NOTLOST_PORT: "9000",
       NOTLOST_HOST: "0.0.0.0",
       NOTLOST_HELPER_SOCKET: "/tmp/h.sock",
+      NOTLOST_CONFIG_FILE: "/tmp/config.env",
     });
-    expect(config).toMatchObject({ databasePath: "/tmp/x.db", port: 9000, host: "0.0.0.0", helperSocketPath: "/tmp/h.sock" });
+    expect(config).toMatchObject({
+      databasePath: "/tmp/x.db",
+      port: 9000,
+      host: "0.0.0.0",
+      helperSocketPath: "/tmp/h.sock",
+      configFilePath: "/tmp/config.env",
+    });
   });
 
   it("refuses a port that is not a port number", () => {

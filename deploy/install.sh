@@ -5,6 +5,7 @@
 #   sudo ./install.sh [--listen ADDRESS] [--yes]
 #   sudo ./install.sh --rollback [--yes]
 #   sudo /opt/notlost/<version>/installer/install.sh --activate     (a rollback runs this)
+#   sudo ./install.sh --uninstall [--purge]                         (`notlost uninstall` runs this)
 #
 # A first run installs; a run from a newer tarball upgrades (the new release next to the old one,
 # `current` switched, the services restarted, and a rollback if they do not start). Config, the
@@ -636,6 +637,64 @@ rollback_main() {
   roll_back_to "$previous"
 }
 
+# ---------------------------------------------------------------------------------------------------
+# Uninstall
+
+# Whether stdin is a terminal: only a person typing there may confirm --purge, never a pipe or a
+# script. The tests override it, as they have no terminal.
+has_terminal() { [[ -t 0 ]]; }
+
+# Asks for "purge notlost", typed on the terminal; dies, before anything is removed, otherwise.
+confirm_purge() {
+  has_terminal || die "--purge needs you to type a confirmation on a terminal, and there is none here. Nothing changed."
+  local answer=""
+  printf '%s--purge deletes %s, %s (the master key, the database and its backups) and the user %s.%s\n' \
+    "$YELLOW" "$CONFIG_DIR" "$DATA_DIR" "$SERVICE_USER" "$RESET" >&2
+  printf 'Type "purge notlost" to go on: ' >&2
+  read -r answer || true
+  [[ "$answer" == "purge notlost" ]] || die "the confirmation was not \"purge notlost\". Nothing changed."
+}
+
+# --uninstall: removes the release, the units and the notlost command, and keeps config, the master
+# key, data, the service user and its sysusers.d file. --purge removes those too. `notlost uninstall`
+# runs this from a copy of the release's installer/, outside the /opt/notlost it removes.
+uninstall_main() {
+  local purge="$1"
+  in_destdir || check_root "$(id -u)"
+  # Asked before step one: without a terminal or the exact words, nothing changes.
+  [[ "$purge" != true ]] || confirm_purge
+
+  local unit
+  if uses_systemd; then
+    step "Stopping and disabling $WEB_UNIT, $BACKUP_TIMER and $HELPER_SOCKET_UNIT"
+    # A unit that is already gone is no reason to stop half-way.
+    systemctl disable --now "$WEB_UNIT" "$BACKUP_TIMER" "$HELPER_SOCKET_UNIT" || warn "systemctl disable --now failed; going on."
+    systemctl stop "$HELPER_UNIT" "$BACKUP_UNIT" || warn "systemctl stop failed; going on."
+  fi
+  step "Removing the units and the notlost command"
+  for unit in "${UNITS[@]}"; do
+    rm -f -- "$(target "$UNIT_DIR/$unit")"
+  done
+  if uses_systemd; then reload_systemd; fi
+  rm -f -- "$(target "$CLI_PATH")"
+  step "Removing $OPT_DIR"
+  rm -rf -- "$(target "$OPT_DIR")"
+
+  if [[ "$purge" != true ]]; then
+    printf '\n%sNotLost is uninstalled.%s Kept: %s (config and the master key), %s (the database and its backups), the user %s and %s.\n' \
+      "$BOLD" "$RESET" "$CONFIG_DIR" "$DATA_DIR" "$SERVICE_USER" "$SYSUSERS_FILE"
+    return 0
+  fi
+  step "Removing $CONFIG_DIR, $DATA_DIR, $SYSUSERS_FILE and the user $SERVICE_USER"
+  rm -rf -- "$(target "$CONFIG_DIR")" "$(target "$DATA_DIR")"
+  rm -f -- "$(target "$SYSUSERS_FILE")"
+  if ! in_destdir; then
+    if getent passwd "$SERVICE_USER" >/dev/null; then userdel "$SERVICE_USER"; fi
+    if getent group "$SERVICE_USER" >/dev/null; then groupdel "$SERVICE_USER"; fi
+  fi
+  printf '\n%sNotLost and all its config and data are removed.%s\n' "$BOLD" "$RESET"
+}
+
 print_finish() {
   local upgraded_from="$1"
   printf '\n%sNotLost %s is installed and running.%s\n' "$BOLD" "$VERSION" "$RESET"
@@ -727,12 +786,16 @@ Options:
                      the default route's interface with --yes).
   --yes              Take the defaults instead of asking.
   --rollback         Go back to the previous release and restore the pre-migration database backup.
+  --uninstall        Remove the release, the units and the notlost command; keep the config, the
+                     master key, the data and the service user.
+  --purge            With --uninstall: remove the config, the master key, the data and the service
+                     user too, after you type "purge notlost" on a terminal.
   -h, --help         Show this help.
 EOF
 }
 
 main() {
-  local listen="" assume_yes=false action=install
+  local listen="" assume_yes=false action=install purge=false
   while (($# > 0)); do
     case "$1" in
       --listen) (($# >= 2)) || die "--listen needs an address."; listen="$2"; shift ;;
@@ -740,15 +803,19 @@ main() {
       --yes | -y) assume_yes=true ;;
       --rollback) action=rollback ;;
       --activate) action=activate ;;
+      --uninstall) action=uninstall ;;
+      --purge) purge=true ;;
       -h | --help) usage; return 0 ;;
       *) usage >&2; die "unknown option \"$1\"." ;;
     esac
     shift
   done
+  [[ "$purge" != true || "$action" == uninstall ]] || die "--purge goes with --uninstall only."
   case "$action" in
     install) install_main "$listen" "$assume_yes" ;;
     rollback) rollback_main ;;
     activate) activate_main ;;
+    uninstall) uninstall_main "$purge" ;;
   esac
 }
 

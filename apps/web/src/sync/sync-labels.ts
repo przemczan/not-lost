@@ -1,14 +1,4 @@
-import type {
-  IsoWeekday,
-  RunErrorCode,
-  RunSkipReason,
-  RunStatus,
-  RunStep,
-  RunSummary,
-  RunTrigger,
-  RunWarning,
-  Schedule,
-} from "@notlost/contracts";
+import type { RunErrorCode, RunSkipReason, RunStatus, RunStep, RunSummary, RunTrigger, RunWarning } from "@notlost/contracts";
 import { formatSize, type BadgeTone } from "../disks/index.ts";
 import { MISSING_VALUE, type NoticeKind } from "../ui/index.ts";
 
@@ -159,14 +149,5 @@ export function shareSource(job: { address: string; sourceSubpath: string }): st
   return job.sourceSubpath === "" ? job.address : `${job.address}/${job.sourceSubpath}`;
 }
 
-/** ISO weekdays, Monday first. */
-export const weekdayLabels: Record<IsoWeekday, string> = { 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun" };
-
-/** "Daily at 02:00", "Mon, Thu at 02:00", "Monthly on day 15 at 02:00"; "None" without a schedule. */
-export function describeSchedule(schedule: Schedule | null): string {
-  if (schedule === null) return "None";
-  if (schedule.kind === "daily") return `Daily at ${schedule.time}`;
-  if (schedule.kind === "weekly")
-    return `${schedule.weekdays.map((day) => weekdayLabels[day] ?? String(day)).join(", ")} at ${schedule.time}`;
-  return `Monthly on day ${schedule.day} at ${schedule.time}`;
-}
+// In contracts, as the server's nas-sync import report describes schedules the same way.
+export { describeSchedule, weekdayLabels } from "@notlost/contracts";

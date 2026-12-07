@@ -109,6 +109,31 @@ describe("adding a disk", () => {
     expect(await h.usb.status(device.busId)).toBe("bound");
   });
 
+  it("adds the disk when its pool is the expected one", async () => {
+    const device = plug({ poolName: "tank" });
+    await h.disks.ready;
+    const additionId = await h.disks.startAddition({ busId: device.busId, label: "Photos", expectedPoolName: "tank" });
+
+    await tick(0);
+
+    expect(h.disks.getAddition(additionId)).toMatchObject({ status: "found", poolName: "tank" });
+  });
+
+  it("refuses with pool-mismatch when the pool is another one, saving nothing and unbinding the disk", async () => {
+    const device = plug({ poolName: "other" });
+    await h.disks.ready;
+    const additionId = await h.disks.startAddition({ busId: device.busId, label: "Photos", expectedPoolName: "tank" });
+
+    await tick(0);
+
+    expect(h.disks.getAddition(additionId)).toMatchObject({
+      status: "refused",
+      refusal: { code: "pool-mismatch", message: "The pool on this disk is other, not tank." },
+    });
+    expect(h.disks.list()).toEqual([]);
+    expect(await h.usb.status(device.busId)).toBe("unbound");
+  });
+
   it("unbinds the disk again when the helper fails after it bound it", async () => {
     const device = plug();
     h.client.failNext("zpool.listImportable", new Error("boom"));

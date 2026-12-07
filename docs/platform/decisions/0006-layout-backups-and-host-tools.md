@@ -22,7 +22,8 @@ Config and the key live under `/etc/notlost`, data under `/var/lib/notlost`, log
 | `/var/lib/notlost/`                   | The database and `backups/`, owned by the service user. The helper reads the database. |
 | journald                              | Logs of the web service and the helper. No log files.                                  |
 
-- A systemd timer backs the database up daily into `/var/lib/notlost/backups/`, and at the next boot after a missed day, keeping the last 7. `notlost backup` does it by hand. A backup is also made before each migration.
+- A systemd timer backs the database up daily into `/var/lib/notlost/backups/`, and at the next boot after a missed day, keeping the last 7. `notlost backup` does it by hand, and also copies `config.env` as `backups/notlost-<timestamp>.config.env` (mode 0600, as the database backups are), pruned with the database backups to the newest 7. A backup is also made before each migration.
+- `notlost restore` keeps one `backups/pre-restore.sqlite`, the database as it was before the last restore (the newest only). It is written after the chosen backup is copied next to the database, so restoring `pre-restore.sqlite` undoes a restore.
 - Backups do not contain the key. The user keeps a copy of `master.key` apart from the backups and copies backups off the server by their own means. Without the key, secrets in a backup cannot be recovered and the SMB credentials must be entered again. This settles how the key file and the database are backed up without leaking secrets.
 - The installer installs `rsync` and `cifs-utils` with apt. It only checks ZFS tools (OpenZFS 2.1 or later, see [snapshots 0004](../../snapshots/decisions/0004-scope-versions-and-failures.md)), and never installs or upgrades ZFS. `notlost setup` and `notlost doctor` report what is missing.
 

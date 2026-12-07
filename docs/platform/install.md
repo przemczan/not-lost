@@ -84,6 +84,58 @@ sudo notlost rollback
 
 It switches to the release the last upgrade replaced and restores the newest pre-migration backup made by that upgrade. **Anything the database recorded since that upgrade is lost.** It refuses when there is no previous release, and after a rollback (automatic or by hand) until the next upgrade.
 
+## The notlost command
+
+`sudo notlost <subcommand>` manages the install. It runs as root only; why, and how it keeps root away from the database and the key, is in [0005](decisions/0005-management-command.md).
+
+| Subcommand                                          | What it does                                                                                                     |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `status`                                            | Version, services, helper, backup timer, health, master key, newest backup and host tools. Exits 1 on a problem. |
+| `setup`                                             | Installs a missing `rsync` or `cifs-utils`, puts owners and modes back, enables the units, then runs `doctor`.   |
+| `doctor`                                            | The same checks, reported only. Exits 1 on a problem.                                                            |
+| `backup`                                            | Backs up the database and `config.env` now.                                                                      |
+| `restore <file>`                                    | Puts a backup back as the database.                                                                              |
+| `upgrade [--version <v>]`                           | Installs the latest or the given release.                                                                        |
+| `rollback`                                          | Returns to the previous release and the pre-migration database.                                                  |
+| `reset-admin`                                       | Sets a new admin password.                                                                                       |
+| `migrate-nas-sync <config.json> [--crontab <file>]` | Imports a `nas-sync` config and its schedules.                                                                   |
+| `uninstall [--purge]`                               | Removes the app. Keeps config, key and data unless `--purge`.                                                    |
+| `logs [journalctl options]`                         | Wraps `journalctl` for the NotLost units.                                                                        |
+
+What `setup` and `doctor` check, and what `uninstall` removes, is in the [deployment spec](deployment-spec.md#notlost-setup-doctor-and-uninstall).
+
+**Restore.** Give the name of a file in `/var/lib/notlost/backups`, or a path to a file, which is copied there:
+
+```sh
+sudo notlost restore notlost-20261207T101500Z.sqlite
+```
+
+The backup is checked first (a sound SQLite file, not from a newer NotLost); a bad one is refused and the service keeps running. Otherwise the service is stopped, the current database is kept as `pre-restore.sqlite`, the backup is put in its place and the service starts again. To undo a restore, restore `pre-restore.sqlite`. The key is not in a backup: a restore on a new server needs your copy of `master.key` too.
+
+**Move `nas-sync` over.** Attach the disks first: only attached disks are imported.
+
+```sh
+sudo notlost migrate-nas-sync /home/me/nas-sync/config.json
+```
+
+It reads root's crontab for the lines tagged `# nas-sync-device:<id>`; `--crontab <file>` reads another file. It backs up the database, stops the web service while it imports, and prints what was imported, what was not, and what to set up by hand. Run it again after attaching a missing disk. Nothing in `config.json` or the crontab changes, so delete the old plaintext passwords and crontab lines yourself afterwards. What it imports is in [sync 0007](../sync/decisions/0007-nas-sync-import.md).
+
+**Uninstall.**
+
+```sh
+sudo notlost uninstall           # keeps /etc/notlost and /var/lib/notlost
+sudo notlost uninstall --purge   # also deletes config, key, data and the service user
+```
+
+`--purge` is final: it asks you to type `purge notlost`, and refuses without a terminal.
+
+**Logs.** Options go to `journalctl`:
+
+```sh
+sudo notlost logs -f
+sudo notlost logs --since "1 hour ago"
+```
+
 ## Back up the master key
 
 `/etc/notlost/credentials/master.key` encrypts the SMB passwords in the database. The daily backups in `/var/lib/notlost/backups` do not contain it. **Keep a copy of the key somewhere apart from the backups**, such as a password manager. Without it, secrets in a backup cannot be recovered and the SMB credentials must be entered again.

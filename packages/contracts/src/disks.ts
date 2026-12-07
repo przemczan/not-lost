@@ -193,7 +193,15 @@ export const additionStepSchema = z.enum(["powering-on", "waiting-for-pool", "fi
 
 export type AdditionStep = z.infer<typeof additionStepSchema>;
 
-export const additionRefusalCodes = ["no-pool", "several-pools", "already-added", "not-listed", "helper-unavailable", "failed"] as const;
+export const additionRefusalCodes = [
+  "no-pool",
+  "several-pools",
+  "pool-mismatch",
+  "already-added",
+  "not-listed",
+  "helper-unavailable",
+  "failed",
+] as const;
 
 export const additionRefusalCodeSchema = z.enum(additionRefusalCodes);
 

@@ -69,12 +69,13 @@ export class Additions {
       poolGuid: null,
       refusal: null,
     });
-    void this.#deps.queue.run(`usb:${request.busId}`, () => this.#add(additionId, request.busId, label));
+    void this.#deps.queue.run(`usb:${request.busId}`, () => this.#add(additionId, request, label));
     return additionId;
   }
 
-  async #add(additionId: string, busId: string, label: string): Promise<void> {
+  async #add(additionId: string, request: AdditionRequest, label: string): Promise<void> {
     const { helper, mutate } = this.#deps;
+    const { busId, expectedPoolName } = request;
     let boundByUs = false;
     let outcome: { diskId: string; pool: { name: string; guid: string } } | undefined;
     let failure: unknown;
@@ -88,6 +89,9 @@ export class Additions {
       this.#step(additionId, "waiting-for-pool");
       const { device: current, pool } = await this.#waitForPool(busId);
       this.#step(additionId, "finding-pool");
+      if (expectedPoolName !== undefined && pool.name !== expectedPoolName) {
+        throw new Refused("pool-mismatch", `The pool on this disk is ${pool.name}, not ${expectedPoolName}.`);
+      }
       outcome = { diskId: this.#save({ device: current, pool, label, busId }), pool };
     } catch (error) {
       failure = error;

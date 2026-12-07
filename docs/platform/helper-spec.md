@@ -151,7 +151,7 @@ Follows [0002](decisions/0002-secrets-and-audit-log.md).
 
 - The AAD binds a password to its share. A compromised web process, the only database writer, cannot point a stored password at its own server or copy it into another row: decryption fails.
 - **Changing a share's address or username means typing the password again**, because the AAD changes.
-- The server cannot read the key, so it encrypts through `secrets.encrypt`, which never decrypts. `migrate-nas-sync` runs as root and uses `@notlost/core` directly.
+- The server cannot read the key, so it encrypts through `secrets.encrypt`, which never decrypts. `migrate-nas-sync` is no exception: its one-shot runs as the service user and encrypts through `secrets.encrypt` ([sync 0007](../sync/decisions/0007-nas-sync-import.md)).
 - Only `smb.mount` decrypts. The password goes into the environment of `mount.cifs` (`PASSWD`, with `USER`), never into argv. It is never logged, returned or written.
 - A missing or badly permissioned key gives `SecretKeyUnavailable` for secret operations only; `helper.status` reports `keyPresent`.
 

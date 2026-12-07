@@ -112,6 +112,18 @@ export function normalizeSchedule(schedule: Schedule): Schedule {
   return schedule.kind === "weekly" ? { ...schedule, weekdays: [...schedule.weekdays].toSorted((a, b) => a - b) } : schedule;
 }
 
+/** ISO weekdays, Monday first. */
+export const weekdayLabels: Record<IsoWeekday, string> = { 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun" };
+
+/** "Daily at 02:00", "Mon, Thu at 02:00", "Monthly on day 15 at 02:00"; "None" without a schedule. */
+export function describeSchedule(schedule: Schedule | null): string {
+  if (schedule === null) return "None";
+  if (schedule.kind === "daily") return `Daily at ${schedule.time}`;
+  if (schedule.kind === "weekly")
+    return `${schedule.weekdays.map((day) => weekdayLabels[day] ?? String(day)).join(", ")} at ${schedule.time}`;
+  return `Monthly on day ${schedule.day} at ${schedule.time}`;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Runs
 // ---------------------------------------------------------------------------------------------------------------

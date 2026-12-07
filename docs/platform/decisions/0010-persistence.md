@@ -15,7 +15,7 @@ SQLite through better-sqlite3 in WAL mode, with Drizzle and generated SQL migrat
 ## Decision
 
 - One SQLite database at `/var/lib/notlost/`, opened with better-sqlite3 in WAL mode. The schema is Drizzle, in `packages/core`; migrations are generated SQL files applied at start (after the backup in [0006](0006-layout-backups-and-host-tools.md)).
-- The server is the only writer. The helper opens the database read-only, only to read SMB credentials and the identity columns of the known disks (a consequence of [0003](0003-runtime-and-root-access.md)'s known-target rule; see the [helper spec](../helper-spec.md#known-targets)).
+- The server's code, run as the service user, is the only writer. That includes the one-shot entries the `notlost` command starts (`reset-admin`, `backup`, `restore`, `import-nas-sync`): root never opens the database to write ([0005](0005-management-command.md)). The helper opens the database read-only, only to read SMB credentials and the identity columns of the known disks (a consequence of [0003](0003-runtime-and-root-access.md)'s known-target rule; see the [helper spec](../helper-spec.md#known-targets)).
 - Configuration, run history, the audit log and run logs are tables in the same database. Run logs are stored as rows of lines, capped per run; the cap and retention are set by the sync Task.
 - Service logs of the server and the helper go to journald, not the database.
 

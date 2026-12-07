@@ -10,10 +10,13 @@ export interface Config {
   readonly logLevel: string;
   /** The root helper's Unix socket. */
   readonly helperSocketPath: string;
+  /** The settings file the installed service reads; `backup --with-config` copies it. */
+  readonly configFilePath: string;
 }
 
 export const defaultDatabasePath = "/var/lib/notlost/notlost.db";
 export const defaultHelperSocketPath = "/run/notlost/helper.sock";
+export const defaultConfigFilePath = "/etc/notlost/config.env";
 
 /** `dist/web/`, next to `dist/main.js`, where the build copies the web app. */
 const defaultWebRoot = fileURLToPath(new URL("./web/", import.meta.url));
@@ -31,5 +34,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     webRoot: env["NOTLOST_WEB_ROOT"] ?? defaultWebRoot,
     logLevel: env["NOTLOST_LOG_LEVEL"] ?? "info",
     helperSocketPath: env["NOTLOST_HELPER_SOCKET"] ?? defaultHelperSocketPath,
+    configFilePath: env["NOTLOST_CONFIG_FILE"] ?? defaultConfigFilePath,
   };
 }

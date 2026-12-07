@@ -172,11 +172,28 @@ On a first install a failed start just fails with that hint. `install.sh --rollb
 
 ## Backups
 
-All are in `/var/lib/notlost/backups/`, made with `VACUUM INTO`, and none holds the key.
+All are in `/var/lib/notlost/backups/`. The database ones are made with `VACUUM INTO`. None holds the key; the `config.env` copy holds the install's settings ([0006](decisions/0006-layout-backups-and-host-tools.md)).
 
 | Name                                   | Made by                                               | Kept                                                                                |
 | -------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `notlost-<UTC timestamp>.sqlite`       | `notlost-backup.timer`, `notlost backup`              | The newest 7.                                                                       |
 | `pre-migration-<UTC timestamp>.sqlite` | The web process, before it applies pending migrations | Until the next successful migration replaces it. Scheduled backups never delete it. |
+| `notlost-<UTC timestamp>.config.env`   | `notlost backup` (mode 0600)                          | The newest 7.                                                                       |
+| `pre-restore.sqlite`                   | `notlost restore`                                     | The newest only.                                                                    |
 
 The timestamp is `YYYYMMDDTHHMMSSZ`, so names sort in time order.
+
+## `notlost setup`, `doctor` and `uninstall`
+
+`doctor` only reads and exits 1 on a problem. `setup` fixes what it can, then runs `doctor`. The checks, in order:
+
+- Host tools: `rsync`, `cifs-utils` and ZFS tools of a version [0006](decisions/0006-layout-backups-and-host-tools.md) accepts.
+- ZFS readiness: `/dev/zfs` exists and `zpool list -H` runs.
+- Owners and modes: the installer's `audit_layout`, that is the table above.
+- The service user `notlost` exists.
+- The key file is there, a regular file of mode 600 owned by `root:root`. Only its metadata is read.
+- `notlost-helper.socket`, `notlost.service` and `notlost-backup.timer` are enabled.
+
+`setup` installs only a missing `rsync` or `cifs-utils`, with apt. It puts back the owners and modes of the paths that exist, runs `systemd-sysusers` for the service user and enables the units. It never installs ZFS (a missing or old ZFS is a warning) and never touches `master.key`.
+
+`notlost uninstall` stops and disables the units, then removes the units, `/opt/notlost` and `/usr/local/bin/notlost`. It keeps `/etc/notlost` (config and key), `/var/lib/notlost` (database and backups), the user and `/usr/lib/sysusers.d/notlost.conf`. `--purge` removes those too, after `purge notlost` is typed on a terminal ([0005](decisions/0005-management-command.md)).

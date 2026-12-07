@@ -54,6 +54,8 @@ export interface DiskLeases {
 export interface AdditionRequest {
   readonly busId: string;
   readonly label: string;
+  /** The pool the disk must have, as the nas-sync import knows it; another pool refuses the addition with `pool-mismatch`. */
+  readonly expectedPoolName?: string;
 }
 
 /** What later Tasks (Sync, Snapshots, Browse, Overview) and the routes call. Devices 0004. */

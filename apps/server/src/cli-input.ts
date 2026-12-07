@@ -12,6 +12,19 @@ export async function readFirstLine(input: Readable): Promise<string> {
   return (text.split("\n")[0] ?? "").replace(/\r$/, "");
 }
 
+/** Reads a piped stream to its end as bytes, or null as soon as it holds more than `maxBytes`. */
+export async function readAllCapped(input: Readable, maxBytes: number): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of input) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    size += bytes.length;
+    if (size > maxBytes) return null;
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** Asks on a terminal without echoing what is typed. */
 export function readHidden(prompt: string, stdin: NodeJS.ReadStream, stdout: NodeJS.WriteStream): Promise<string> {
   return new Promise((resolve, reject) => {

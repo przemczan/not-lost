@@ -17,7 +17,7 @@ The command is installed at `/usr/local/bin/notlost`, runs as root only, and has
 | Subcommand                       | What it does                                                                                                          |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `status`                         | Version in use, service and helper state, host tool check.                                                            |
-| `setup`                          | Checks and installs host tools, and checks the pool and permissions.                                                  |
+| `setup`                          | Runs the `doctor` checks, installs a missing rsync or cifs-utils (never ZFS), and fixes owners and modes.             |
 | `doctor`                         | Same checks as `setup`, reported only.                                                                                |
 | `backup`                         | Backs up the database and config now.                                                                                 |
 | `restore <file>`                 | Stops the service, puts a backup back, starts the service.                                                            |
@@ -32,6 +32,8 @@ The command is installed at `/usr/local/bin/notlost`, runs as root only, and has
 
 - Admin password reset and first-run setup need root on the server, not a web flow. This settles how the admin password is set on first run and reset when forgotten.
 - `reset-admin` runs the server package's own `reset-admin` entry as the service user, so the server stays the only writer of the database. It reads the new password from stdin (twice on a terminal, one line when piped), refuses one shorter than 12 characters, stores it hashed, clears the sign-in pause and ends every session. It writes no audit entry. In development: `pnpm --filter @notlost/server admin:reset`.
-- `migrate-nas-sync` is a feature of its own: what it imports and how it handles SMB passwords needs its own Task. Its file format and behaviour are not decided here.
+- `migrate-nas-sync` runs the server's own `import-nas-sync` entry as the service user, with the config on stdin and the web service stopped, then started again if it was running. What it imports and how is decided in [sync 0007](../../sync/decisions/0007-nas-sync-import.md).
+- The root command never writes the database and never handles the key. The same rule covers `restore`: the server's entry checks the backup (integrity, and a schema newer than this release) as the service user before the service is stopped, so a bad file causes no downtime. Then it stops the service and swaps the file in.
+- `uninstall --purge` asks for `purge notlost` typed on a terminal, and refuses, changing nothing, when there is none.
 - The exact options and output of each subcommand are settled when they are built; this list is the v1 scope.
 - `setup` and `doctor` overlap by design: `setup` changes the host, `doctor` only reports.
