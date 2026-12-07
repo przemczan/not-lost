@@ -41,24 +41,8 @@ export function utcYearStart(t: number): number {
   return Date.UTC(new Date(t).getUTCFullYear(), 0, 1);
 }
 
-interface Rule {
-  readonly startOf: (t: number) => number;
-  /** Start of the period `i` periods before the one starting at `start`. */
-  readonly back: (start: number, i: number) => number;
-}
-
-const RULES: readonly Rule[] = [
-  { startOf: utcDayStart, back: (s, i) => s - i * DAY_MS },
-  { startOf: isoWeekStart, back: (s, i) => s - i * 7 * DAY_MS },
-  {
-    startOf: utcMonthStart,
-    back: (s, i) => {
-      const d = new Date(s);
-      return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1);
-    },
-  },
-  { startOf: utcYearStart, back: (s, i) => Date.UTC(new Date(s).getUTCFullYear() - i, 0, 1) },
-];
+/** Start of the period containing `t`, per count of the policy: days, weeks, months, years. */
+const PERIOD_STARTS: readonly ((t: number) => number)[] = [utcDayStart, isoWeekStart, utcMonthStart, utcYearStart];
 
 /** Newer first; on equal times the greater name first. */
 function newestFirst(a: { time: number; name: string }, b: { time: number; name: string }): number {
@@ -67,32 +51,25 @@ function newestFirst(a: { time: number; name: string }, b: { time: number; name:
 
 /**
  * Which unheld automatic snapshots of one dataset a prune keeps, destroys or leaves because they are being viewed
- * (snapshots 0002, 0005). Pure: `now` and `viewed`, the dataset's names being viewed, are given.
+ * (snapshots 0002, 0005). Each count keeps the newest candidate of the last N periods that hold one, so periods without
+ * a snapshot, such as months a rotation disk spent on a shelf, use up no count. Pure: `viewed`, the dataset's names
+ * being viewed, is given.
  */
-export function selectPrune(
-  snapshots: readonly PruneCandidate[],
-  policy: RetentionPolicy,
-  now: Date,
-  viewed: ReadonlySet<string>,
-): PruneSelection {
-  const nowMs = now.getTime();
-  // A snapshot from the future (clock skew) counts as created now.
+export function selectPrune(snapshots: readonly PruneCandidate[], policy: RetentionPolicy, viewed: ReadonlySet<string>): PruneSelection {
   const candidates = snapshots
     .filter((snapshot) => snapshot.kind === "automatic" && !snapshot.held)
-    .map((snapshot) => ({ name: snapshot.name, time: Math.min(snapshot.createdAt.getTime(), nowMs) }))
+    .map((snapshot) => ({ name: snapshot.name, time: snapshot.createdAt.getTime() }))
     .toSorted(newestFirst);
 
   const counts = [policy.days, policy.weeks, policy.months, policy.years];
   const kept = new Set<string>();
-  RULES.forEach((rule, r) => {
-    const wanted = new Set<number>();
-    const current = rule.startOf(nowMs);
-    for (let i = 0; i < counts[r]!; i++) wanted.add(rule.back(current, i));
-    const seen = new Set<number>();
+  PERIOD_STARTS.forEach((startOf, r) => {
+    const taken = new Set<number>();
     for (const c of candidates) {
-      const start = rule.startOf(c.time);
-      if (!wanted.has(start) || seen.has(start)) continue;
-      seen.add(start); // candidates are newest first, so this is the period's newest
+      if (taken.size >= counts[r]!) break;
+      const start = startOf(c.time);
+      if (taken.has(start)) continue;
+      taken.add(start); // candidates are newest first, so this is the period's newest
       kept.add(c.name);
     }
   });

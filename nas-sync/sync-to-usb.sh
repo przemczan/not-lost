@@ -80,6 +80,11 @@ else
     fi
 fi
 
+# Before clearing the shared mount point: another sync may be using it.
+if ! sync_lock; then
+    exit 1
+fi
+
 mount_path="$(config_mount_path)"
 if ! sync_ensure_mount_clear "$mount_path"; then
     exit 1

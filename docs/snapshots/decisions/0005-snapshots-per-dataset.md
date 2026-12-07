@@ -36,7 +36,7 @@ On the user's NAS pool `external-backup` the root dataset holds 104K and the dat
 
 ### Retention per dataset
 
-- A **retention policy** has four counts: days `D`, weeks `W`, months `M` and **years** `Y`, each 0 to 999, at least one of them 1 or more. Years keep the newest automatic snapshot of each of the last `Y` UTC calendar years, year 1 being the current one; the other three are as in [0002](0002-retention-and-pruning.md).
+- A **retention policy** has four counts: days `D`, weeks `W`, months `M` and **years** `Y`, each 0 to 999, at least one of them 1 or more. Years keep the newest automatic snapshot of each of the last `Y` UTC calendar years that hold one, year 1 being the newest candidate's; the other three are as in [0002](0002-retention-and-pruning.md).
 - The **disk's policy** defaults to 7, 4, 6 and 0. Disks added before this decision get `Y` = 0, so nothing they keep changes.
 - Any dataset may have **its own policy**, stored by the disk and the dataset's path below the pool (`backups`, `backups/photos`). The root dataset has none of its own: its policy is the disk's.
 - A dataset's **effective policy** is its own; without one, its nearest parent's own; without any, the disk's. A policy is inherited whole, never count by count.

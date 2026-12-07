@@ -711,6 +711,23 @@ describe("the after-run hook", () => {
     expect(await s.namesOn(data)).toEqual([old[500]?.name, "notlost-auto-20260310T120000Z"]);
   });
 
+  it("prunes nothing and warns when a snapshot was made after the clock's time, as after a clock set back", async () => {
+    const disk = await s.awakeDisk();
+    const data = `${disk.poolName}/data`;
+    s.seedOn([data], ...autos("20260306", "20260308", "20260309"));
+    vi.setSystemTime("2026-03-09T00:00:00.000Z");
+
+    const { outcome, log } = await s.runHook(disk);
+
+    expect(outcome).toEqual({
+      snapshot: { dataset: data, name: "notlost-auto-20260309T000000Z" },
+      warning: { code: "prune-failed", message: expect.stringContaining(`${data}@notlost-auto-20260309T120000Z was made after`) },
+    });
+    expect(log).toContain("step pruning");
+    expect(s.destroyCalls()).toEqual([]);
+    expect(await s.namesOn(data)).toHaveLength(4);
+  });
+
   it("warns when cancelled before the snapshot or before pruning", async () => {
     const disk = await s.awakeDisk();
     await expect(s.runHook(disk, { signal: AbortSignal.abort() })).resolves.toMatchObject({
@@ -884,7 +901,7 @@ describe("retention", () => {
     });
     expect(s.h.client.callsTo("zfs.destroySnapshots")).toEqual([]);
 
-    const preview = await s.snapshots.retention.preview(disk.id, { dataset: `${pool}/data`, policy: policy(2) });
+    const preview = await s.snapshots.retention.preview(disk.id, { dataset: `${pool}/data`, policy: policy(1) });
     expect(preview).toEqual({
       available: true,
       wouldRemove: [
@@ -915,10 +932,10 @@ describe("retention", () => {
 
     // With its own policy, `data/child` no longer follows `data`'s.
     await s.snapshots.retention.saveDataset(disk.id, `${pool}/data/child`, policy(7, 4, 6), {});
-    const own = await s.snapshots.retention.preview(disk.id, { dataset: `${pool}/data`, policy: policy(2) });
+    const own = await s.snapshots.retention.preview(disk.id, { dataset: `${pool}/data`, policy: policy(1) });
     expect(own.available && own.wouldRemove.map((item) => item.dataset)).toEqual([`${pool}/data`, `${pool}/data`]);
     // The disk's policy reaches every dataset without one of its own up its path.
-    const whole = await s.snapshots.retention.preview(disk.id, { policy: policy(2) });
+    const whole = await s.snapshots.retention.preview(disk.id, { policy: policy(1) });
     expect(whole.available && [...new Set(whole.wouldRemove.map((item) => item.dataset))].toSorted()).toEqual([
       pool,
       `${pool}/data`,

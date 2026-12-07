@@ -52,7 +52,7 @@ export function migrateWithBackup(
   migrationsFolder: string = defaultMigrationsFolder,
 ): void {
   const needsBackup = databasePath !== IN_MEMORY && hasUserTables(database) && hasPendingMigrations(database, migrationsFolder);
-  if (needsBackup) backUpBeforeMigration(database.sqlite, databasePath, clock());
+  const backup = needsBackup ? backUpBeforeMigration(database.sqlite, databasePath, clock()) : null;
   migrate(database, migrationsFolder);
-  if (needsBackup) removeOlderPreMigrationBackups(databasePath);
+  if (backup !== null) removeOlderPreMigrationBackups(backup);
 }

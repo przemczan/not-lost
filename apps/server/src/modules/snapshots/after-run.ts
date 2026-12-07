@@ -2,7 +2,7 @@ import { MAX_DESTROY_NAMES, type ActionResult, type RunWarning, type SnapshotWar
 import type { AfterRunContext, AfterRunHook } from "../sync/index.ts";
 import { auditResults, destroyOne, type AwakeDisk, type SnapshotEnv } from "./env.ts";
 import { messageOf } from "./errors.ts";
-import { fullNameOf, isWithin, readPoolDatasets, readPoolSnapshots, snapshotName } from "./listing.ts";
+import { fullNameOf, isWithin, readPoolDatasets, readPoolSnapshots, snapshotName, type PoolSnapshot } from "./listing.ts";
 import { readPolicies, selectPruneTargets } from "./retention.ts";
 import { resolveJobTarget, type SnapshotTarget } from "./target.ts";
 
@@ -52,6 +52,17 @@ async function jobTarget(env: SnapshotEnv, pool: string, context: AfterRunContex
   return resolveJobTarget(await readPoolDatasets(env.helper, pool), pool, destination);
 }
 
+const CLOCK_SKEW_TOLERANCE_MS = 60 * 60_000;
+
+/**
+ * A snapshot of the pool made well after `now`. With a clock set back, such as a NAS booting at 2000-01-01 before its
+ * time sync, the snapshot just taken would be dated before every other one, so a prune would destroy it first.
+ */
+function madeAfter(snapshots: readonly PoolSnapshot[], now: Date): PoolSnapshot | undefined {
+  const limit = now.getTime() + CLOCK_SKEW_TOLERANCE_MS;
+  return snapshots.find((snapshot) => snapshot.createdAtEpochSeconds * 1000 > limit);
+}
+
 /**
  * Destroys what each dataset of the target's effective policy drops, after a dry run, one `dataset@name` per helper
  * call, oldest first and at most 500; one audit entry.
@@ -67,11 +78,18 @@ async function prune(
     const policies = readPolicies(env, disk.diskId);
     return await env.mutex.run(disk.diskId, async () => {
       const snapshots = await readPoolSnapshots(env.helper, disk.pool);
+      const now = env.clock();
+      const ahead = madeAfter(snapshots, now);
+      if (ahead !== undefined) {
+        const message = `Old snapshots were not pruned: ${fullNameOf(ahead)} was made after the server's time, so its clock may be wrong.`;
+        context.log("error", message);
+        return warning("prune-failed", message);
+      }
       // Every dataset that has just been given the snapshot, and no other.
       const datasets = snapshots
         .filter((snapshot) => snapshot.name === taken && isWithin(snapshot.dataset, target.dataset))
         .map((snapshot) => snapshot.dataset);
-      const selection = selectPruneTargets(snapshots, datasets, disk.pool, policies, env.clock(), env.viewed(disk.diskId));
+      const selection = selectPruneTargets(snapshots, datasets, disk.pool, policies, env.viewed(disk.diskId));
       if (selection.skippedViewed.length > 0) {
         context.log("info", `Kept until the next prune, being viewed: ${selection.skippedViewed.join(", ")}.`);
       }

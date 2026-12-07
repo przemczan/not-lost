@@ -5,15 +5,20 @@ import type { CommandRunner } from "./runner.ts";
 import { AsyncQueue } from "../util/asyncQueue.ts";
 import { RSYNC_TIMEOUT_MS } from "./timeouts.ts";
 
+/** Relative, so rsync keeps it beside each file being copied and excludes it from transfer and deletion. */
+const RSYNC_PARTIAL_DIR = ".rsync-partial";
+
 /**
  * Archive, partial, exact-byte stats (no `-h`: the UI formats sizes), overall progress and an itemized line per file.
- * The source ends with `/` so its contents are copied, and `--` keeps a path from being read as an option.
+ * A partial file waits in its own folder: plain `--partial` would put it in place of the file's last whole copy when a
+ * run is interrupted. The source ends with `/` so its contents are copied, and `--` keeps a path from being read as an
+ * option.
  */
 export function rsyncArgv({ source, destination, mirror, excludes, dryRun }: RsyncRequest): string[] {
   return [
     "rsync",
     "-a",
-    "--partial",
+    `--partial-dir=${RSYNC_PARTIAL_DIR}`,
     "--stats",
     "--info=progress2",
     "--out-format=%i %n",

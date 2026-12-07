@@ -1,5 +1,16 @@
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  chmodSync,
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { Sqlite } from "@notlost/core";
 
 export const SCHEDULED_PREFIX = "notlost-";
@@ -22,11 +33,35 @@ export function backupTimestamp(now: Date): string {
     .replaceAll(/[-:]/g, "");
 }
 
-/** Writes a consistent copy of the open database with `VACUUM INTO`, creating the folder (mode 0700) when missing. */
+/** Makes the file's contents, or the folder's entries, durable before the next step relies on them. */
+export function fsyncPath(path: string): void {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Writes a consistent copy of the open database with `VACUUM INTO`, creating the folder (mode 0700) when missing.
+ * `VACUUM INTO` never syncs its output, and a rollback or an undo may rely on the copy as soon as this returns, so it is
+ * written as `<name>.partial`, synced and renamed: a copy under its own name is always whole.
+ */
 export function backUpTo(sqlite: Sqlite, folder: string, name: string): string {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const path = join(folder, name);
-  sqlite.exec(`VACUUM INTO '${path.replaceAll("'", "''")}'`);
+  const partial = `${path}.partial`;
+  rmSync(partial, { force: true });
+  try {
+    sqlite.exec(`VACUUM INTO '${partial.replaceAll("'", "''")}'`);
+    fsyncPath(partial);
+    renameSync(partial, path);
+  } catch (error) {
+    rmSync(partial, { force: true });
+    throw error;
+  }
+  fsyncPath(folder);
   return path;
 }
 
@@ -35,9 +70,8 @@ export function backUpBeforeMigration(sqlite: Sqlite, databasePath: string, now:
 }
 
 export function backUpScheduled(sqlite: Sqlite, databasePath: string, now: Date): string {
-  const folder = backupsFolder(databasePath);
-  const path = backUpTo(sqlite, folder, `${SCHEDULED_PREFIX}${backupTimestamp(now)}${SUFFIX}`);
-  removeAllButNewest(folder, SCHEDULED_PREFIX, SUFFIX, KEPT_SCHEDULED_BACKUPS);
+  const path = backUpTo(sqlite, backupsFolder(databasePath), `${SCHEDULED_PREFIX}${backupTimestamp(now)}${SUFFIX}`);
+  removeAllButNewest(path, SCHEDULED_PREFIX, SUFFIX, KEPT_SCHEDULED_BACKUPS);
   return path;
 }
 
@@ -52,19 +86,24 @@ export function backUpWithConfig(sqlite: Sqlite, databasePath: string, configFil
   writeFileSync(configCopy, readFileSync(configFilePath), { mode: 0o600 });
   // The mode above applies only to a new file; a second backup within the same second reuses the name.
   chmodSync(configCopy, 0o600);
-  removeAllButNewest(folder, SCHEDULED_PREFIX, CONFIG_SUFFIX, KEPT_SCHEDULED_BACKUPS);
+  removeAllButNewest(configCopy, SCHEDULED_PREFIX, CONFIG_SUFFIX, KEPT_SCHEDULED_BACKUPS);
   return [databaseCopy, configCopy];
 }
 
-/** Drops the pre-migration backups older than the one just taken, which is the newest by name. */
-export function removeOlderPreMigrationBackups(databasePath: string): void {
-  removeAllButNewest(backupsFolder(databasePath), PRE_MIGRATION_PREFIX, SUFFIX, 1);
+/** Drops every pre-migration backup but `kept`, the one just taken. */
+export function removeOlderPreMigrationBackups(kept: string): void {
+  removeAllButNewest(kept, PRE_MIGRATION_PREFIX, SUFFIX, 1);
 }
 
-/** Only files with the given prefix and suffix are touched; the timestamp makes name order time order. */
-function removeAllButNewest(folder: string, prefix: string, suffix: string, keep: number): void {
-  const names = readdirSync(folder)
-    .filter((name) => name.startsWith(prefix) && name.endsWith(suffix))
+/**
+ * Keeps `written`, the copy just written beside them, and the newest of the others up to `keep` in all. Only files with
+ * the given prefix and suffix are touched. The timestamp makes name order time order, except after the clock was set
+ * back, so `written` is kept by name rather than by order.
+ */
+function removeAllButNewest(written: string, prefix: string, suffix: string, keep: number): void {
+  const folder = dirname(written);
+  const others = readdirSync(folder)
+    .filter((name) => name.startsWith(prefix) && name.endsWith(suffix) && name !== basename(written))
     .toSorted();
-  for (const name of names.slice(0, Math.max(0, names.length - keep))) rmSync(join(folder, name), { force: true });
+  for (const name of others.slice(0, Math.max(0, others.length - (keep - 1)))) rmSync(join(folder, name), { force: true });
 }

@@ -35,6 +35,8 @@ beforeEach(async () => {
   server = await startTestServer({
     databasePath: helper.host.databasePath,
     helper: createHelperClient({ socketPath: helper.socketPath, callTimeoutMs: 5000 }),
+    // The fake ZFS dates snapshots by the real time; a server clock behind it would skip the after-run prune.
+    clock: () => new Date(),
     diskTimings: { presenceIntervalMs: 25, wakePollMs: 10 },
   });
   insertDisk(

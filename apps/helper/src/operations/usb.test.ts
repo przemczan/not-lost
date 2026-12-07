@@ -103,6 +103,22 @@ describe("usb.unbind", () => {
     expect(await host.fakes.usb.status("2-3")).toBe("unbound");
   });
 
+  it("refuses with Busy a device that holds an imported pool, leaving it bound", async () => {
+    host.fakes.usb.addDevice({ busId: "2-4", vendor: "1111", product: "2222", serial: "", bound: true, blockDevices: ["sdx"] });
+    host.seedDisk({ vendor: "1111", product: "2222", serial: "" });
+    host.fakes.zfs.addPool({ name: "twin", guid: "444", imported: true, devices: ["sdx"] });
+    expect(await codeOf(handlers()["usb.unbind"]({ busId: "2-4" }, call))).toBe("Busy");
+    expect(await host.fakes.usb.status("2-4")).toBe("bound");
+  });
+
+  it("unbinds a device whose pool was exported", async () => {
+    host.fakes.usb.addDevice({ busId: "2-4", vendor: "1111", product: "2222", serial: "S", bound: true, blockDevices: ["sdx"] });
+    host.seedDisk({ vendor: "1111", product: "2222", serial: "S" });
+    host.fakes.zfs.addPool({ name: "exported", guid: "555", devices: ["sdx"] });
+    await handlers()["usb.unbind"]({ busId: "2-4" }, call);
+    expect(await host.fakes.usb.status("2-4")).toBe("unbound");
+  });
+
   it("answers Busy for a second unbind on the same device while the first runs", async () => {
     host.seedDisk({ vendor: "0781", product: "5583", serial: "A1" });
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();

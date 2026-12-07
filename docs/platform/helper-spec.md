@@ -117,7 +117,7 @@ What each operation runs on the host. Argument values are always separate argv e
 | `zfs.destroySnapshots`                  | one `zfs destroy [-nvp] <dataset>@<name>` per target (`-nvp` for a dry run); a dry run then runs one `zfs destroy -nvp <dataset>@<a>,<b>,…` per dataset over the targets whose own dry run passed, none when none passed. Never `-r` or `-R` |
 | `smb.mount`, `smb.unmount`              | `mount.cifs <unc> <mountPoint> -o ro[,domain=<domain>]` (credentials in the environment, never argv), `umount <mountPoint>`                                                                                                                  |
 | `smb.isMounted`                         | reads mountinfo, no command                                                                                                                                                                                                                  |
-| `rsync.start`                           | `rsync -a --partial --stats --info=progress2 --out-format=%i %n [--delete] [--dry-run] [--exclude=<p>]… -- <source>/ <destination>`; `rsync.attach`, `rsync.cancel` and `rsync.list` run none of their own                                   |
+| `rsync.start`                           | `rsync -a --partial-dir=.rsync-partial --stats --info=progress2 --out-format=%i %n [--delete] [--dry-run] [--exclude=<p>]… -- <source>/ <destination>`; `rsync.attach`, `rsync.cancel` and `rsync.list` run none of their own                |
 
 ## Locks and busy checks
 

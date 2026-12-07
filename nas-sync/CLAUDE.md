@@ -38,8 +38,8 @@ through return values.
   checks (`require_core_deps`/`require_tui_deps`), and config CRUD. `CONFIG_JSON` is a
   global holding the whole config as a JSON string; every read helper (`device_by_id`,
   `tasks_for_device`, etc.) is a `jq` query over it. Every write helper (`add_device`,
-  `update_sync_task`, ...) reassigns `CONFIG_JSON` via `save_config` and writes the file
-  atomically with `chmod 600`. **After any mutation, callers must `load_config` again**
+  `update_sync_task`, ...) reassigns `CONFIG_JSON` via `save_config`, which refuses anything
+  but a JSON object (a failed `jq` gives `""`) and replaces the file by rename, mode 600. **After any mutation, callers must `load_config` again**
   to refresh `CONFIG_JSON` in the current shell — this pattern repeats throughout `nas-sync`.
 - **`lib/usb.sh`** — USB power control via `/sys/bus/usb/drivers/usb/{bind,unbind}`.
   Devices are identified by sysfs bus/port id (e.g. `usb2`, `2-1.3`), which can shift
@@ -51,7 +51,10 @@ through return values.
 - **`lib/sync.sh`** — mounts an SMB source via `mount.cifs`, runs `rsync` against a
   local ZFS-backed destination, then unmounts. `sync_run_tasks` is the shared orchestrator
   used by both the TUI (`menu_sync_run`) and the cron script (`sync-to-usb.sh`), driven by
-  three env flags: `SYNC_DRY_RUN`, `SYNC_SNAPSHOT`, `SYNC_SLEEP_AFTER`.
+  three env flags: `SYNC_DRY_RUN`, `SYNC_SNAPSHOT`, `SYNC_SLEEP_AFTER`. Every run shares one
+  mount point, so callers take `sync_lock` (an `flock` beside the config) first: `sync-to-usb.sh`
+  before it clears the mount point, the TUI around `sync_run_tasks`. The share is mounted `ro`,
+  and a task whose destination isn't on a mounted dataset of the device's pool (`findmnt`) is refused.
 - **`lib/snapshot.sh`** — snapshot list/remove via `zfs`, and creation delegated entirely
   to `sanoid --cron` (snapshot retention policy lives in sanoid's own config, not here).
 - **`lib/cron.sh`** — manages one crontab entry per *device*, so all of a device's enabled

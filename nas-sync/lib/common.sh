@@ -32,6 +32,12 @@ require_core_deps() {
     require_command jq "Install jq:
   Debian/Ubuntu/Proxmox: sudo apt-get install jq
   Alpine:                sudo apk add jq"
+    require_command flock "Install util-linux:
+  Debian/Ubuntu/Proxmox: sudo apt-get install util-linux
+  Alpine:                sudo apk add util-linux"
+    require_command findmnt "Install util-linux:
+  Debian/Ubuntu/Proxmox: sudo apt-get install util-linux
+  Alpine:                sudo apk add util-linux"
 }
 
 require_tui_deps() {
@@ -61,11 +67,22 @@ load_config() {
     CONFIG_JSON="$(cat "$CONFIG_FILE")"
 }
 
+# Callers pass jq's output unchecked, so a failed jq gives "" here: refuse anything but a JSON object, and replace the
+# file by rename so a full disk or a crash never leaves it empty or half written.
 save_config() {
     local updated_json="$1"
+    if ! jq -e 'type == "object"' <<<"$updated_json" >/dev/null 2>&1; then
+        log_error "Not saving the config: the change did not produce valid JSON. $CONFIG_FILE is unchanged."
+        return 1
+    fi
     mkdir -p "$(dirname "$CONFIG_FILE")"
-    printf '%s\n' "$updated_json" >"$CONFIG_FILE"
-    chmod 600 "$CONFIG_FILE"
+    local temp_file
+    temp_file="$(mktemp "$CONFIG_FILE.XXXXXX")" || return 1
+    if ! printf '%s\n' "$updated_json" >"$temp_file" || ! chmod 600 "$temp_file" || ! mv -f "$temp_file" "$CONFIG_FILE"; then
+        rm -f "$temp_file"
+        log_error "Not saving the config: writing $CONFIG_FILE failed."
+        return 1
+    fi
     CONFIG_JSON="$updated_json"
 }
 

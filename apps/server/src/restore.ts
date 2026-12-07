@@ -1,10 +1,10 @@
 // `restore [--check] <name>`: puts a copy from `backups/` back as the database. The root wrapper stops the service
 // first, so nothing else has the database open while the files are swapped.
-import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, openSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { openDatabase, type Database } from "@notlost/core";
 import { z } from "zod";
-import { backupsFolder, backupTimestamp, backUpTo } from "./backups.ts";
+import { backupsFolder, backupTimestamp, backUpTo, fsyncPath } from "./backups.ts";
 import { hasNewerSchema, hasNoMigrations } from "./migrations.ts";
 
 export const PRE_RESTORE_NAME = "pre-restore.sqlite";
@@ -63,22 +63,9 @@ export function checkRestore(databasePath: string, name: string): void {
   }
 }
 
-/** Makes the file's contents, or the folder's entries, durable before the next step relies on them. */
-function fsyncPath(path: string): void {
-  const fd = openSync(path, "r");
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
 /** Saves the current database as `backups/pre-restore.sqlite`, replacing the one before only once the new one is whole. */
 function saveCurrentDatabase(databasePath: string): void {
   if (!existsSync(databasePath)) return;
-  const folder = backupsFolder(databasePath);
-  const partial = `${PRE_RESTORE_NAME}.partial`;
-  rmSync(join(folder, partial), { force: true });
   let current: Database;
   try {
     current = openDatabase(databasePath, { readonly: true });
@@ -89,7 +76,7 @@ function saveCurrentDatabase(databasePath: string): void {
     );
   }
   try {
-    backUpTo(current.sqlite, folder, partial);
+    backUpTo(current.sqlite, backupsFolder(databasePath), PRE_RESTORE_NAME);
   } catch (error) {
     throw new Error(`The current database can't be saved as ${PRE_RESTORE_NAME}, so nothing was restored: ${errorMessage(error)}`, {
       cause: error,
@@ -97,7 +84,6 @@ function saveCurrentDatabase(databasePath: string): void {
   } finally {
     current.sqlite.close();
   }
-  renameSync(join(folder, partial), join(folder, PRE_RESTORE_NAME));
 }
 
 /**

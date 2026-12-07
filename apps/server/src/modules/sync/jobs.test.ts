@@ -331,6 +331,20 @@ describe("update", () => {
     expect(jobs.get(second)?.diskId).toBe("d2");
   });
 
+  it("checks the overlap again on the disk the job is on after the helper answered", async () => {
+    const jobs = service();
+    const moved = await created(jobs, { destinationPath: "x" });
+    await created(jobs, { name: "Second", diskId: "d2", destinationPath: "photos" });
+    // The folder change waits for the helper; the disk change writes meanwhile.
+    const [folder, disk] = await Promise.allSettled([
+      jobs.update(moved, { destinationPath: "photos", password: "new" }),
+      jobs.update(moved, { diskId: "d2" }),
+    ]);
+    expect(disk.status).toBe("fulfilled");
+    expect(folder.status === "rejected" && folder.reason instanceof SyncError && folder.reason.code).toBe("destination-overlaps");
+    expect(jobs.get(moved)).toMatchObject({ diskId: "d2", destinationPath: "x" });
+  });
+
   it("maps a helper failure and changes nothing", async () => {
     const jobs = service({ encryptPassword: () => Promise.reject(new HelperUnavailable("down")) });
     const id = (await service().create(body())).id;

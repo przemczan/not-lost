@@ -354,8 +354,12 @@ menu_sync_run() {
 
     clear
     echo "=== Running sync tasks ==="
-    sync_run_tasks "$device_id" "${task_ids[@]}"
-    local status=$?
+    local status=1
+    if sync_lock; then
+        sync_run_tasks "$device_id" "${task_ids[@]}"
+        status=$?
+        sync_unlock
+    fi
     echo ""
     echo "Press Enter to return to menu..."
     read -r

@@ -73,6 +73,16 @@ describe("pre-migration backup", () => {
     migrateWithBackup(db, databaseFile(), at("2026-12-07T11:00:00Z"));
     expect(backupNames()).toEqual(["pre-migration-20261207T110000Z.sqlite"]);
   });
+
+  it("keeps the copy just taken when the clock was set back, and leaves no partial file", () => {
+    const db = open();
+    migrateWithBackup(db, databaseFile(), at("2026-12-07T10:00:00Z"), oneMigrationFolder());
+    mkdirSync(backupsFolder(databaseFile()), { recursive: true });
+    writeFileSync(join(backupsFolder(databaseFile()), "pre-migration-20261201T000000Z.sqlite"), "");
+
+    migrateWithBackup(db, databaseFile(), at("2000-01-01T00:00:00Z"));
+    expect(backupNames()).toEqual(["pre-migration-20000101T000000Z.sqlite"]);
+  });
 });
 
 describe("scheduled backup", () => {
@@ -90,6 +100,13 @@ describe("scheduled backup", () => {
       [3, 4, 5, 6, 7, 8, 9].map((day) => `notlost-202612${String(day).padStart(2, "0")}T000000Z.sqlite`),
     );
     expect(names).toContain("pre-migration-20200101T000000Z.sqlite");
+
+    const setBack = backUpScheduled(db.sqlite, databaseFile(), new Date("2000-01-01T00:00:00Z"));
+    expect(backupNames().filter((name) => name.startsWith("notlost-"))).toEqual([
+      "notlost-20000101T000000Z.sqlite",
+      ...[4, 5, 6, 7, 8, 9].map((day) => `notlost-202612${String(day).padStart(2, "0")}T000000Z.sqlite`),
+    ]);
+    expect(existsSync(setBack)).toBe(true);
   });
 
   it("copies the database through a read-only connection, as `cli.js backup` opens it", () => {

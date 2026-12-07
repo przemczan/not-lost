@@ -143,7 +143,6 @@ export function selectPruneTargets(
   datasets: readonly string[],
   pool: string,
   policies: RetentionPolicies,
-  now: Date,
   viewed: ReadonlySet<string>,
 ): { readonly destroy: PruneTarget[]; readonly skippedViewed: string[] } {
   const destroy: PruneTarget[] = [];
@@ -158,7 +157,7 @@ export function selectPruneTargets(
       held: snapshot.holdCount > 0,
     }));
     const viewedHere = new Set(own.filter((snapshot) => viewed.has(fullNameOf(snapshot))).map((snapshot) => snapshot.name));
-    const selection = selectPrune(candidates, effectivePolicy(policies, pathOf(dataset, pool)).policy, now, viewedHere);
+    const selection = selectPrune(candidates, effectivePolicy(policies, pathOf(dataset, pool)).policy, viewedHere);
     for (const name of selection.destroy) {
       const snapshot = byName.get(name);
       if (snapshot !== undefined) destroy.push({ dataset, name, snapshot });
@@ -193,7 +192,7 @@ export async function previewRetention(env: SnapshotEnv, disk: AwakeDisk, body: 
     .map((dataset) => dataset.name)
     .filter((dataset) => isWithin(dataset, edited) && effectivePolicy(after, pathOf(dataset, disk.pool)).fromPath === from);
   const snapshots = await readPoolSnapshots(env.helper, disk.pool);
-  const { destroy } = selectPruneTargets(snapshots, inheriting, disk.pool, after, env.clock(), env.viewed(disk.diskId));
+  const { destroy } = selectPruneTargets(snapshots, inheriting, disk.pool, after, env.viewed(disk.diskId));
   if (destroy.length === 0) return { available: true, wouldRemove: [], reclaimBytes: 0 };
   const wouldRemove = destroy.map(({ dataset, name, snapshot }): PrunedSnapshot => ({
     dataset,

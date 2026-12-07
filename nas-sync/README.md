@@ -8,6 +8,7 @@ Interactive dialog-based tool for managing external USB backup drives: USB power
 - [dialog](https://invisible-island.net/dialog/) — ncurses menus
 - [jq](https://jqlang.org/) — config management
 - `rsync`, `mount.cifs`, `zpool`, `zfs`, `sanoid` — same as the original backup workflow
+- `flock`, `findmnt` (util-linux) — one sync at a time, and a check that each destination is on its pool
 - `cron`/`crontab` — only needed if you use per-device scheduling (see below)
 
 ## Installation

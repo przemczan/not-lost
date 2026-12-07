@@ -10,6 +10,39 @@ sync_build_rsync_options() {
     fi
 }
 
+# Every sync shares one mount point, so a second sync at the same time could unmount or cover the first one's share
+# and mirror the wrong share, or an empty folder, into its destination. Held until sync_unlock or the process ends.
+sync_lock() {
+    local lock_file
+    lock_file="$(dirname "$CONFIG_FILE")/sync.lock"
+    if ! exec {SYNC_LOCK_FD}>>"$lock_file"; then
+        log_error "Cannot open the sync lock: $lock_file"
+        return 1
+    fi
+    if ! flock -n "$SYNC_LOCK_FD"; then
+        log_error "Another sync is running (lock: $lock_file)."
+        sync_unlock
+        return 1
+    fi
+}
+
+sync_unlock() {
+    if [[ -n "${SYNC_LOCK_FD:-}" ]]; then
+        exec {SYNC_LOCK_FD}>&-
+        unset SYNC_LOCK_FD
+    fi
+}
+
+# The destination must be inside a mounted dataset of the device's pool: with the pool not imported or the dataset
+# not mounted, rsync would fill the bare folder beneath it, on the root filesystem.
+sync_destination_on_pool() {
+    local destination="$1"
+    local pool="$2"
+    local fstype source
+    read -r fstype source < <(findmnt -n -o FSTYPE,SOURCE --target "$destination") || return 1
+    [[ -n "$pool" && "$fstype" == "zfs" && ("$source" == "$pool" || "$source" == "$pool/"*) ]]
+}
+
 sync_ensure_mount_clear() {
     local mount_path="$1"
 
@@ -31,6 +64,7 @@ sync_run_task() {
     local dry_run="$2"
     local rsync_options="$3"
     local mount_path="$4"
+    local pool="$5"
 
     local task_id source destination username password
     task_id="$(jq -r '.id' <<<"$task_json")"
@@ -47,6 +81,11 @@ sync_run_task() {
         return 1
     fi
 
+    if ! sync_destination_on_pool "$destination" "$pool"; then
+        log_error "Destination is not on a mounted dataset of pool ${pool:-(none)}: $destination"
+        return 1
+    fi
+
     if ! sync_ensure_mount_clear "$mount_path"; then
         return 1
     fi
@@ -57,7 +96,7 @@ sync_run_task() {
     printf 'username=%s\npassword=%s\n' "$username" "$password" >"$cred_file"
 
     log_info "Mounting SMB share: $source => $mount_path"
-    if ! /sbin/mount.cifs "$source" "$mount_path" -o "credentials=$cred_file"; then
+    if ! /sbin/mount.cifs "$source" "$mount_path" -o "ro,credentials=$cred_file"; then
         log_error "Failed to mount: $source"
         rm -f "$cred_file"
         return 1
@@ -109,7 +148,7 @@ sync_run_tasks() {
             failed=1
             continue
         fi
-        if ! sync_run_task "$task_json" "$dry_run" "$rsync_options" "$mount_path"; then
+        if ! sync_run_task "$task_json" "$dry_run" "$rsync_options" "$mount_path" "$pool"; then
             failed=1
         fi
     done

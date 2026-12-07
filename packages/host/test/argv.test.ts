@@ -11,11 +11,11 @@ const PASSWORD = "p4ss w0rd; $(rm -rf /)";
 describe("rsync argv", () => {
   const request = { source: "/mnt/share", destination: "/tank/data", mirror: true, excludes: ["*.tmp", "Thumbs.db"], dryRun: true };
 
-  it("is archive, partial, exact stats, progress and itemized output, with no -h", () => {
+  it("is archive, partial in its own folder, exact stats, progress and itemized output, with no -h", () => {
     expect(rsyncArgv(request)).toEqual([
       "rsync",
       "-a",
-      "--partial",
+      "--partial-dir=.rsync-partial",
       "--stats",
       "--info=progress2",
       "--out-format=%i %n",

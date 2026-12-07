@@ -173,11 +173,14 @@ class Jobs implements JobService {
     const current = getSyncJob(this.#database.db, jobId);
     if (current === undefined) throw notFound();
 
+    // The job is read again for each check: another edit may have moved it to another disk or folder meanwhile.
     const check = (): void => {
+      const latest = getSyncJob(this.#database.db, jobId);
+      if (latest === undefined) throw notFound();
       if (body.diskId !== undefined) this.#checkDisk(body.diskId);
       if (body.name !== undefined) this.#checkName(body.name, jobId);
       if (body.diskId !== undefined || body.destinationPath !== undefined) {
-        this.#checkOverlap(body.diskId ?? current.job.diskId, body.destinationPath ?? current.job.destinationPath, jobId);
+        this.#checkOverlap(body.diskId ?? latest.job.diskId, body.destinationPath ?? latest.job.destinationPath, jobId);
       }
     };
     check();
