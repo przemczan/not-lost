@@ -43,7 +43,7 @@ export interface DiskCardsProps {
 export function DiskCards({ disks, queues }: DiskCardsProps) {
   const queueOf = new Map(queues.map((queue) => [queue.diskId, queue]));
   return (
-    <section aria-label="Disks" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+    <section aria-label="Disks" className="flex flex-col gap-4">
       {disks.map((disk) => (
         <DiskCard key={disk.id} disk={disk} queue={queueOf.get(disk.id)} />
       ))}

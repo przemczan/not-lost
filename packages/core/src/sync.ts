@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, max, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, max, ne, or, sql, type SQL } from "drizzle-orm";
 import type { RunResult } from "better-sqlite3";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import type { Db } from "./database.ts";
@@ -248,6 +248,68 @@ export function lastScheduledFor(db: Db, jobId: string): string | undefined {
       .where(eq(syncRuns.jobId, jobId))
       .get()?.latest ?? undefined
   );
+}
+
+export interface FinishedRunTimes {
+  readonly jobId: string;
+  readonly startedAt: string;
+  readonly endedAt: string;
+}
+
+/**
+ * Each job's latest finished run: succeeded or failed, started and ended, not a dry run. Cancelled runs were cut
+ * short and dry runs copy nothing, so neither says how long the job takes.
+ */
+export function lastFinishedRunTimes(db: Db, jobIds: readonly string[]): FinishedRunTimes[] {
+  if (jobIds.length === 0) return [];
+  // SQLite takes the bare columns of a max() aggregate from the row holding the maximum.
+  return db
+    .select({ jobId: syncRuns.jobId, startedAt: syncRuns.startedAt, endedAt: max(syncRuns.endedAt) })
+    .from(syncRuns)
+    .where(
+      and(
+        inArray(syncRuns.jobId, [...jobIds]),
+        inArray(syncRuns.status, ["succeeded", "failed"]),
+        eq(syncRuns.dryRun, false),
+        isNotNull(syncRuns.startedAt),
+        isNotNull(syncRuns.endedAt),
+      ),
+    )
+    .groupBy(syncRuns.jobId)
+    .all()
+    .flatMap(({ jobId, startedAt, endedAt }) =>
+      jobId === null || startedAt === null || endedAt === null ? [] : [{ jobId, startedAt, endedAt }],
+    );
+}
+
+/**
+ * Runs that overlap `[from, to)`, oldest start first: started before `to` and ended at or after `from` (or still
+ * running at `now`, when `now` is at or after `from`), and runs that ended without starting inside the window.
+ * Queued runs are left out. Times are ISO UTC with milliseconds, as stored.
+ */
+export function listRunsInWindow(
+  db: Db,
+  query: { readonly from: string; readonly to: string; readonly now: string; readonly diskId?: string },
+): SyncRunRow[] {
+  const { from, to, now } = query;
+  return db
+    .select()
+    .from(syncRuns)
+    .where(
+      and(
+        query.diskId === undefined ? undefined : eq(syncRuns.diskId, query.diskId),
+        or(
+          and(
+            isNotNull(syncRuns.startedAt),
+            lt(syncRuns.startedAt, to),
+            now >= from ? or(isNull(syncRuns.endedAt), gte(syncRuns.endedAt, from)) : gte(syncRuns.endedAt, from),
+          ),
+          and(isNull(syncRuns.startedAt), gte(syncRuns.endedAt, from), lt(syncRuns.endedAt, to)),
+        ),
+      ),
+    )
+    .orderBy(asc(sql`coalesce(${syncRuns.startedAt}, ${syncRuns.endedAt})`), asc(rowid))
+    .all();
 }
 
 /** A notice (sync 0005): an unseen failed or skipped run, or an unseen ended run with a warning. */

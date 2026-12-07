@@ -8,6 +8,7 @@ import { RunJobName, RunLinkCell } from "./run-cells.tsx";
 import { runPath } from "./run-now-dialog.tsx";
 import { RunProgress } from "./run-progress.tsx";
 import { RunStatusBadge } from "./run-status-badge.tsx";
+import { ScheduleTimeline } from "./schedule-timeline.tsx";
 import { useDiskQueue, useJobs, useRuns, useUpcomingRuns } from "./sync-queries.ts";
 
 /** How many runs Disk › Overview shows under Recent runs. */
@@ -141,7 +142,7 @@ export function DiskNextRun({ diskId }: { readonly diskId: string }) {
 
 const diskJobColumns = jobColumns.filter((column) => column.key !== "disk");
 
-/** Disk › Sync jobs: the jobs that copy to this disk, with the row actions of Sync jobs. */
+/** Disk › Sync jobs: the disk's Schedule and the jobs that copy to it, with the row actions of Sync jobs. */
 export function DiskJobs({ diskId }: { readonly diskId: string }) {
   const navigate = useNavigate();
   const jobs = useJobs({ diskId });
@@ -166,8 +167,11 @@ export function DiskJobs({ diskId }: { readonly diskId: string }) {
     );
   }
   return (
-    <Card title="Sync jobs" subtitle="They share the disk's queue and run one at a time." actions={createButton} padding="none">
-      <DataTable columns={diskJobColumns} rows={data.jobs} rowKey="id" caption="Sync jobs to this disk" />
-    </Card>
+    <div className="flex flex-col gap-4">
+      <ScheduleTimeline diskId={diskId} defaultWindow="week" />
+      <Card title="Sync jobs" subtitle="They share the disk's queue and run one at a time." actions={createButton} padding="none">
+        <DataTable columns={diskJobColumns} rows={data.jobs} rowKey="id" caption="Sync jobs to this disk" />
+      </Card>
+    </div>
   );
 }

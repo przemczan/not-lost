@@ -51,4 +51,4 @@ export function renderApp(path: string) {
 
 // Shared by the screens of every module: a hand-driven EventSource and disk fixtures.
 export { installEventSource, makeDisk, MockEventSource, summaryOf } from "../src/disks/test-helpers.ts";
-export { makeEndedRun, makeRun, makeRunPage } from "../src/sync/test-helpers.ts";
+export { makeEndedRun, makeRun, makeRunPage, makeScheduledRun, makeScheduleTimeline } from "../src/sync/test-helpers.ts";

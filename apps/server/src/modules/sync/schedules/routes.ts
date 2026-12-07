@@ -1,9 +1,9 @@
-import { upcomingRunsRoute } from "@notlost/contracts";
+import { scheduleTimelineRoute, upcomingRunsRoute } from "@notlost/contracts";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { ScheduleService } from "./service.ts";
 
-/** `GET /api/schedules/upcoming`, under `/api`, so the session guard covers it. */
+/** `GET /api/schedules/upcoming` and `GET /api/schedules/timeline`, under `/api`, so the session guard covers them. */
 export function registerScheduleRoutes(app: FastifyInstance, schedules: ScheduleService): void {
   app.withTypeProvider<ZodTypeProvider>().route({
     method: upcomingRunsRoute.method,
@@ -16,5 +16,22 @@ export function registerScheduleRoutes(app: FastifyInstance, schedules: Schedule
         ...(request.query.diskId === undefined ? {} : { diskId: request.query.diskId }),
       }),
     }),
+  });
+
+  app.withTypeProvider<ZodTypeProvider>().route({
+    method: scheduleTimelineRoute.method,
+    url: scheduleTimelineRoute.path,
+    schema: { querystring: scheduleTimelineRoute.query, response: { 200: scheduleTimelineRoute.response } },
+    handler: (request) => {
+      const from = new Date(request.query.from);
+      const to = new Date(request.query.to);
+      const { diskId } = request.query;
+      return {
+        timeZone: schedules.timeZone,
+        from: from.toISOString(),
+        to: to.toISOString(),
+        ...schedules.timeline({ from, to, ...(diskId === undefined ? {} : { diskId }) }),
+      };
+    },
   });
 }

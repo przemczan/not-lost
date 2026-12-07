@@ -21,6 +21,7 @@ export * from "./components/Field/index.ts";
 export * from "./components/Icon/index.ts";
 export * from "./components/IconButton/index.ts";
 export * from "./components/Input/index.ts";
+export * from "./components/LaneTimeline/index.ts";
 export * from "./components/Menu/index.ts";
 export * from "./components/PageHeader/index.ts";
 export * from "./components/Pagination/index.ts";

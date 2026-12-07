@@ -1,0 +1,1020 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NotLost · Schedule timeline, Overview disks, Audit details · design</title>
+<style>
+/* Tokens from @notlost/design-system (packages/design-system/src/tokens.css, light theme). */
+:root{
+  --ember-50:#FFF2ED;--ember-100:#FFE0D4;--ember-500:#F23D0F;--ember-600:#CC2F07;--ember-700:#9E2406;
+  --gray-25:#FAFAF9;--gray-50:#F4F4F2;--gray-100:#E9E9E6;--gray-150:#DEDEDA;--gray-200:#D1D1CC;--gray-300:#B1B1AB;--gray-400:#8A8A84;--gray-500:#6B6B66;--gray-600:#50504C;--gray-700:#3A3A37;--gray-900:#181817;--gray-950:#0F0F0E;
+  --bg:var(--gray-50);--surface:#fff;--surface-raised:#fff;--surface-sunken:var(--gray-50);--surface-hover:var(--gray-25);--surface-inverse:var(--gray-900);
+  --fg-1:var(--gray-950);--fg-2:var(--gray-600);--fg-3:var(--gray-500);--fg-disabled:var(--gray-400);--fg-inverse:#fff;--fg-on-accent:#fff;
+  --border:var(--gray-150);--border-subtle:var(--gray-100);--border-strong:var(--gray-200);--border-control:var(--gray-400);
+  --accent:var(--ember-500);--accent-fill:var(--ember-600);--accent-subtle:var(--ember-50);--accent-subtle-fg:var(--ember-700);
+  --primary:var(--gray-900);--primary-fg:#fff;--control-hover:var(--gray-50);
+  --success:#1E9E57;--success-subtle:#EDF8F1;--success-fg:#106A3B;--success-border:#D5F0DF;
+  --warning:#E5A00D;--warning-subtle:#FFF8E6;--warning-fg:#865B05;--warning-border:#FFEDC2;
+  --danger:#C8102E;--danger-subtle:#FDEEF0;--danger-fg:#8E0B20;--danger-border:#FAD9DD;
+  --info:#2F6BDB;--info-subtle:#EEF3FD;--info-fg:#1D4699;--info-border:#DAE5FA;
+  --neutral-subtle:var(--gray-50);--neutral-fg:var(--gray-600);--neutral-border:var(--gray-150);
+  --chart-1:#F23D0F;--chart-2:#2F6BDB;--chart-3:#14A38B;--chart-4:#FF9A1F;--chart-5:#7C5CD6;--chart-6:#8A8A84;
+  --chart-grid:var(--gray-100);--chart-axis:var(--gray-500);--chart-track:var(--gray-100);
+  --overlay:rgba(15,15,14,.45);
+  --shadow-1:0 1px 2px rgba(16,16,15,.05);
+  --shadow-3:0 16px 40px -8px rgba(16,16,15,.18),0 2px 6px rgba(16,16,15,.06);
+  --focus-ring:0 0 0 3px rgba(242,61,15,.3);
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:#E4E4E0;color:var(--fg-1);font:400 14px/1.5 var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.i.sm{width:14px;height:14px}.i.lg{width:20px;height:20px}
+.mono{font-family:var(--mono);font-size:13px}
+.cap{font-size:12px;line-height:1.4}
+.muted{color:var(--fg-2)}.faint{color:var(--fg-3)}
+a{color:inherit;text-decoration:none}
+code{font-family:var(--mono);font-size:.92em;background:var(--gray-50);border:1px solid var(--border-subtle);border-radius:4px;padding:0 4px}
+
+/* ---------- Document chrome around the frames ---------- */
+.doc{max-width:1320px;margin:0 auto;padding:48px 32px 96px}
+.doc-head{margin-bottom:40px}
+.doc-head .over{font:500 11px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3)}
+.doc-head h1{font-size:28px;line-height:1.2;letter-spacing:-.015em;margin:8px 0 12px;font-weight:600}
+.doc-head p{max-width:860px;margin:0 0 8px;color:var(--fg-2)}
+.doc-toc{display:flex;flex-wrap:wrap;gap:6px;margin-top:20px}
+.doc-toc a{font:500 12px/1 var(--sans);color:var(--fg-2);background:#fff;border:1px solid var(--border);border-radius:999px;padding:6px 10px}
+.doc-toc a:hover{color:var(--fg-1);border-color:var(--border-strong)}
+.frame{margin-top:56px;scroll-margin-top:24px}
+.frame-head{display:flex;align-items:baseline;gap:12px;margin-bottom:12px}
+.frame-head .n{font:500 12px/1 var(--mono);color:var(--fg-3)}
+.frame-head h2{font-size:18px;margin:0;font-weight:600;letter-spacing:-.01em}
+.frame-body{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:20px;align-items:start}
+.frame-body.wide{grid-template-columns:minmax(0,1fr)}
+.frame-body.wide .notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.screen{border-radius:12px;overflow:hidden;border:1px solid #CFCFCA;box-shadow:0 24px 48px -24px rgba(15,15,14,.25);background:var(--bg);position:relative}
+.notes{font-size:13px;line-height:1.5;color:var(--fg-2)}
+.notes h3{font-size:12px;font-family:var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--fg-3);font-weight:500;margin:0 0 8px}
+.notes ul{margin:0;padding-left:18px}
+.notes li{margin-bottom:6px}
+.notes strong{color:var(--fg-1);font-weight:600}
+
+/* ---------- AppShell ---------- */
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100%}
+.sidebar{background:#fff;border-right:1px solid var(--border);padding:12px}
+.brand{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;margin-bottom:16px;font-weight:600;letter-spacing:-.015em}
+.brand-mark{width:22px;height:22px;border-radius:6px;background:var(--gray-900);display:grid;place-items:center}
+.brand-mark span{width:8px;height:8px;border-radius:2px;background:var(--accent)}
+.nav-label{font:500 11px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3);padding:0 8px;margin:8px 0 6px}
+.nav a{display:flex;align-items:center;gap:10px;height:34px;padding:0 8px;border-radius:6px;color:var(--fg-2);font:500 13px/1 var(--sans)}
+.nav a.on{background:var(--gray-50);color:var(--fg-1)}
+.nav a.on .i{color:var(--accent)}
+.nav .cnt{margin-left:auto;font:500 11px/1 var(--sans);background:var(--accent-fill);color:var(--fg-on-accent);border-radius:999px;padding:3px 6px}
+.main{min-width:0}
+.topbar{height:56px;border-bottom:1px solid var(--border);background:rgba(255,255,255,.88);display:flex;align-items:center;padding:0 24px;gap:8px;color:var(--fg-3);font-size:13px}
+.topbar b{color:var(--fg-1);font-weight:500}
+.page{padding:24px}
+
+/* ---------- PageHeader + Tabs ---------- */
+.ph{margin-bottom:20px}
+.ph-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.ph-row{display:flex;align-items:center;gap:10px}
+.ph h1{font-size:24px;line-height:1.25;font-weight:600;letter-spacing:-.015em;margin:0}
+.ph p{margin:4px 0 0;color:var(--fg-2);font-size:14px}
+.tabs{display:flex;gap:20px;border-bottom:1px solid var(--border);margin-top:16px}
+.tabs a{font:500 13px/1 var(--sans);color:var(--fg-2);padding:10px 0 12px;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs a.on{color:var(--fg-1);border-bottom-color:var(--accent)}
+
+/* ---------- Controls ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:6px;font:500 13px/1 var(--sans);border:1px solid transparent;white-space:nowrap;cursor:default;color:var(--fg-1);background:transparent}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}
+.btn.primary{background:var(--primary);color:var(--primary-fg)}
+.btn.secondary{background:#fff;border-color:var(--border-strong);box-shadow:var(--shadow-1)}
+.btn.ghost{color:var(--fg-2)}
+.btn.ghost.hov{background:var(--control-hover);color:var(--fg-1)}
+.btn.focus{box-shadow:var(--focus-ring);border-color:var(--accent)}
+.icon-btn{width:28px;height:28px;border-radius:6px;display:inline-grid;place-items:center;color:var(--fg-2)}
+.link{color:var(--fg-1);font-weight:500;text-decoration:underline;text-decoration-color:var(--border-strong);text-underline-offset:3px}
+.badge{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:4px;font:500 12px/1 var(--sans);border:1px solid;white-space:nowrap}
+.badge.info{background:var(--info-subtle);color:var(--info-fg);border-color:var(--info-border)}
+.badge.warning{background:var(--warning-subtle);color:var(--warning-fg);border-color:var(--warning-border)}
+.badge.accent{background:var(--accent-subtle);color:var(--accent-subtle-fg);border-color:var(--ember-100)}
+.badge.neutral{background:var(--neutral-subtle);color:var(--neutral-fg);border-color:var(--neutral-border)}
+.badge.success{background:var(--success-subtle);color:var(--success-fg);border-color:var(--success-border)}
+.badge.danger{background:var(--danger-subtle);color:var(--danger-fg);border-color:var(--danger-border)}
+.badge .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.seg{display:inline-flex;gap:2px;height:28px;border:1px solid var(--border);background:var(--surface-sunken);border-radius:6px;padding:2px}
+.seg span{display:inline-flex;align-items:center;padding:0 10px;border-radius:4px;font:500 12px/1 var(--sans);color:var(--fg-2)}
+.seg span.on{background:var(--surface);color:var(--fg-1);box-shadow:var(--shadow-1),0 0 0 1px var(--border)}
+.select{height:28px;border:1px solid var(--border-control);border-radius:6px;background:#fff;box-shadow:var(--shadow-1);padding:0 8px 0 10px;display:inline-flex;align-items:center;gap:24px;font-size:13px}
+
+/* ---------- Card, DataTable, DescriptionList ---------- */
+.card{background:#fff;border:1px solid var(--border);border-radius:8px;min-width:0}
+.card-h{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 20px 0}
+.card-h.div{padding:14px 16px;border-bottom:1px solid var(--border)}
+.card-h h3{font:600 14px/1.4 var(--sans);margin:0}
+.card-h .sub{font-size:13px;line-height:1.45;color:var(--fg-3);margin-top:2px}
+.card-h .acts{display:flex;gap:6px;align-items:center;margin:-4px -4px 0 0}
+.card-b{padding:14px 20px 20px}
+.card-f{border-top:1px solid var(--border);padding:12px 20px;font-size:13px;color:var(--fg-2)}
+.dt{width:100%;border-collapse:collapse;table-layout:auto}
+.dt th{background:var(--surface-sunken);font:500 12px/1.3 var(--sans);color:var(--fg-2);text-align:left;padding:10px 16px;border-bottom:1px solid var(--border);white-space:nowrap}
+.dt td{padding:0 16px;height:44px;border-bottom:1px solid var(--border-subtle);vertical-align:middle;white-space:nowrap}
+.dt tr:last-child td{border-bottom:0}
+.dt td.muted{color:var(--fg-2)}
+.dt td.mono{font-family:var(--mono);font-size:13px}
+.dt tr.hov td{background:var(--surface-hover)}
+.dl{display:grid;grid-template-columns:88px minmax(0,1fr);row-gap:10px;column-gap:12px;font-size:14px}
+.dl .k{color:var(--fg-2);font-size:13px;line-height:22px}
+.dl .v{min-width:0;line-height:22px}
+.stack{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+
+/* ---------- Feedback ---------- */
+.alert{display:flex;gap:10px;border:1px solid;border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.45;align-items:flex-start}
+.alert .t{font-weight:600;margin-bottom:2px}
+.alert .body{color:var(--fg-1);flex:1;min-width:0}
+.alert .acts{display:flex;gap:6px;flex:none}
+.alert.warning{background:var(--warning-subtle);border-color:var(--warning-border);color:var(--warning-fg)}
+.alert.danger{background:var(--danger-subtle);border-color:var(--danger-border);color:var(--danger-fg)}
+.alert .i{margin-top:1px}
+.meter{display:flex;flex-direction:column;gap:5px;padding-top:4px}
+.meter .bar{height:6px;border-radius:999px;background:var(--chart-track);overflow:hidden}
+.meter .bar span{display:block;height:100%;background:var(--fg-2);border-radius:999px}
+.meter .txt{font-size:12px;color:var(--fg-3);line-height:1.3}
+.progress{height:6px;border-radius:999px;background:var(--chart-track);overflow:hidden;position:relative}
+.progress span{position:absolute;top:0;bottom:0;left:22%;width:34%;background:var(--info);border-radius:999px}
+.spin{width:20px;height:20px;color:var(--fg-3)}
+
+/* ---------- Floating: tooltip, dialog ---------- */
+.tip{position:absolute;z-index:20;background:var(--surface-inverse);color:var(--fg-inverse);border-radius:4px;padding:8px 10px;font-size:12px;line-height:1.5;box-shadow:var(--shadow-3);width:max-content;max-width:280px;pointer-events:none}
+.tip b{font-weight:600;display:block}
+.tip .l{display:block;opacity:.86}
+.tip::before{content:"";position:absolute;left:12px;top:-4px;width:8px;height:8px;background:var(--surface-inverse);transform:rotate(45deg)}
+.overlay{position:absolute;inset:0;background:var(--overlay);display:flex;align-items:flex-start;justify-content:center;padding:72px 32px 32px;z-index:10}
+.dialog{background:#fff;border-radius:12px;box-shadow:var(--shadow-3);width:600px;max-width:100%}
+.dialog-h{display:flex;align-items:flex-start;gap:12px;padding:20px 20px 0}
+.dialog-h h4{font:600 16px/1.4 var(--sans);margin:0}
+.dialog-h p{margin:4px 0 0;color:var(--fg-2);font-size:14px}
+.dialog-b{padding:16px 20px 0;display:flex;flex-direction:column;gap:16px}
+.dialog-f{margin-top:20px;padding:16px 20px;border-top:1px solid var(--border);background:var(--surface-sunken);display:flex;justify-content:flex-end;gap:8px;border-radius:0 0 12px 12px}
+.dlist{display:grid;grid-template-columns:120px minmax(0,1fr);border-top:1px solid var(--border-subtle)}
+.dlist > div{padding:9px 0;border-bottom:1px solid var(--border-subtle);font-size:14px;line-height:22px}
+.dlist .k{color:var(--fg-2);font-size:13px}
+.dlist .v.mono{font-size:13px}
+.detail-lab{font:500 13px/1.3 var(--sans);color:var(--fg-1);margin-bottom:6px}
+.detail{margin:0;background:var(--surface-sunken);border:1px solid var(--border);border-radius:6px;padding:12px 14px;font:400 13px/1.6 var(--mono);color:var(--fg-1);white-space:pre-wrap;word-break:break-word;max-height:300px;overflow:auto}
+
+/* ---------- Overview ---------- */
+.ov-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;align-items:start}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.sched{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.sched li{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.sched .j{font:500 13px/1.3 var(--sans);display:block}
+.sched .d{font-size:12px;color:var(--fg-3)}
+.sched .t{font-size:13px;color:var(--fg-2);white-space:nowrap}
+.run-stats{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--fg-2)}
+.run-stats b{color:var(--fg-1);font-weight:500}
+.h4{font:500 13px/1.3 var(--sans);color:var(--fg-2);margin:0}
+
+/* ---------- LaneTimeline (the proposed design-system component) ---------- */
+.tl{display:grid;grid-template-columns:120px minmax(0,1fr);font-size:12px}
+.tl.no-labels{grid-template-columns:minmax(0,1fr)}
+.tl-labels{display:flex;flex-direction:column}
+.tl-axis-sp{height:28px;border-bottom:1px solid var(--border)}
+.tl-lab{display:flex;align-items:flex-start;gap:8px;padding:9px 12px 0 0;border-bottom:1px solid var(--border-subtle);font:500 13px/18px var(--sans);color:var(--fg-1);min-width:0}
+.tl-lab a{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl-lab .sw{width:8px;height:8px;border-radius:2px;background:var(--lane);flex:none;margin-top:5px}
+.h1{height:36px}.h2{height:62px}
+.tl-plot{position:relative;min-width:0}
+.tl-axis{position:relative;height:28px;border-bottom:1px solid var(--border)}
+.tk{position:absolute;bottom:0;height:28px;padding:5px 0 0 5px;border-left:1px solid var(--border);font:400 11px/1.2 var(--sans);color:var(--chart-axis);white-space:nowrap}
+.tk.mid{border-left-color:var(--border-strong);color:var(--fg-1);font-weight:500}
+.tk.today{color:var(--fg-1);font-weight:600}
+.tk.hide-label{color:transparent}
+.now-pill{position:absolute;top:4px;transform:translateX(-50%);background:var(--accent-fill);color:var(--fg-on-accent);font:500 11px/1 var(--mono);padding:4px 6px;border-radius:4px;z-index:4;white-space:nowrap}
+.tl-body{position:relative}
+.tl-past{position:absolute;left:0;top:0;bottom:0;background:var(--surface-sunken)}
+.tl-minor{position:absolute;top:0;bottom:0;right:0;background-image:linear-gradient(to right,var(--chart-grid) 0 1px,transparent 1px);background-repeat:repeat-x}
+.gl{position:absolute;top:0;bottom:0;width:1px;background:var(--border)}
+.gl.mid{background:var(--border-strong)}
+.tl-now{position:absolute;top:-1px;bottom:0;width:2px;margin-left:-1px;background:var(--accent);z-index:3;pointer-events:none}
+.tl-lane{position:relative;border-bottom:1px solid var(--border-subtle);z-index:2}
+.blk{position:absolute;top:6px;height:24px;min-width:6px;border-radius:4px;border:1px solid;display:flex;align-items:center;overflow:hidden}
+.blk.r2{top:32px}
+.blk span{display:block;padding:0 6px;font:500 12px/1 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.blk.plan{background:color-mix(in srgb,var(--lane) 12%,var(--surface));border:1px dashed var(--lane);color:var(--fg-1)}
+.blk.ok{background:var(--success-subtle);border-color:var(--success);color:var(--success-fg)}
+.blk.fail{background:var(--danger-subtle);border-color:var(--danger);color:var(--danger-fg)}
+.blk.warn{background:var(--warning-subtle);border-color:var(--warning);color:var(--warning-fg)}
+.blk.run{border-color:var(--info);color:var(--info-fg);background:repeating-linear-gradient(135deg,var(--info-subtle) 0 4px,color-mix(in srgb,var(--info) 20%,var(--info-subtle)) 4px 8px);border-right:0;border-radius:4px 0 0 4px}
+.blk.cut-l{border-left-style:none;border-radius:0 4px 4px 0}
+.blk.cut-r{border-right-style:none;border-radius:4px 0 0 4px}
+.blk.hov{outline:2px solid var(--fg-1);outline-offset:1px;z-index:5}
+.blk.focus{box-shadow:var(--focus-ring);outline:1px solid var(--accent);z-index:5}
+.mk{position:absolute;top:8px;height:20px;width:2px;margin-left:-1px;background:var(--lane);border-radius:1px}
+.mk::before{content:"";position:absolute;top:-4px;left:-3px;width:6px;height:6px;border:1.5px solid var(--lane);background:var(--surface);transform:rotate(45deg)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:12px;color:var(--fg-2)}
+.legend span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;border:1px solid}
+.legend i.plan{border:1px dashed var(--fg-3);background:var(--surface-sunken)}
+.legend i.ok{background:var(--success-subtle);border-color:var(--success)}
+.legend i.fail{background:var(--danger-subtle);border-color:var(--danger)}
+.legend i.warn{background:var(--warning-subtle);border-color:var(--warning)}
+.legend i.run{border-color:var(--info);background:repeating-linear-gradient(135deg,var(--info-subtle) 0 2px,color-mix(in srgb,var(--info) 25%,var(--info-subtle)) 2px 4px)}
+.legend i.mk{position:relative;width:2px;height:12px;border:0;background:var(--fg-3);margin:0 4px}
+.legend i.mk::before{content:"";position:absolute;top:-3px;left:-2px;width:4px;height:4px;border:1.5px solid var(--fg-3);background:var(--surface);transform:rotate(45deg)}
+.legend .now{display:inline-block;width:2px;height:12px;background:var(--accent);border:0;border-radius:1px;margin:0 4px}
+.state-box{min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;color:var(--fg-2);font-size:14px}
+.scroll-x{overflow:hidden;position:relative}
+.scroll-x .tl{width:600px}
+.scroll-fade{position:absolute;top:0;bottom:0;right:0;width:32px;background:linear-gradient(to right,transparent,var(--surface));z-index:6}
+.scrollbar{height:4px;border-radius:999px;background:var(--chart-track);margin-top:10px;position:relative}
+.scrollbar span{position:absolute;left:18%;width:52%;top:0;bottom:0;background:var(--gray-300);border-radius:999px}
+
+/* ---------- Audit ---------- */
+.detail-cell{display:flex;align-items:center;gap:8px;width:340px;max-width:340px}
+.detail-cell .txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg-2)}
+
+/* ---------- Spec section ---------- */
+.spec{margin-top:72px;background:#fff;border:1px solid var(--border);border-radius:12px;padding:32px 36px}
+.spec h2{font-size:20px;margin:0 0 6px;letter-spacing:-.01em}
+.spec h3{font-size:15px;margin:28px 0 8px}
+.spec p,.spec li{color:var(--fg-2);font-size:14px;max-width:900px}
+.spec ul{padding-left:20px;margin:6px 0}
+.spec li{margin-bottom:4px}
+.spec pre{background:var(--surface-sunken);border:1px solid var(--border);border-radius:8px;padding:14px 16px;font:400 12.5px/1.6 var(--mono);overflow:auto;margin:8px 0}
+.spec table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0}
+.spec th{text-align:left;font-weight:500;color:var(--fg-2);background:var(--surface-sunken);padding:8px 12px;border-bottom:1px solid var(--border)}
+.spec td{padding:8px 12px;border-bottom:1px solid var(--border-subtle);vertical-align:top}
+.spec td .blk,.spec td .mk{position:relative;top:auto;display:inline-flex;width:44px;height:18px}
+.spec td .mk{display:inline-block;width:2px;height:16px;margin:2px 20px 0}
+</style>
+</head>
+<body>
+
+<!-- Lucide icons (stroke 1.75), inlined so the file loads nothing from outside. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-dash" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+    <symbol id="i-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+    <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></symbol>
+    <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-chev-d" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+    <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+  </defs>
+</svg>
+
+<div class="doc">
+  <header class="doc-head">
+    <div class="over">NotLost · Design · Improvements #2</div>
+    <h1>Schedule timeline, disks beside the Overview, audit details in a dialog</h1>
+    <p>Three changes in one Task. <strong>Schedule</strong> is a new card: one lane per disk on a time axis, with past runs at their real length and scheduled runs as long as their job's last run. It shows on the Overview, on Sync jobs and on Disk › Sync jobs. The <strong>Overview</strong> lists the disks in its right column, under Next scheduled runs. In the <strong>Audit log</strong>, each Detail is one cut-off line, and <strong>Show details</strong> opens the whole entry in a dialog.</p>
+    <p>The example host runs in <code>Europe/Warsaw</code>, and it is <strong>Monday 7 Dec 2026, 14:30</strong>. There are three disks: <em>External backup</em> (Photos daily at 02:00, Documents daily at 20:00, Home backups Mon and Thu at 03:30), <em>Archive</em> (Mail archive daily at 23:00, Music library Sat at 04:00) and <em>Offsite</em> (Scans daily at 14:00 and running now, plus Laptop Mon and Thu at 18:30 and VM images Sun at 01:00, which have never run). Every screen uses <code>@notlost/design-system</code> only: Card, SegmentedControl, Tooltip, Dialog, DescriptionList, DataTable, Badge, Alert and Button, plus one new component, <code>LaneTimeline</code>.</p>
+    <nav class="doc-toc">
+      <a href="#f1">1 · Overview</a><a href="#f2">2 · Sync jobs, Week</a><a href="#f3">3 · Disk › Sync jobs</a><a href="#f4">4 · Timeline states</a><a href="#f5">5 · Narrow screen</a><a href="#f6">6 · Audit log</a><a href="#f7">7 · Audit entry dialog</a><a href="#spec">Spec for the Developer</a>
+    </nav>
+  </header>
+
+  <!-- ===================================================== 1 -->
+  <section class="frame" id="f1">
+    <div class="frame-head"><span class="n">01</span><h2>Overview: Schedule under Running now, disks in the right column</h2></div>
+    <div class="frame-body wide">
+      <div class="screen">
+        <div class="app">
+          <aside class="sidebar">
+            <div class="brand"><span class="brand-mark"><span></span></span>NotLost</div>
+            <div class="nav-label">Backup</div>
+            <nav class="nav">
+              <a class="on"><svg class="i"><use href="#i-dash"/></svg>Overview</a>
+              <a><svg class="i"><use href="#i-drive"/></svg>Disks</a>
+              <a><svg class="i"><use href="#i-refresh"/></svg>Sync jobs</a>
+              <a><svg class="i"><use href="#i-activity"/></svg>Run history<span class="cnt">2</span></a>
+              <a><svg class="i"><use href="#i-scroll"/></svg>Audit log</a>
+            </nav>
+          </aside>
+          <div class="main">
+            <div class="topbar"><b>Overview</b></div>
+            <div class="page">
+              <div class="ph">
+                <div class="ph-top">
+                  <div><h1>Overview</h1><p>What needs your attention across your disks.</p></div>
+                  <button class="btn primary">Add disk</button>
+                </div>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:24px">
+                <div class="alert danger"><svg class="i"><use href="#i-circle-x"/></svg><div class="body"><div class="t" style="color:var(--danger-fg)">Music library failed</div>The copy failed. The log says why. <a class="link">Open run</a></div><div class="acts"><button class="btn secondary sm">Mark seen</button><button class="btn secondary sm">Run again</button></div></div>
+                <div class="alert warning"><svg class="i"><use href="#i-alert"/></svg><div class="body"><div class="t" style="color:var(--warning-fg)">Home backups succeeded with a warning</div>Some files vanished from the share while they were copied. <a class="link">Open run</a></div><div class="acts"><button class="btn secondary sm">Mark seen</button></div></div>
+              </div>
+
+              <div class="ov-grid">
+                <!-- Left column: Running now, then Schedule -->
+                <div class="col">
+                  <div class="card">
+                    <div class="card-h"><div><h3>Running now</h3></div></div>
+                    <div class="card-b">
+                      <div style="display:flex;flex-direction:column;gap:12px">
+                        <h3 style="margin:0;font:500 13px/1.3 var(--sans)"><a>Offsite</a></h3>
+                        <span style="display:inline-flex;align-items:center;gap:8px"><a style="font:500 13px/1.3 var(--sans)">Scans</a><span class="badge info"><span class="dot"></span>Running</span></span>
+                        <div class="progress"><span></span></div>
+                        <div class="run-stats"><span><b>1,204</b> files copied</span><span><b>3.2 GB</b></span><span><b>0</b> deleted</span><span><b>18.4 MB/s</b></span><span>30 min so far</span></div>
+                        <div><h4 class="h4">Next in queue</h4><div class="cap faint" style="margin-top:4px">Nothing else is queued.</div></div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Schedule, Day -->
+                  <div class="card">
+                    <div class="card-h">
+                      <div><h3>Schedule</h3><div class="sub">Times in Europe/Warsaw</div></div>
+                      <div class="acts"><div class="seg" role="radiogroup" aria-label="Window"><span class="on">Day</span><span>Week</span></div></div>
+                    </div>
+                    <div class="card-b">
+                      <div class="tl">
+                        <div class="tl-labels">
+                          <div class="tl-axis-sp"></div>
+                          <div class="tl-lab h1" style="--lane:var(--chart-1)"><span class="sw"></span><a>External backup</a></div>
+                          <div class="tl-lab h1" style="--lane:var(--chart-2)"><span class="sw"></span><a>Archive</a></div>
+                          <div class="tl-lab h1" style="--lane:var(--chart-3)"><span class="sw"></span><a>Offsite</a></div>
+                        </div>
+                        <div class="tl-plot">
+                          <div class="tl-axis">
+                            <span class="tk" style="left:2.083%">03:00</span>
+                            <span class="tk" style="left:14.583%">06:00</span>
+                            <span class="tk" style="left:27.083%">09:00</span>
+                            <span class="tk" style="left:39.583%">12:00</span>
+                            <span class="tk hide-label" style="left:52.083%">15:00</span>
+                            <span class="tk" style="left:64.583%">18:00</span>
+                            <span class="tk" style="left:77.083%">21:00</span>
+                            <span class="tk mid" style="left:89.583%">Tue 8</span>
+                            <span class="now-pill" style="left:50%">14:30</span>
+                          </div>
+                          <div class="tl-body">
+                            <div class="tl-past" style="width:50%"></div>
+                            <div class="tl-minor" style="left:2.083%;background-size:4.25532% 100%"></div>
+                            <div class="gl" style="left:14.583%"></div><div class="gl" style="left:27.083%"></div><div class="gl" style="left:39.583%"></div><div class="gl" style="left:52.083%"></div><div class="gl" style="left:64.583%"></div><div class="gl" style="left:77.083%"></div><div class="gl mid" style="left:89.583%"></div>
+                            <!-- External backup -->
+                            <div class="tl-lane h1" style="--lane:var(--chart-1)">
+                              <a class="blk ok cut-l" style="left:0;width:4.93%" aria-label="Photos, succeeded, 02:00 to 03:41"></a>
+                              <a class="blk warn" style="left:4.98%;width:15.37%"><span>Home backups</span></a>
+                              <a class="blk plan" style="left:72.917%;width:1.736%"></a>
+                              <a class="blk plan cut-r" style="left:97.917%;width:2.083%"></a>
+                            </div>
+                            <!-- Archive -->
+                            <div class="tl-lane h1" style="--lane:var(--chart-2);z-index:6">
+                              <a class="blk fail hov" style="left:22.917%;width:3.264%"></a>
+                              <a class="blk plan" style="left:85.417%;width:0.833%"></a>
+                              <div class="tip" style="left:calc(22.917% - 4px);top:38px"><b>Music library</b><span class="l">7 Dec 2026, 08:00 – 08:47</span><span class="l">Failed · 47 min</span></div>
+                            </div>
+                            <!-- Offsite -->
+                            <div class="tl-lane h1" style="--lane:var(--chart-3)">
+                              <a class="blk run" style="left:47.917%;width:2.083%"></a>
+                              <a class="mk" style="left:66.667%" aria-label="Laptop, scheduled 18:30, never ran"></a>
+                            </div>
+                            <div class="tl-now" style="left:50%"></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="card-f">
+                      <div class="legend"><span><i class="plan"></i>Scheduled</span><span><i class="mk"></i>Never ran</span><span><i class="ok"></i>Succeeded</span><span><i class="fail"></i>Failed</span><span><i class="warn"></i>Skipped or warning</span><span><i class="run"></i>Running</span></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Right column: Next scheduled runs, then one card per disk -->
+                <div class="col">
+                  <div class="card">
+                    <div class="card-h"><div><h3>Next scheduled runs</h3></div></div>
+                    <div class="card-b">
+                      <ol class="sched">
+                        <li><span><a class="j">Laptop</a><a class="d">Offsite</a></span><span class="t">7 Dec 2026, 18:30</span></li>
+                        <li><span><a class="j">Documents</a><a class="d">External backup</a></span><span class="t">7 Dec 2026, 20:00</span></li>
+                        <li><span><a class="j">Mail archive</a><a class="d">Archive</a></span><span class="t">7 Dec 2026, 23:00</span></li>
+                        <li><span><a class="j">Photos</a><a class="d">External backup</a></span><span class="t">8 Dec 2026, 02:00</span></li>
+                        <li><span><a class="j">Scans</a><a class="d">Offsite</a></span><span class="t">8 Dec 2026, 14:00</span></li>
+                      </ol>
+                    </div>
+                  </div>
+
+                  <section aria-label="Disks" class="col">
+                    <div class="card">
+                      <div class="card-h"><div><h3><a>External backup</a></h3></div><div class="acts"><span class="badge neutral"><span class="dot"></span>Asleep</span></div></div>
+                      <div class="card-b">
+                        <div class="dl">
+                          <span class="k">Space</span><span class="v"><span class="meter"><span class="bar"><span style="width:68%"></span></span><span class="txt">7.4 TB of 10.9 TB</span></span></span>
+                          <span class="k">Queue</span><span class="v">Empty</span>
+                          <span class="k">Last run</span><span class="v"><span class="stack"><span class="badge warning"><span class="dot"></span>Succeeded</span><a class="cap faint">7 Dec 2026, 07:23</a></span></span>
+                          <span class="k">Next run</span><span class="v muted">7 Dec 2026, 20:00</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="card">
+                      <div class="card-h"><div><h3><a>Archive</a></h3></div><div class="acts"><span class="badge neutral"><span class="dot"></span>Asleep</span></div></div>
+                      <div class="card-b">
+                        <div class="dl">
+                          <span class="k">Space</span><span class="v"><span class="meter"><span class="bar"><span style="width:58%"></span></span><span class="txt">2.1 TB of 3.6 TB</span></span></span>
+                          <span class="k">Queue</span><span class="v">Empty</span>
+                          <span class="k">Last run</span><span class="v"><span class="stack"><span style="display:inline-flex;gap:4px"><span class="badge danger"><span class="dot"></span>Failed</span><span class="badge accent">New</span></span><a class="cap faint">7 Dec 2026, 08:47</a></span></span>
+                          <span class="k">Next run</span><span class="v muted">7 Dec 2026, 23:00</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="card">
+                      <div class="card-h"><div><h3><a>Offsite</a></h3></div><div class="acts"><span class="badge success"><span class="dot"></span>Awake</span></div></div>
+                      <div class="card-b">
+                        <div class="dl">
+                          <span class="k">Space</span><span class="v"><span class="meter"><span class="bar"><span style="width:27%"></span></span><span class="txt">1.2 TB of 4.5 TB</span></span></span>
+                          <span class="k">Queue</span><span class="v"><span class="badge info"><span class="dot"></span>Running</span></span>
+                          <span class="k">Last run</span><span class="v"><span class="stack"><span class="badge success"><span class="dot"></span>Succeeded</span><a class="cap faint">6 Dec 2026, 14:08</a></span></span>
+                          <span class="k">Next run</span><span class="v muted">7 Dec 2026, 18:30</span>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <div>
+          <h3>Layout</h3>
+          <ul>
+            <li>The 2:1 grid stays. <strong>Left:</strong> Running now, then Schedule. <strong>Right:</strong> Next scheduled runs, then <strong>one card per disk in one column</strong>, as today's cards are. The full-width disk grid under the columns is gone.</li>
+            <li>Below <code>lg</code> everything stacks in this order: notices, Running now, Schedule, Next scheduled runs, disks (frame 5).</li>
+            <li>With many disks the right column ends up longer than the left. That's fine: the disks are the "every disk at a glance" part and read top to bottom.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Schedule, Day</h3>
+          <ul>
+            <li>The window runs from <strong>12 h before to 12 h after now</strong>. Gridlines fall on every hour, and a label every 3 h. Midnight gets a stronger line labelled with the day ("Tue 8").</li>
+            <li>The <strong>now line</strong> is a 2px accent line, with the time in a small accent-fill tag on the axis. An axis label the tag would cover (15:00 here) is hidden, but its gridline stays.</li>
+            <li>The past half has the sunken background, so what happened and what is planned read apart at a glance.</li>
+            <li>The Overview opens on <strong>Day</strong>.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Blocks</h3>
+          <ul>
+            <li><strong>Past runs</strong> are solid-bordered blocks from start to end, toned like the run's Status badge. Home backups succeeded with a warning, so it is amber.</li>
+            <li><strong>Scheduled runs</strong> are dashed blocks in the disk's colour, as long as the job's last run. Photos tomorrow runs past the window, so its right edge is cut square.</li>
+            <li><strong>Laptop has never run</strong>, so it is a pin: a thin line with a small diamond on top.</li>
+            <li>A label appears only when the job name fits (Home backups). Otherwise the Tooltip (shown on Music library) names the job.</li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 2 -->
+  <section class="frame" id="f2">
+    <div class="frame-head"><span class="n">02</span><h2>Sync jobs: Schedule above the table, Week, hovering a scheduled run</h2></div>
+    <div class="frame-body wide">
+      <div class="screen">
+        <div class="app">
+          <aside class="sidebar">
+            <div class="brand"><span class="brand-mark"><span></span></span>NotLost</div>
+            <div class="nav-label">Backup</div>
+            <nav class="nav">
+              <a><svg class="i"><use href="#i-dash"/></svg>Overview</a>
+              <a><svg class="i"><use href="#i-drive"/></svg>Disks</a>
+              <a class="on"><svg class="i"><use href="#i-refresh"/></svg>Sync jobs</a>
+              <a><svg class="i"><use href="#i-activity"/></svg>Run history<span class="cnt">2</span></a>
+              <a><svg class="i"><use href="#i-scroll"/></svg>Audit log</a>
+            </nav>
+          </aside>
+          <div class="main">
+            <div class="topbar"><b>Sync jobs</b></div>
+            <div class="page">
+              <div class="ph">
+                <div class="ph-top">
+                  <div><h1>Sync jobs</h1><p>What is copied to your disks, and when.</p></div>
+                  <button class="btn primary">New sync job</button>
+                </div>
+              </div>
+
+              <div class="card" style="margin-bottom:16px">
+                <div class="card-h">
+                  <div><h3>Schedule</h3><div class="sub">Times in Europe/Warsaw</div></div>
+                  <div class="acts"><div class="seg" role="radiogroup" aria-label="Window"><span>Day</span><span class="on">Week</span></div></div>
+                </div>
+                <div class="card-b">
+                  <div class="tl">
+                    <div class="tl-labels">
+                      <div class="tl-axis-sp"></div>
+                      <div class="tl-lab h2" style="--lane:var(--chart-1)"><span class="sw"></span><a>External backup</a></div>
+                      <div class="tl-lab h1" style="--lane:var(--chart-2)"><span class="sw"></span><a>Archive</a></div>
+                      <div class="tl-lab h1" style="--lane:var(--chart-3)"><span class="sw"></span><a>Offsite</a></div>
+                    </div>
+                    <div class="tl-plot">
+                      <div class="tl-axis">
+                        <span class="tk mid today" style="left:5.655%">Mon 7</span>
+                        <span class="tk mid" style="left:19.940%">Tue 8</span>
+                        <span class="tk mid" style="left:34.226%">Wed 9</span>
+                        <span class="tk mid" style="left:48.512%">Thu 10</span>
+                        <span class="tk mid" style="left:62.798%">Fri 11</span>
+                        <span class="tk mid" style="left:77.083%">Sat 12</span>
+                        <span class="tk mid" style="left:91.369%">Sun 13</span>
+                        <span class="now-pill" style="left:14.286%">14:30</span>
+                      </div>
+                      <div class="tl-body">
+                        <div class="tl-past" style="width:14.286%"></div>
+                        <div class="tl-minor" style="left:12.798%;background-size:16.3823% 100%"></div>
+                        <div class="gl mid" style="left:5.655%"></div><div class="gl mid" style="left:19.940%"></div><div class="gl mid" style="left:34.226%"></div><div class="gl mid" style="left:48.512%"></div><div class="gl mid" style="left:62.798%"></div><div class="gl mid" style="left:77.083%"></div><div class="gl mid" style="left:91.369%"></div>
+                        <!-- External backup: two sub-rows (Thu Photos and Home backups overlap) -->
+                        <div class="tl-lane h2" style="--lane:var(--chart-1);z-index:6">
+                          <a class="blk ok" style="left:3.274%;width:.258%"></a>
+                          <a class="blk ok" style="left:6.845%;width:1.002%"></a>
+                          <a class="blk warn" style="left:7.900%;width:2.150%"></a>
+                          <a class="blk plan" style="left:17.560%;width:.248%"></a>
+                          <a class="blk plan" style="left:21.131%;width:1.002%"></a>
+                          <a class="blk plan" style="left:31.845%;width:.248%"></a>
+                          <a class="blk plan" style="left:35.417%;width:1.002%"></a>
+                          <a class="blk plan" style="left:46.131%;width:.248%"></a>
+                          <a class="blk plan" style="left:49.702%;width:1.002%"></a>
+                          <a class="blk plan r2 hov" style="left:50.595%;width:2.202%"></a>
+                          <a class="blk plan" style="left:60.417%;width:.248%"></a>
+                          <a class="blk plan" style="left:63.988%;width:1.002%"></a>
+                          <a class="blk plan" style="left:74.702%;width:.248%"></a>
+                          <a class="blk plan" style="left:78.274%;width:1.002%"></a>
+                          <a class="blk plan" style="left:88.988%;width:.248%"></a>
+                          <a class="blk plan" style="left:92.560%;width:1.002%"></a>
+                          <div class="tip" style="left:calc(50.595% - 4px);top:64px"><b>Home backups</b><span class="l">10 Dec 2026, 03:30</span><span class="l">Mon, Thu at 03:30</span><span class="l">Last run took 3 h 42 min</span></div>
+                        </div>
+                        <!-- Archive -->
+                        <div class="tl-lane h1" style="--lane:var(--chart-2)">
+                          <a class="blk warn" style="left:5.060%;width:.119%"></a>
+                          <a class="blk fail" style="left:10.417%;width:.466%"></a>
+                          <a class="blk plan" style="left:19.345%;width:.119%"></a>
+                          <a class="blk plan" style="left:33.631%;width:.119%"></a>
+                          <a class="blk plan" style="left:47.917%;width:.119%"></a>
+                          <a class="blk plan" style="left:62.202%;width:.119%"></a>
+                          <a class="blk plan" style="left:76.488%;width:.119%"></a>
+                          <a class="blk plan" style="left:79.464%;width:2.430%"></a>
+                          <a class="blk plan" style="left:90.774%;width:.119%"></a>
+                        </div>
+                        <!-- Offsite -->
+                        <div class="tl-lane h1" style="--lane:var(--chart-3)">
+                          <a class="blk run" style="left:13.988%;width:.298%"></a>
+                          <a class="mk" style="left:16.667%"></a>
+                          <a class="blk plan" style="left:28.274%;width:.079%"></a>
+                          <a class="blk plan" style="left:42.560%;width:.079%"></a>
+                          <a class="blk plan" style="left:56.845%;width:.079%"></a>
+                          <a class="mk" style="left:59.524%"></a>
+                          <a class="blk plan" style="left:71.131%;width:.079%"></a>
+                          <a class="blk plan" style="left:85.417%;width:.079%"></a>
+                          <a class="mk" style="left:91.964%"></a>
+                          <a class="blk plan cut-r" style="right:0;width:6px"></a>
+                        </div>
+                        <div class="tl-now" style="left:14.286%"></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="card-f">
+                  <div class="legend"><span><i class="plan"></i>Scheduled, as long as its last run</span><span><i class="mk"></i>Never ran</span><span><i class="ok"></i>Succeeded</span><span><i class="fail"></i>Failed</span><span><i class="warn"></i>Skipped or warning</span><span><i class="run"></i>Running</span><span><i class="now"></i>Now</span></div>
+                </div>
+              </div>
+
+              <div class="card">
+                <table class="dt">
+                  <thead><tr><th>Job</th><th>Disk</th><th>Folder</th><th>Schedule</th><th>Last run</th><th>Next run</th><th>Status</th><th></th></tr></thead>
+                  <tbody>
+                    <tr><td><div class="stack"><a style="font:500 13px/1.3 var(--sans)">Photos</a><span class="cap faint mono" style="font-size:12px">//nas/photos</span></div></td><td><a>External backup</a></td><td class="mono">backups/photos</td><td class="muted">Daily at 02:00</td><td><span class="badge success"><span class="dot"></span>Succeeded</span></td><td class="muted">8 Dec 2026, 02:00</td><td><span class="badge success">Enabled</span></td><td style="text-align:right"><button class="btn secondary sm">Run now</button> <span class="icon-btn"><svg class="i"><use href="#i-more"/></svg></span></td></tr>
+                    <tr><td><div class="stack"><a style="font:500 13px/1.3 var(--sans)">Home backups</a><span class="cap faint mono" style="font-size:12px">//nas/home</span></div></td><td><a>External backup</a></td><td class="mono">backups/home</td><td class="muted">Mon, Thu at 03:30</td><td><span class="badge warning"><span class="dot"></span>Succeeded</span></td><td class="muted">10 Dec 2026, 03:30</td><td><span class="badge success">Enabled</span></td><td style="text-align:right"><button class="btn secondary sm">Run now</button> <span class="icon-btn"><svg class="i"><use href="#i-more"/></svg></span></td></tr>
+                    <tr><td><div class="stack"><a style="font:500 13px/1.3 var(--sans)">Scans</a><span class="cap faint mono" style="font-size:12px">//nas/scans</span></div></td><td><a>Offsite</a></td><td class="mono">scans</td><td class="muted">Daily at 14:00</td><td><span class="badge success"><span class="dot"></span>Succeeded</span></td><td class="muted">8 Dec 2026, 14:00</td><td><span style="display:inline-flex;gap:6px"><span class="badge success">Enabled</span><span class="badge info"><span class="dot"></span>Running</span></span></td><td style="text-align:right"><button class="btn secondary sm">Run now</button> <span class="icon-btn"><svg class="i"><use href="#i-more"/></svg></span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <div>
+          <h3>Week</h3>
+          <ul>
+            <li>The window runs from <strong>1 day before to 6 days after now</strong>. Each midnight in the host's time zone gets a labelled line, and noon a faint one. Today's label is bold.</li>
+            <li>Sync jobs and Disk › Sync jobs open on <strong>Week</strong>. The switch isn't remembered: each screen opens on its own default.</li>
+            <li>Most blocks are thin at this scale. Every block is at least <strong>6px wide</strong>, so it can still be hovered and clicked.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Overlaps</h3>
+          <ul>
+            <li>On Thursday, Home backups (03:30) starts before Photos (02:00, about 1 h 40 min) is expected to end. Where blocks would overlap, the lane <strong>grows a second row</strong>: each block goes in the first row where it fits. A lane with no overlaps keeps one row.</li>
+            <li>The overlap also tells the user that Home backups will wait in the disk's queue.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Hover and click</h3>
+          <ul>
+            <li>The <strong>Tooltip</strong> on a scheduled run shows the job, its time, its schedule (<code>describeSchedule</code>) and "Last run took …", or "Never ran yet". On a past run it shows the job, its start and end, and the outcome with its length.</li>
+            <li>A hovered block gets a 2px ink outline. Keyboard focus gets the standard focus ring and shows the same Tooltip.</li>
+            <li>Clicking a scheduled run opens the <strong>Job</strong>. Clicking a past run opens the <strong>Run</strong>.</li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 3 -->
+  <section class="frame" id="f3">
+    <div class="frame-head"><span class="n">03</span><h2>Disk › Sync jobs: one lane, that disk only</h2></div>
+    <div class="frame-body">
+      <div class="screen">
+        <div class="page">
+          <div class="ph">
+            <div class="ph-row"><h1>External backup</h1><span class="badge neutral"><span class="dot"></span>Asleep</span></div>
+            <p>WD Elements 12TB · Pool external-backup</p>
+            <nav class="tabs"><a>Overview</a><a class="on">Sync jobs</a><a>Snapshots</a><a>Files</a><a>Settings</a></nav>
+          </div>
+
+          <div class="card" style="margin-bottom:16px">
+            <div class="card-h">
+              <div><h3>Schedule</h3><div class="sub">Times in Europe/Warsaw</div></div>
+              <div class="acts"><div class="seg" role="radiogroup" aria-label="Window"><span>Day</span><span class="on">Week</span></div></div>
+            </div>
+            <div class="card-b">
+              <div class="tl no-labels" style="--lane:var(--chart-1)">
+                <div class="tl-plot">
+                  <div class="tl-axis">
+                    <span class="tk mid today" style="left:5.655%">Mon 7</span>
+                    <span class="tk mid" style="left:19.940%">Tue 8</span>
+                    <span class="tk mid" style="left:34.226%">Wed 9</span>
+                    <span class="tk mid" style="left:48.512%">Thu 10</span>
+                    <span class="tk mid" style="left:62.798%">Fri 11</span>
+                    <span class="tk mid" style="left:77.083%">Sat 12</span>
+                    <span class="tk mid" style="left:91.369%">Sun 13</span>
+                    <span class="now-pill" style="left:14.286%">14:30</span>
+                  </div>
+                  <div class="tl-body">
+                    <div class="tl-past" style="width:14.286%"></div>
+                    <div class="tl-minor" style="left:12.798%;background-size:16.3823% 100%"></div>
+                    <div class="gl mid" style="left:5.655%"></div><div class="gl mid" style="left:19.940%"></div><div class="gl mid" style="left:34.226%"></div><div class="gl mid" style="left:48.512%"></div><div class="gl mid" style="left:62.798%"></div><div class="gl mid" style="left:77.083%"></div><div class="gl mid" style="left:91.369%"></div>
+                    <div class="tl-lane h2" style="z-index:6">
+                      <a class="blk ok" style="left:3.274%;width:.258%"></a>
+                      <a class="blk ok" style="left:6.845%;width:1.002%"></a>
+                      <a class="blk warn focus" style="left:7.900%;width:2.150%"></a>
+                      <a class="blk plan" style="left:17.560%;width:.248%"></a>
+                      <a class="blk plan" style="left:21.131%;width:1.002%"></a>
+                      <a class="blk plan" style="left:31.845%;width:.248%"></a>
+                      <a class="blk plan" style="left:35.417%;width:1.002%"></a>
+                      <a class="blk plan" style="left:46.131%;width:.248%"></a>
+                      <a class="blk plan" style="left:49.702%;width:1.002%"></a>
+                      <a class="blk plan r2" style="left:50.595%;width:2.202%"></a>
+                      <a class="blk plan" style="left:60.417%;width:.248%"></a>
+                      <a class="blk plan" style="left:63.988%;width:1.002%"></a>
+                      <a class="blk plan" style="left:74.702%;width:.248%"></a>
+                      <a class="blk plan" style="left:78.274%;width:1.002%"></a>
+                      <a class="blk plan" style="left:88.988%;width:.248%"></a>
+                      <a class="blk plan" style="left:92.560%;width:1.002%"></a>
+                      <div class="tip" style="left:calc(7.9% - 4px);top:38px"><b>Home backups</b><span class="l">7 Dec 2026, 03:41 – 07:23</span><span class="l">Succeeded with a warning · 3 h 42 min</span></div>
+                    </div>
+                    <div class="tl-now" style="left:14.286%"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="card-f">
+              <div class="legend"><span><i class="plan" style="border-color:var(--chart-1)"></i>Scheduled, as long as its last run</span><span><i class="mk"></i>Never ran</span><span><i class="ok"></i>Succeeded</span><span><i class="fail"></i>Failed</span><span><i class="warn"></i>Skipped or warning</span><span><i class="run"></i>Running</span></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-h div">
+              <div><h3>Sync jobs</h3><div class="sub">They share the disk's queue and run one at a time.</div></div>
+              <button class="btn primary">New sync job</button>
+            </div>
+            <table class="dt">
+              <thead><tr><th>Job</th><th>Folder</th><th>Schedule</th><th>Last run</th><th>Next run</th><th>Status</th></tr></thead>
+              <tbody>
+                <tr><td><a style="font:500 13px/1.3 var(--sans)">Photos</a></td><td class="mono">backups/photos</td><td class="muted">Daily at 02:00</td><td><span class="badge success"><span class="dot"></span>Succeeded</span></td><td class="muted">8 Dec 2026, 02:00</td><td><span class="badge success">Enabled</span></td></tr>
+                <tr><td><a style="font:500 13px/1.3 var(--sans)">Documents</a></td><td class="mono">backups/docs</td><td class="muted">Daily at 20:00</td><td><span class="badge success"><span class="dot"></span>Succeeded</span></td><td class="muted">7 Dec 2026, 20:00</td><td><span class="badge success">Enabled</span></td></tr>
+                <tr><td><a style="font:500 13px/1.3 var(--sans)">Home backups</a></td><td class="mono">backups/home</td><td class="muted">Mon, Thu at 03:30</td><td><span class="badge warning"><span class="dot"></span>Succeeded</span></td><td class="muted">10 Dec 2026, 03:30</td><td><span class="badge success">Enabled</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>The same Schedule card, asked for with <code>diskId</code>, sits <strong>above</strong> the Sync jobs card. It shows only when the disk has jobs. With none, the page keeps today's empty state alone.</li>
+          <li>One lane, so the <strong>lane label column is left out</strong>: the page already names the disk. The blocks keep the disk's colour, the one it has on the Overview.</li>
+          <li>Here the Home backups run has keyboard focus, which shows the focus ring and the Tooltip. Its Tooltip reads "Succeeded with a warning", the same wording as the notice.</li>
+          <li>The card never wakes the disk: it reads only NotLost's own records.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 4 -->
+  <section class="frame" id="f4">
+    <div class="frame-head"><span class="n">04</span><h2>Timeline states: loading, error, empty</h2></div>
+    <div class="frame-body">
+      <div class="screen">
+        <div class="page" style="display:flex;flex-direction:column;gap:16px">
+          <div class="card">
+            <div class="card-h"><div><h3>Schedule</h3><div class="sub">Times in Europe/Warsaw</div></div><div class="acts"><div class="seg"><span class="on">Day</span><span>Week</span></div></div></div>
+            <div class="card-b"><div class="state-box"><svg class="i spin"><use href="#i-loader"/></svg>Loading the schedule…</div></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><div><h3>Schedule</h3><div class="sub">Times in Europe/Warsaw</div></div><div class="acts"><div class="seg"><span class="on">Day</span><span>Week</span></div></div></div>
+            <div class="card-b">
+              <div class="alert danger"><svg class="i"><use href="#i-circle-x"/></svg><div class="body"><div class="t" style="color:var(--danger-fg)">Couldn't load the schedule</div>The server didn't answer. Check that NotLost is running, then try again.</div><div class="acts"><button class="btn secondary sm">Try again</button></div></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h"><div><h3>Schedule</h3><div class="sub">Times in Europe/Warsaw</div></div><div class="acts"><div class="seg"><span class="on">Day</span><span>Week</span></div></div></div>
+            <div class="card-b"><div class="state-box"><span class="faint">No scheduled runs in this window. <a class="link">Sync jobs</a></span></div></div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>Every state stays <strong>inside the Schedule card</strong>, with its title and the Day / Week switch, so the rest of the page is unaffected. This matches Next scheduled runs.</li>
+          <li><strong>Loading</strong> keeps the chart's height (about 150px), so the page doesn't jump when the data arrives.</li>
+          <li><strong>Error:</strong> a danger Alert with the reason and <strong>Try again</strong>, which asks for this card only. A failed refetch keeps the chart it already has, as the other live cards do.</li>
+          <li><strong>Empty</strong> means no scheduled run and no past run in the window, for example when every job is disabled. The <strong>Sync jobs</strong> link shows only on the Overview: on Sync jobs and Disk › Sync jobs the table is right below.</li>
+          <li>Switching between Day and Week shows Loading only the first time. Each window is cached on its own.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 5 -->
+  <section class="frame" id="f5">
+    <div class="frame-head"><span class="n">05</span><h2>Narrow screen: the Overview stacks, the timeline scrolls sideways</h2></div>
+    <div class="frame-body">
+      <div style="display:flex;justify-content:center">
+        <div class="screen" style="width:390px">
+          <div class="topbar" style="padding:0 16px"><b>Overview</b></div>
+          <div class="page" style="padding:16px;display:flex;flex-direction:column;gap:16px">
+            <div class="ph" style="margin:0"><div class="ph-top"><div><h1>Overview</h1><p>What needs your attention across your disks.</p></div></div></div>
+            <div class="card">
+              <div class="card-h"><div><h3>Running now</h3></div></div>
+              <div class="card-b" style="display:flex;flex-direction:column;gap:10px">
+                <span style="display:inline-flex;align-items:center;gap:8px"><a style="font:500 13px/1.3 var(--sans)">Scans</a><span class="badge info"><span class="dot"></span>Running</span><span class="cap faint">Offsite</span></span>
+                <div class="progress"><span></span></div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-h"><div><h3>Schedule</h3><div class="sub">Times in Europe/Warsaw</div></div><div class="acts"><div class="seg"><span class="on">Day</span><span>Week</span></div></div></div>
+              <div class="card-b" style="padding:14px 16px 16px">
+                <div class="scroll-x">
+                  <div class="tl" style="grid-template-columns:92px minmax(0,1fr);transform:translateX(-120px);width:720px">
+                    <div class="tl-labels" style="position:relative;left:120px;background:var(--surface);z-index:7;box-shadow:1px 0 0 var(--border)">
+                      <div class="tl-axis-sp"></div>
+                      <div class="tl-lab h1" style="--lane:var(--chart-1)"><span class="sw"></span><a>External…</a></div>
+                      <div class="tl-lab h1" style="--lane:var(--chart-2)"><span class="sw"></span><a>Archive</a></div>
+                      <div class="tl-lab h1" style="--lane:var(--chart-3)"><span class="sw"></span><a>Offsite</a></div>
+                    </div>
+                    <div class="tl-plot">
+                      <div class="tl-axis">
+                        <span class="tk" style="left:2.083%">03:00</span><span class="tk" style="left:14.583%">06:00</span><span class="tk" style="left:27.083%">09:00</span><span class="tk" style="left:39.583%">12:00</span><span class="tk hide-label" style="left:52.083%">15:00</span><span class="tk" style="left:64.583%">18:00</span><span class="tk" style="left:77.083%">21:00</span><span class="tk mid" style="left:89.583%">Tue 8</span>
+                        <span class="now-pill" style="left:50%">14:30</span>
+                      </div>
+                      <div class="tl-body">
+                        <div class="tl-past" style="width:50%"></div>
+                        <div class="tl-minor" style="left:2.083%;background-size:4.25532% 100%"></div>
+                        <div class="gl" style="left:14.583%"></div><div class="gl" style="left:27.083%"></div><div class="gl" style="left:39.583%"></div><div class="gl" style="left:52.083%"></div><div class="gl" style="left:64.583%"></div><div class="gl" style="left:77.083%"></div><div class="gl mid" style="left:89.583%"></div>
+                        <div class="tl-lane h1" style="--lane:var(--chart-1)"><a class="blk warn" style="left:4.98%;width:15.37%"><span>Home backups</span></a><a class="blk plan" style="left:72.917%;width:1.736%"></a><a class="blk plan cut-r" style="left:97.917%;width:2.083%"></a></div>
+                        <div class="tl-lane h1" style="--lane:var(--chart-2)"><a class="blk fail" style="left:22.917%;width:3.264%"></a><a class="blk plan" style="left:85.417%;width:.833%"></a></div>
+                        <div class="tl-lane h1" style="--lane:var(--chart-3)"><a class="blk run" style="left:47.917%;width:2.083%"></a><a class="mk" style="left:66.667%"></a></div>
+                        <div class="tl-now" style="left:50%"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="scroll-fade"></div>
+                </div>
+                <div class="scrollbar"><span></span></div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-h"><div><h3>Next scheduled runs</h3></div></div>
+              <div class="card-b"><ol class="sched"><li><span><a class="j">Laptop</a><a class="d">Offsite</a></span><span class="t">7 Dec 2026, 18:30</span></li></ol></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>Below <code>lg</code> the Overview is one column: Running now, Schedule, Next scheduled runs, then the disk cards.</li>
+          <li>The chart keeps a <strong>minimum width of about 560px</strong> and scrolls sideways inside the card. The lane labels <strong>stay pinned on the left</strong> (narrower, cut with "…"), and a fade on the right edge shows there is more.</li>
+          <li>On first render the chart scrolls so <strong>now is in view</strong>.</li>
+          <li>On a desktop the chart fits its card and never scrolls.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 6 -->
+  <section class="frame" id="f6">
+    <div class="frame-head"><span class="n">06</span><h2>Audit log: Detail on one line, Show details in the row</h2></div>
+    <div class="frame-body wide">
+      <div class="screen">
+        <div class="app">
+          <aside class="sidebar">
+            <div class="brand"><span class="brand-mark"><span></span></span>NotLost</div>
+            <div class="nav-label">Backup</div>
+            <nav class="nav">
+              <a><svg class="i"><use href="#i-dash"/></svg>Overview</a>
+              <a><svg class="i"><use href="#i-drive"/></svg>Disks</a>
+              <a><svg class="i"><use href="#i-refresh"/></svg>Sync jobs</a>
+              <a><svg class="i"><use href="#i-activity"/></svg>Run history<span class="cnt">2</span></a>
+              <a class="on"><svg class="i"><use href="#i-scroll"/></svg>Audit log</a>
+            </nav>
+          </aside>
+          <div class="main">
+            <div class="topbar"><b>Audit log</b></div>
+            <div class="page">
+              <div class="ph">
+                <div class="ph-top">
+                  <div><h1>Audit log</h1><p>A record of the destructive actions taken, kept in UTC.</p></div>
+                  <span class="select">All disks <svg class="i sm faint"><use href="#i-chev-d"/></svg></span>
+                </div>
+              </div>
+              <div class="card">
+                <table class="dt">
+                  <thead><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Disk</th><th>Result</th><th>Detail</th></tr></thead>
+                  <tbody>
+                    <tr class="hov"><td class="mono">7 Dec 2026, 01:12:44</td><td>admin</td><td>Prune snapshots</td><td>External backup</td><td><span class="badge success"><span class="dot"></span>Succeeded</span></td><td><div class="detail-cell"><span class="txt">external-backup/backups@notlost-auto-20261130T020009Z: removed; external-backup/backups/photos@notlost-auto-20261130T020009Z: removed; external-backup/music@notlost-auto-20261130T020009Z: removed.</span><button class="btn ghost sm hov">Show details</button></div></td></tr>
+                    <tr><td class="mono">6 Dec 2026, 22:26:03</td><td>admin</td><td>Delete mirrored files</td><td>Archive</td><td><span class="badge success"><span class="dot"></span>Succeeded</span></td><td><div class="detail-cell"><span class="txt">Run 6f1d2c9e of job "Mail archive" deleted 14 files: /2019/inbox-old.pst, /2019/sent-old.pst, /drafts/tmp-0412.eml, and 11 more.</span><button class="btn ghost sm">Show details</button></div></td></tr>
+                    <tr><td class="mono">5 Dec 2026, 17:24:10</td><td>admin</td><td>Remove snapshot</td><td>External backup</td><td><span class="badge danger"><span class="dot"></span>Failed</span></td><td><div class="detail-cell"><span class="txt">external-backup/backups@autosnap_2026-11-01_00:00:01_monthly (not made by NotLost): failed: the snapshot has a hold.</span><button class="btn ghost sm">Show details</button></div></td></tr>
+                    <tr><td class="mono">5 Dec 2026, 17:20:31</td><td>admin</td><td>Protect snapshot</td><td>External backup</td><td><span class="badge success"><span class="dot"></span>Succeeded</span></td><td><div class="detail-cell"><span class="txt">—</span></div></td></tr>
+                    <tr><td class="mono">4 Dec 2026, 08:02:55</td><td>admin</td><td>Import anyway</td><td>Offsite</td><td><span class="badge success"><span class="dot"></span>Succeeded</span></td><td><div class="detail-cell"><span class="txt">Imported pool offsite-pool with force.</span><button class="btn ghost sm">Show details</button></div></td></tr>
+                    <tr><td class="mono">2 Dec 2026, 19:45:12</td><td>admin</td><td>Delete sync job</td><td>Archive</td><td><span class="badge success"><span class="dot"></span>Succeeded</span></td><td><div class="detail-cell"><span class="txt">Deleted job "Old photos" (//nas/photos-old to archive/photos-old).</span><button class="btn ghost sm">Show details</button></div></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:13px;color:var(--fg-2)"><span>Page 1 of 4</span><span style="display:flex;gap:8px"><button class="btn secondary sm" style="color:var(--fg-disabled)">Previous</button><button class="btn secondary sm">Next</button></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <div>
+          <h3>Detail cell</h3>
+          <ul>
+            <li>The Detail is <strong>one line</strong>, cut with "…". The table keeps one row height and never scrolls sideways.</li>
+            <li>The cell has a fixed width (about 340px at this size, the room the other columns leave). Inside, the text takes the space and the button keeps its own width.</li>
+            <li>The text stays in secondary colour, as today.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Show details</h3>
+          <ul>
+            <li>A <strong>ghost <code>sm</code> Button</strong> that is always visible (shown here on the hovered row), so keyboard and touch users find it too. Every row with a Detail has one, even a short one, so the column stays even.</li>
+            <li>Its accessible name says which entry it opens: "Show details of Prune snapshots, 7 Dec 2026, 01:12:44 UTC".</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Empty Detail</h3>
+          <ul>
+            <li>An empty Detail shows the <strong>em dash and no button</strong> (the Protect snapshot row).</li>
+            <li>No other column changes. The disk filter, pages and states stay as they are.</li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 7 -->
+  <section class="frame" id="f7">
+    <div class="frame-head"><span class="n">07</span><h2>Audit entry dialog</h2></div>
+    <div class="frame-body">
+      <div class="screen" style="min-height:700px">
+        <div class="page" style="filter:saturate(.9)">
+          <div class="ph"><div class="ph-top"><div><h1>Audit log</h1><p>A record of the destructive actions taken, kept in UTC.</p></div></div></div>
+          <div class="card" style="height:520px"></div>
+        </div>
+        <div class="overlay">
+          <div class="dialog" role="dialog" aria-labelledby="dlg-t">
+            <div class="dialog-h">
+              <div style="flex:1;min-width:0"><h4 id="dlg-t">Prune snapshots</h4><p>Recorded 7 Dec 2026, 01:12:44 UTC</p></div>
+              <span class="icon-btn" style="margin:-4px -6px 0 0"><svg class="i"><use href="#i-x"/></svg></span>
+            </div>
+            <div class="dialog-b">
+              <div class="dlist">
+                <div class="k">When (UTC)</div><div class="v mono">7 Dec 2026, 01:12:44</div>
+                <div class="k">Who</div><div class="v">admin</div>
+                <div class="k">What</div><div class="v">Prune snapshots</div>
+                <div class="k">Disk</div><div class="v">External backup</div>
+                <div class="k">Result</div><div class="v"><span class="badge success"><span class="dot"></span>Succeeded</span></div>
+              </div>
+              <div>
+                <div class="detail-lab">Detail</div>
+<pre class="detail">external-backup/backups@notlost-auto-20261130T020009Z: removed; external-backup/backups/photos@notlost-auto-20261130T020009Z: removed; external-backup/music@notlost-auto-20261130T020009Z: removed.</pre>
+              </div>
+            </div>
+            <div class="dialog-f"><button class="btn secondary">Close</button></div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>The design system's <strong>Dialog</strong>, 600px wide. The title is the entry's <strong>What</strong>, and the description says when it was recorded.</li>
+          <li>A DescriptionList with <strong>When (UTC), Who, What, Disk and Result</strong>, worded and formatted as in the table.</li>
+          <li><strong>Detail</strong> is the whole text in mono on a sunken panel, like the Run log, with line breaks kept (<code>whitespace-pre-wrap</code>) and long names wrapped. Snapshot names and paths stay readable. Past about 300px the panel scrolls, so the dialog stays on screen.</li>
+          <li><strong>Close</strong>, the × and Escape close it, and focus goes back to the row's Show details button.</li>
+          <li><strong>Not in this Task:</strong> the server writes a prune's snapshots and a mirror run's paths on one line, separated by ";" and ",". Writing <strong>one item per line</strong> would make this panel a list. That changes new entries only, so it is a candidate for a later Task.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== Spec -->
+  <section class="spec" id="spec">
+    <h2>Spec for the Developer</h2>
+    <p>This is how the frames above map to code. It follows the Plan, except for the points marked <strong>Changed from the Plan</strong>.</p>
+
+    <h3>1. A new design-system component: <code>LaneTimeline</code> (Changed from the Plan: name)</h3>
+    <p><code>@notlost/design-system</code> already exports <code>Timeline</code>, the vertical event list the Run screen uses for its steps. The new chart is called <strong><code>LaneTimeline</code></strong> (<code>src/components/LaneTimeline/</code>, with <code>index.ts</code> and a test, like the other components). It is presentational and has no NotLost terms. It knows nothing about time zones: the app passes in the ticks it has already worked out.</p>
+<pre>interface LaneTimelineLane { id: string; label: ReactNode; color: ChartColor }       // ChartColor: "chart-1" … "chart-6"
+interface LaneTimelineItem {
+  id: string; laneId: string;
+  start: number; end: number | null;       // epoch ms; end null → a marker (the "never ran" pin)
+  kind: "planned" | "actual";              // dashed in the lane's colour, or solid-bordered in its tone
+  tone?: "success" | "danger" | "warning" | "info" | "neutral";   // actual items only
+  ongoing?: boolean;                       // the striped "running" fill; its end is now
+  label: string;                           // shown inside when it fits, and the accessible name's start
+  tooltip: ReactNode;                      // shown on hover and on focus, through Tooltip
+  href: string;                            // the item is a link: rendered the way Breadcrumbs renders its links
+}
+interface LaneTimelineProps {
+  start: number; end: number; now: number;
+  lanes: LaneTimelineLane[]; items: LaneTimelineItem[];
+  ticks: { at: number; label?: ReactNode; strength: "minor" | "major" | "day" }[];
+  hideLaneLabels?: boolean;                // a single lane, as on Disk › Sync jobs
+  "aria-label": string;
+}</pre>
+    <ul>
+      <li><strong>Positions</strong> are percentages of <code>end − start</code>. Every block is at least <strong>6px</strong> wide. Items that run past an edge are cut square on that side.</li>
+      <li><strong>Rows:</strong> inside a lane, items are packed greedily by start time into the first row they don't overlap. A row is 26px (a 24px block plus a gap), and the lane has 6px of padding at top and bottom.</li>
+      <li><strong>Labels</strong> fit with CSS only: each block is a size container, and its label shows (cut with "…") only when the block is at least 48px wide.</li>
+      <li><strong>Now:</strong> a 2px <code>accent</code> line, and a <code>accent-fill</code> / <code>fg-on-accent</code> tag on the axis. A tick label within about 24px of now is hidden. The part before now has the <code>surface-sunken</code> background.</li>
+      <li><strong>Axis:</strong> 28px high, with labels left-aligned just after their tick, in <code>chart-axis</code> 11px. Minor ticks draw a <code>chart-grid</code> line, major ones <code>border</code>, day ones <code>border-strong</code> with a medium-weight label.</li>
+      <li><strong>Narrow:</strong> the plot has a minimum width of 560px and scrolls sideways inside its container, with sticky lane labels. On mount it scrolls so <code>now</code> is in view.</li>
+      <li><strong>Accessibility:</strong> each lane is a list named by its label, and each item a link whose name is its label plus its tooltip text. Tab order follows time, and focus shows the Tooltip.</li>
+    </ul>
+
+    <h3>2. Tones: tokens only</h3>
+    <table>
+      <thead><tr><th>What</th><th>Looks like</th><th>Tokens</th></tr></thead>
+      <tbody>
+        <tr><td>Scheduled run</td><td><span class="blk plan" style="--lane:var(--chart-1)"></span></td><td>the lane's <code>chart-n</code>: 1px dashed border, and the fill mixed 12% into <code>surface</code> (Tailwind <code>bg-chart-1/12</code>). The label is <code>fg-1</code>.</td></tr>
+        <tr><td>Never ran</td><td><span class="mk" style="--lane:var(--chart-1);position:relative;top:auto"></span></td><td>the lane's <code>chart-n</code>: a 2px line with a diamond cap on <code>surface</code></td></tr>
+        <tr><td>Succeeded</td><td><span class="blk ok"></span></td><td><code>success-subtle</code> fill, <code>success</code> border, <code>success-fg</code> label</td></tr>
+        <tr><td>Failed</td><td><span class="blk fail"></span></td><td><code>danger-subtle</code>, <code>danger</code>, <code>danger-fg</code></td></tr>
+        <tr><td>Skipped, or succeeded with a warning</td><td><span class="blk warn"></span></td><td><code>warning-subtle</code>, <code>warning</code>, <code>warning-fg</code>, the same rule as <code>runStatusBadge</code></td></tr>
+        <tr><td>Running</td><td><span class="blk run" style="border-right:1px solid var(--info)"></span></td><td><code>info</code> border, with <code>info-subtle</code> stripes and <code>info</code> at 20%</td></tr>
+        <tr><td>Cancelled</td><td><span class="blk" style="background:var(--neutral-subtle);border-color:var(--gray-400)"></span></td><td><code>neutral-subtle</code> fill, <code>border-control</code> border, <code>neutral-fg</code> label</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Disk colours:</strong> a disk's colour is <code>chart-(n mod 6 + 1)</code>, where n is the disk's position in the Disks list. It is the same on every screen, Disk › Sync jobs included.</p>
+
+    <h3>3. The API: <code>GET /api/schedules/timeline?from=&amp;to=&amp;diskId=</code></h3>
+    <p>As the Plan says, with <strong>one addition</strong> (Changed from the Plan): each run carries <code>warning</code>, so its block takes the same tone as its Status badge everywhere else.</p>
+<pre>{ timeZone: "Europe/Warsaw", from, to,
+  scheduled: [{ jobId, jobName, diskId, at, expectedDurationMs: number | null }],
+  runs:      [{ id, jobId, jobName, diskId, status, startedAt, endedAt, warning: RunWarning | null }] }</pre>
+
+    <h3>4. Mapping in <code>apps/web/src/sync/schedule-timeline.tsx</code></h3>
+    <ul>
+      <li><strong>Window:</strong> Day is <code>now − 12 h … now + 12 h</code>, and Week is <code>now − 1 day … now + 6 days</code>. The default is Day on the Overview and Week on Sync jobs and Disk › Sync jobs. The query key holds the window and the disk, and the window moves forward on each refetch.</li>
+      <li><strong>Scheduled</strong> items before <em>now</em> are dropped, because the past side shows what really ran. The rest become <code>planned</code> items, with <code>end = at + expectedDurationMs</code>, or <code>null</code> for a job that never ran.</li>
+      <li><strong>Runs</strong> become <code>actual</code> items from <code>startedAt</code> to <code>endedAt ?? now</code>. A running run is <code>ongoing</code>. A queued run (with no <code>startedAt</code>) is left out: it is in Running now. A run that ended without starting (skipped) is a 6px block at its <code>endedAt</code>.</li>
+      <li><strong>Lanes:</strong> one per disk from the disks query, in the Disks list's order, including disks with nothing in the window. With <code>diskId</code>, there is one lane and <code>hideLaneLabels</code> is set.</li>
+      <li><strong>Ticks</strong> in the host's time zone, worked out with <code>Intl</code> from <code>timeZone</code>. Day has a tick every hour and a label every 3 h. Week has a tick at each midnight, labelled "Mon 7", plus a minor tick at noon. A DST day is 23 or 25 hours long, and the ticks follow the clock.</li>
+      <li><strong>Tooltips:</strong> a scheduled run shows its job name, <code>formatTime(at)</code>, <code>describeSchedule</code> and "Last run took {formatElapsed}", or "Never ran yet". A past run shows its job name, "{formatTime(start)} – {formatClock(end)}" and "{status label}{ with a warning} · {formatElapsed}". A running run shows "Since {formatClock(start)}".</li>
+      <li><strong>Links:</strong> a scheduled run opens <code>jobPath(jobId)</code>, and a past run opens <code>runPath(id)</code>.</li>
+      <li><strong>Refresh:</strong> as <code>useUpcomingRuns</code> does: when a run ends, when a job changes, and every <code>UPCOMING_REFRESH_MS</code>. Between refetches, <code>now</code> comes from <code>useNow</code>.</li>
+      <li><strong>Card:</strong> a Card titled <strong>Schedule</strong>, with the subtitle "Times in {timeZone}", a <code>SegmentedControl size="sm"</code> (Day / Week, <code>aria-label="Window"</code>) as its action, and the legend in its footer.</li>
+    </ul>
+
+    <h3>5. Overview and Audit log</h3>
+    <ul>
+      <li><code>overview-page.tsx</code>: in the left column, <code>RunningNow</code> then <code>ScheduleTimeline</code>. In the right column, <code>NextScheduledRuns</code> then <code>DiskCards</code>. <code>disk-cards.tsx</code> becomes <code>flex flex-col gap-4</code>.</li>
+      <li><code>audit-page.tsx</code>: the Detail column renders a <code>flex min-w-0 items-center gap-2</code> row, with the text <code>truncate</code> and a ghost <code>sm</code> Button "Show details". The column gets a fixed <code>width</code> so the table never grows sideways. An empty Detail renders <code>MISSING_VALUE</code> and no button.</li>
+      <li><code>audit-entry-dialog.tsx</code>: the Dialog of frame 7. The trigger keeps focus return, as the Dialog already does for its opener.</li>
+    </ul>
+  </section>
+</div>
+</body>
+</html>

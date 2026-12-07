@@ -2,7 +2,7 @@ import type { DiskSummary, RunPage } from "@notlost/contracts";
 import { Alert, Button, Card, CopyField, EmptyState, PageHeader } from "@notlost/design-system";
 import { useNavigate } from "react-router";
 import { ADD_DISK_PATH, DiskConnectionContext, useDiskEvents, useDisksQuery } from "../disks/index.ts";
-import { useNotices } from "../sync/index.ts";
+import { ScheduleTimeline, useNotices } from "../sync/index.ts";
 import { formatTime, PageError, PageLoading } from "../ui/index.ts";
 import { DiskCards } from "./disk-cards.tsx";
 import { queuesByDisk, useActiveRuns } from "./disk-queues.ts";
@@ -57,12 +57,15 @@ function OverviewContent({ disks, notices, activeRuns }: OverviewContentProps) {
     <div className="flex flex-col gap-6">
       {quiet ? <AllQuiet /> : <OverviewNotices page={notices} />}
       <div className="grid items-start gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+        <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
           <RunningNow queues={queues} />
+          <ScheduleTimeline defaultWindow="day" showSyncJobsLink />
         </div>
-        <NextScheduledRuns diskLabels={diskLabels} />
+        <div className="flex min-w-0 flex-col gap-4">
+          <NextScheduledRuns diskLabels={diskLabels} />
+          <DiskCards disks={disks} queues={queues} />
+        </div>
       </div>
-      <DiskCards disks={disks} queues={queues} />
     </div>
   );
 }

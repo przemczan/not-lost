@@ -129,4 +129,58 @@ describe("Audit log", () => {
     fireEvent.click(previous());
     await waitFor(() => expect(router.state.location.search).toBe("?page=2"));
   });
+
+  describe("Detail", () => {
+    const multiline = "Removed 2026-11-01\nRemoved 2026-11-02";
+    const withDetails = () =>
+      page({
+        entries: [
+          { ...page().entries[0]!, detail: multiline },
+          { ...page().entries[1]!, detail: "" },
+        ],
+      });
+
+    it("shows the detail on one cut-off line with a Show details button", async () => {
+      mockApi({ ...base, "GET /api/audit": () => Response.json(withDetails()) });
+      renderApp("/audit");
+
+      const table = await screen.findByRole("table");
+      const text = within(table).getByText((_, element) => element?.tagName === "SPAN" && element.textContent === multiline);
+      expect(text.className).toContain("truncate");
+      expect(within(table).getAllByRole("button", { name: /^Show details/ })).toHaveLength(1);
+    });
+
+    it("shows a dash and no button when the detail is empty", async () => {
+      mockApi({ ...base, "GET /api/audit": () => Response.json(page({ entries: [{ ...page().entries[1]!, detail: "" }] })) });
+      renderApp("/audit");
+
+      const table = await screen.findByRole("table");
+      expect(within(table).queryByRole("button", { name: /^Show details/ })).toBeNull();
+      expect(within(table).getAllByText("—").length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("opens a dialog with every field and the whole detail, and focus returns on close", async () => {
+      mockApi({ ...base, "GET /api/audit": () => Response.json(withDetails()) });
+      renderApp("/audit");
+      const button = await screen.findByRole("button", { name: /^Show details/ });
+
+      button.focus();
+      fireEvent.click(button);
+
+      const dialog = await screen.findByRole("dialog", { name: "Remove snapshot" });
+      expect(within(dialog).getByText("7 Dec 2026, 14:05:09")).toBeTruthy();
+      expect(within(dialog).getByText("admin")).toBeTruthy();
+      expect(within(dialog).getAllByText("Remove snapshot").length).toBeGreaterThan(0);
+      expect(within(dialog).getByText("Photos disk")).toBeTruthy();
+      expect(within(dialog).getByText("Succeeded")).toBeTruthy();
+      const pre = within(dialog).getByText((_, element) => element?.tagName === "PRE" && element.textContent === multiline);
+      expect(pre.className).toContain("whitespace-pre-wrap");
+      expect(pre.className).toContain("max-h-75");
+
+      fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(document.activeElement).toBe(button);
+    });
+  });
 });

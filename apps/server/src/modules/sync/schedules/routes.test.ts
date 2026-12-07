@@ -1,5 +1,5 @@
-import { jobDetailSchema, upcomingRunsRoute, type Schedule } from "@notlost/contracts";
-import { eq, insertDisk, insertSyncJob, syncRuns } from "@notlost/core";
+import { jobDetailSchema, scheduleTimelineRoute, upcomingRunsRoute, type Schedule } from "@notlost/contracts";
+import { eq, insertDisk, insertSyncJob, insertSyncRun, syncRuns, type NewSyncRun } from "@notlost/core";
 import { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeClock, startTestServer, type TestServer } from "../../../test-support.ts";
@@ -77,7 +77,22 @@ function seedJob(id: string, seed: { name: string; diskId?: string; schedule: Sc
   });
 }
 
+function seedRun(id: string, seed: Partial<NewSyncRun>): void {
+  insertSyncRun(current().app.database.db, {
+    id,
+    jobId: "j1",
+    jobName: "Photos",
+    diskId: "d1",
+    diskLabel: "Disk d1",
+    trigger: "schedule",
+    status: "succeeded",
+    queuedAt: seed.startedAt ?? seed.endedAt ?? NOW,
+    ...seed,
+  });
+}
+
 const get = (url: string) => current().request({ method: "GET", url });
+
 const post = (url: string, payload: object) => current().request({ method: "POST", url, payload });
 const patch = (url: string, payload: object) => current().request({ method: "PATCH", url, payload });
 
@@ -93,6 +108,12 @@ const jobBody = {
   excludes: [],
   enabled: true,
 };
+
+async function timeline(query: string) {
+  const response = await get(`/api/schedules/timeline?${query}`);
+  expect(response.statusCode).toBe(200);
+  return scheduleTimelineRoute.response.parse(response.json());
+}
 
 describe("job schedules over HTTP", () => {
   it("create a job with a schedule, stored with its weekdays sorted and its next run filled", async () => {
@@ -186,6 +207,157 @@ describe("GET /api/schedules/upcoming", () => {
     expect((await get("/api/schedules/upcoming?limit=0")).statusCode).toBe(400);
     expect((await get("/api/schedules/upcoming?limit=101")).statusCode).toBe(400);
     expect(upcomingRunsRoute.response.parse((await get("/api/schedules/upcoming?diskId=d9")).json()).runs).toEqual([]);
+  });
+});
+
+describe("GET /api/schedules/timeline", () => {
+  // Monday 9 March 01:00 CET to Monday 16 March 01:00 CET; NOW is inside it.
+  const WEEK = "from=2026-03-09T00:00:00.000Z&to=2026-03-16T00:00:00.000Z";
+
+  it("needs a session", async () => {
+    await start({ signedIn: false });
+    expect((await get(`/api/schedules/timeline?${WEEK}`)).statusCode).toBe(401);
+  });
+
+  it("answers a window that is empty, reversed, longer than 8 days or not ISO with 400, as the upcoming route does", async () => {
+    await start();
+    const cases: [string, string][] = [
+      ["from=2026-03-09T00:00:00.000Z&to=2026-03-09T00:00:00.000Z", "querystring/to The window must end after it starts."],
+      ["from=2026-03-16T00:00:00.000Z&to=2026-03-09T00:00:00.000Z", "querystring/to The window must end after it starts."],
+      ["from=2026-03-09T00:00:00.000Z&to=2026-03-17T00:00:00.001Z", "querystring/to The window can be at most 8 days long."],
+      ["from=2026-03-09&to=2026-03-16T00:00:00.000Z", "querystring/from Enter the window's start as an ISO date and time."],
+      ["to=2026-03-16T00:00:00.000Z", "querystring/from Enter the window's start as an ISO date and time."],
+    ];
+    for (const [query, message] of cases) {
+      const response = await get(`/api/schedules/timeline?${query}`);
+      expect(response.statusCode, query).toBe(400);
+      expect(response.json(), query).toMatchObject({ code: "FST_ERR_VALIDATION", message });
+    }
+    expect((await get("/api/schedules/timeline?from=2026-03-09T00:00:00.000Z&to=2026-03-17T00:00:00.000Z")).statusCode).toBe(200);
+  });
+
+  it("lists every occurrence of daily, weekly and monthly schedules in the window, soonest first, with the time zone", async () => {
+    await start();
+    seedJob("j1", { name: "Photos", schedule: { kind: "daily", time: "14:00" } });
+    seedJob("j2", { name: "Archive", diskId: "d2", schedule: { kind: "monthly", day: 15, time: "00:30" } });
+    // Monday 01:00 CET is the window's start, which counts; the next Monday is its end, which doesn't.
+    seedJob("j3", { name: "Music", schedule: { kind: "weekly", weekdays: [1, 3], time: "01:00" } });
+    seedJob("j4", { name: "Off", schedule: { kind: "daily", time: "13:00" }, enabled: false });
+    seedJob("j5", { name: "None", schedule: null });
+
+    const week = await timeline(WEEK);
+    expect(week).toMatchObject({ timeZone: WARSAW, from: "2026-03-09T00:00:00.000Z", to: "2026-03-16T00:00:00.000Z", runs: [] });
+    expect(week.scheduled.map((run) => `${run.jobId} ${run.at}`)).toEqual([
+      "j3 2026-03-09T00:00:00.000Z",
+      "j1 2026-03-09T13:00:00.000Z",
+      "j1 2026-03-10T13:00:00.000Z",
+      "j3 2026-03-11T00:00:00.000Z",
+      "j1 2026-03-11T13:00:00.000Z",
+      "j1 2026-03-12T13:00:00.000Z",
+      "j1 2026-03-13T13:00:00.000Z",
+      "j1 2026-03-14T13:00:00.000Z",
+      "j2 2026-03-14T23:30:00.000Z",
+      "j1 2026-03-15T13:00:00.000Z",
+    ]);
+    expect(week.scheduled[0]).toEqual({
+      jobId: "j3",
+      jobName: "Music",
+      diskId: "d1",
+      at: "2026-03-09T00:00:00.000Z",
+      expectedDurationMs: null,
+    });
+
+    const onD2 = await timeline(`${WEEK}&diskId=d2`);
+    expect(onD2.scheduled).toEqual([
+      { jobId: "j2", jobName: "Archive", diskId: "d2", at: "2026-03-14T23:30:00.000Z", expectedDurationMs: null },
+    ]);
+    expect((await timeline(`${WEEK}&diskId=d9`)).scheduled).toEqual([]);
+  });
+
+  it("follows the host's DST changes: a skipped time runs shifted, a repeated one runs once", async () => {
+    await start();
+    seedJob("j1", { name: "Photos", schedule: { kind: "daily", time: "02:30" } });
+
+    // Warsaw springs forward on Sunday 29 March 2026, 02:00 CET to 03:00 CEST: 02:30 runs at 03:30 CEST.
+    const spring = await timeline("from=2026-03-27T00:00:00.000Z&to=2026-03-31T00:00:00.000Z");
+    expect(spring.scheduled.map((run) => run.at)).toEqual([
+      "2026-03-27T01:30:00.000Z",
+      "2026-03-28T01:30:00.000Z",
+      "2026-03-29T01:30:00.000Z",
+      "2026-03-30T00:30:00.000Z",
+    ]);
+    // It falls back on Sunday 25 October 2026, 03:00 CEST to 02:00 CET: 02:30 runs at its first, CEST occurrence.
+    const autumn = await timeline("from=2026-10-24T00:00:00.000Z&to=2026-10-27T00:00:00.000Z");
+    expect(autumn.scheduled.map((run) => run.at)).toEqual([
+      "2026-10-24T00:30:00.000Z",
+      "2026-10-25T00:30:00.000Z",
+      "2026-10-26T01:30:00.000Z",
+    ]);
+  });
+
+  it("expects each occurrence to take as long as the job's last finished run", async () => {
+    await start();
+    seedJob("j1", { name: "Photos", schedule: { kind: "daily", time: "14:00" } });
+    seedJob("j2", { name: "Music", schedule: { kind: "daily", time: "15:00" } });
+    seedRun("r1", { startedAt: "2026-03-01T13:00:00.000Z", endedAt: "2026-03-01T13:10:00.000Z" });
+    seedRun("r2", { status: "failed", startedAt: "2026-03-02T13:00:00.000Z", endedAt: "2026-03-02T14:00:00.000Z" });
+    // Cut short, a dry run and a skipped run say nothing about how long the job takes.
+    seedRun("r3", { status: "cancelled", startedAt: "2026-03-03T13:00:00.000Z", endedAt: "2026-03-03T13:01:00.000Z" });
+    seedRun("r4", { dryRun: true, startedAt: "2026-03-04T13:00:00.000Z", endedAt: "2026-03-04T13:00:05.000Z" });
+    seedRun("r5", { status: "skipped", errorCode: "missed", endedAt: "2026-03-05T13:00:00.000Z" });
+
+    const scheduled = (await timeline("from=2026-03-11T00:00:00.000Z&to=2026-03-12T00:00:00.000Z")).scheduled;
+    expect(scheduled.map((run) => [run.jobId, run.expectedDurationMs])).toEqual([
+      ["j1", 3_600_000],
+      ["j2", null],
+    ]);
+  });
+
+  it("lists the runs that overlap the window, oldest first, without queued ones", async () => {
+    await start();
+    seedJob("j1", { name: "Photos", schedule: null });
+    seedRun("before", { startedAt: "2026-03-08T20:00:00.000Z", endedAt: "2026-03-08T23:59:59.999Z" });
+    seedRun("spanning", { startedAt: "2026-03-08T23:30:00.000Z", endedAt: "2026-03-09T00:30:00.000Z" });
+    seedRun("skipped", {
+      status: "skipped",
+      errorCode: "missed",
+      scheduledFor: "2026-03-09T13:00:00.000Z",
+      endedAt: "2026-03-09T13:00:00.000Z",
+    });
+    seedRun("warned", {
+      startedAt: "2026-03-09T14:00:00.000Z",
+      endedAt: "2026-03-09T15:00:00.000Z",
+      warningCode: "partial",
+      warningMessage: "Some files were skipped.",
+    });
+    seedRun("other-disk", {
+      diskId: "d2",
+      diskLabel: "Disk d2",
+      startedAt: "2026-03-09T16:00:00.000Z",
+      endedAt: "2026-03-09T17:00:00.000Z",
+    });
+    seedRun("running", { status: "running", startedAt: "2026-03-10T11:00:00.000Z" });
+    seedRun("queued", { status: "queued", queuedAt: "2026-03-10T11:30:00.000Z" });
+    seedRun("after", { startedAt: "2026-03-16T00:00:00.000Z", endedAt: "2026-03-16T01:00:00.000Z" });
+
+    const runs = (await timeline(WEEK)).runs;
+    expect(runs.map((run) => run.id)).toEqual(["spanning", "skipped", "warned", "other-disk", "running"]);
+    expect(runs.find((run) => run.id === "warned")).toEqual({
+      id: "warned",
+      jobId: "j1",
+      jobName: "Photos",
+      diskId: "d1",
+      status: "succeeded",
+      startedAt: "2026-03-09T14:00:00.000Z",
+      endedAt: "2026-03-09T15:00:00.000Z",
+      warning: { code: "partial", message: "Some files were skipped." },
+    });
+    expect(runs.find((run) => run.id === "skipped")).toMatchObject({ status: "skipped", startedAt: null, warning: null });
+    expect(runs.find((run) => run.id === "running")).toMatchObject({ status: "running", endedAt: null });
+
+    expect((await timeline(`${WEEK}&diskId=d1`)).runs.map((run) => run.id)).toEqual(["spanning", "skipped", "warned", "running"]);
+    // A window after NOW: the running run hasn't reached it yet.
+    expect((await timeline("from=2026-03-11T00:00:00.000Z&to=2026-03-12T00:00:00.000Z")).runs).toEqual([]);
   });
 });
 

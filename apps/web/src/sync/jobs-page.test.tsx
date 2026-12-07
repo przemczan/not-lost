@@ -1,11 +1,18 @@
 import type { JobDetail } from "@notlost/contracts";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { installEventSource, mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
+import { installEventSource, makeDisk, mockApi, noUnseen, renderApp, signedIn, summaryOf } from "../../test/index.ts";
 import { formatTime } from "../ui/index.ts";
-import { makeEndedRun, makeJob, makeRun, summaryOfJob } from "./test-helpers.ts";
+import { makeEndedRun, makeJob, makeRun, makeScheduledRun, makeScheduleTimeline, summaryOfJob } from "./test-helpers.ts";
 
-const base = { "GET /api/session": signedIn, "GET /api/notices/summary": noUnseen };
+const disks = [makeDisk(), makeDisk({ id: "d2", label: "Archive" })];
+
+const base = {
+  "GET /api/session": signedIn,
+  "GET /api/notices/summary": noUnseen,
+  "GET /api/disks": () => Response.json({ disks: disks.map(summaryOf) }),
+  "GET /api/schedules/timeline": () => Response.json(makeScheduleTimeline({ scheduled: [makeScheduledRun()] })),
+};
 
 const list =
   (...jobs: JobDetail[]) =>
@@ -63,6 +70,27 @@ describe("Sync jobs", () => {
       "None",
     ]);
     expect([1, 2, 3, 4].map((row) => cell(row, "Next run"))).toEqual([formatTime(nextRunAt), "—", "—", "—"]);
+  });
+
+  it("shows the Schedule of every disk above the table, on Week", async () => {
+    const calls = mockApi({ ...base, "GET /api/jobs": list(makeJob()) });
+    renderApp("/jobs");
+
+    const card = await screen.findByRole("region", { name: "Schedule" });
+    const chart = await within(card).findByRole("figure", { name: "Schedule" });
+    expect(within(card).getByRole("radio", { name: "Week" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(chart).getByRole("link", { name: "Backup A" })).toBeTruthy();
+    expect(within(chart).getByRole("link", { name: "Archive" })).toBeTruthy();
+    expect(
+      within(chart)
+        .getByRole("link", { name: /^Photos, / })
+        .getAttribute("href"),
+    ).toBe("/jobs/j1");
+    const timeline = calls.find((call) => call.url.startsWith("/api/schedules/timeline?"));
+    expect(timeline?.url).not.toContain("diskId");
+    // Above the table.
+    const table = screen.getByRole("table", { name: "Sync jobs" });
+    expect(card.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows the run in progress beside the status", async () => {

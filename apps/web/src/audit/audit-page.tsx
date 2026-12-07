@@ -1,34 +1,50 @@
 import { auditQuerySchema, auditRoute, type AuditEntry, type AuditPage as AuditPageData } from "@notlost/contracts";
-import { Badge, Card, DataTable, EmptyState, PageHeader, Pagination, Select, type DataTableColumn } from "@notlost/design-system";
+import { Button, Card, DataTable, EmptyState, PageHeader, Pagination, Select, type DataTableColumn } from "@notlost/design-system";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { fetchJson } from "../fetch-json.ts";
 import { formatUtcTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
+import { AuditEntryDialog, AuditResultBadge } from "./audit-entry-dialog.tsx";
 import { auditActionLabels } from "./audit-labels.ts";
 
 const ALL_DISKS = "";
 
-const columns: DataTableColumn<AuditEntry>[] = [
-  { key: "at", header: "When (UTC)", mono: true, render: (entry) => formatUtcTime(entry.at) },
-  { key: "who", header: "Who" },
-  { key: "action", header: "What", render: (entry) => auditActionLabels[entry.action] },
-  { key: "disk", header: "Disk", render: (entry) => entry.disk?.name ?? MISSING_VALUE },
-  {
-    key: "result",
-    header: "Result",
+function detailColumn(onShow: (entry: AuditEntry, opener: HTMLElement) => void): DataTableColumn<AuditEntry> {
+  return {
+    key: "detail",
+    header: "Detail",
+    width: 360,
+    muted: true,
     render: (entry) =>
-      entry.result === "succeeded" ? (
-        <Badge tone="success" dot>
-          Succeeded
-        </Badge>
+      entry.detail === "" ? (
+        MISSING_VALUE
       ) : (
-        <Badge tone="danger" dot>
-          Failed
-        </Badge>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 flex-1 truncate">{entry.detail}</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Show details of ${auditActionLabels[entry.action]}, ${formatUtcTime(entry.at)}`}
+            onClick={(event) => onShow(entry, event.currentTarget)}
+          >
+            Show details
+          </Button>
+        </div>
       ),
-  },
-  { key: "detail", header: "Detail", wrap: true, muted: true },
-];
+  };
+}
+
+function auditColumns(onShow: (entry: AuditEntry, opener: HTMLElement) => void): DataTableColumn<AuditEntry>[] {
+  return [
+    { key: "at", header: "When (UTC)", mono: true, render: (entry) => formatUtcTime(entry.at) },
+    { key: "who", header: "Who" },
+    { key: "action", header: "What", render: (entry) => auditActionLabels[entry.action] },
+    { key: "disk", header: "Disk", render: (entry) => entry.disk?.name ?? MISSING_VALUE },
+    { key: "result", header: "Result", render: (entry) => <AuditResultBadge result={entry.result} /> },
+    detailColumn(onShow),
+  ];
+}
 
 function useAuditQuery(page: number, diskId: string | undefined) {
   const query = new URLSearchParams({ page: String(page) });
@@ -48,6 +64,13 @@ function diskOptions(data: AuditPageData | undefined, diskId: string | undefined
 }
 
 function AuditTable({ data }: { readonly data: AuditPageData }) {
+  const [shown, setShown] = useState<{ readonly entry: AuditEntry; readonly opener: HTMLElement }>();
+  const columns = auditColumns((entry, opener) => setShown({ entry, opener }));
+  const close = () => {
+    setShown(undefined);
+    // Returns focus to the row's button; the browser does too, this covers a button it can't restore.
+    shown?.opener.focus();
+  };
   if (data.entries.length === 0) {
     return (
       <Card>
@@ -62,6 +85,7 @@ function AuditTable({ data }: { readonly data: AuditPageData }) {
   return (
     <Card padding="none">
       <DataTable columns={columns} rows={data.entries} caption="Audit log" />
+      <AuditEntryDialog entry={shown?.entry} onClose={close} />
     </Card>
   );
 }

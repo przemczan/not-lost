@@ -10,6 +10,7 @@ import {
   normalizeSchedule,
   noticeSummarySchema,
   scheduleSchema,
+  scheduleTimelineQuerySchema,
   sessionStateSchema,
   signInPausedBodySchema,
   signInRequestSchema,
@@ -102,6 +103,8 @@ function scheduleIssuePaths(value: unknown): string[] {
   const parsed = scheduleSchema.safeParse(value);
   return parsed.success ? [] : parsed.error.issues.map((issue) => issue.path.join("."));
 }
+
+const timelineIssues = (query: object) => scheduleTimelineQuerySchema.safeParse(query).error?.issues ?? [];
 
 describe("schedule contract", () => {
   it("accepts daily, weekly and monthly schedules", () => {
@@ -196,5 +199,24 @@ describe("schedule contract", () => {
     expect(upcomingRunsQuerySchema.parse({ diskId: "d1", limit: "3" })).toEqual({ diskId: "d1", limit: 3 });
     expect(upcomingRunsQuerySchema.safeParse({ limit: "0" }).success).toBe(false);
     expect(upcomingRunsQuerySchema.safeParse({ limit: "101" }).success).toBe(false);
+  });
+
+  it("reads the schedule timeline query: a window that ends after it starts, at most 8 days long", () => {
+    const week = { from: "2026-03-09T00:00:00.000Z", to: "2026-03-16T00:00:00.000Z" };
+    expect(scheduleTimelineQuerySchema.parse(week)).toEqual(week);
+    expect(scheduleTimelineQuerySchema.parse({ ...week, diskId: "d1" })).toEqual({ ...week, diskId: "d1" });
+    expect(scheduleTimelineQuerySchema.parse({ from: week.from, to: "2026-03-17T00:00:00Z" }).to).toBe("2026-03-17T00:00:00Z");
+
+    expect(timelineIssues({ from: week.to, to: week.from })).toEqual([
+      expect.objectContaining({ path: ["to"], message: "The window must end after it starts." }),
+    ]);
+    expect(timelineIssues({ from: week.from, to: week.from })).toEqual([expect.objectContaining({ path: ["to"] })]);
+    expect(timelineIssues({ from: week.from, to: "2026-03-17T00:00:00.001Z" })).toEqual([
+      expect.objectContaining({ path: ["to"], message: "The window can be at most 8 days long." }),
+    ]);
+    expect(timelineIssues({ from: "2026-03-09", to: week.to })).toEqual([expect.objectContaining({ path: ["from"] })]);
+    expect(timelineIssues({ from: week.from, to: "next week" })).toEqual([expect.objectContaining({ path: ["to"] })]);
+    expect(scheduleTimelineQuerySchema.safeParse({ to: week.to }).success).toBe(false);
+    expect(scheduleTimelineQuerySchema.safeParse({ ...week, diskId: "" }).success).toBe(false);
   });
 });

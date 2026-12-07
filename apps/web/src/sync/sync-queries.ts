@@ -11,6 +11,7 @@ import {
   markRunSeenRoute,
   markRunsSeenRoute,
   runLogRoute,
+  scheduleTimelineRoute,
   startRunRoute,
   updateJobRoute,
   upcomingRunsRoute,
@@ -42,6 +43,10 @@ export const jobQueryKey = (jobId: string) => [...jobsQueryKey, "detail", jobId]
 /** Each enabled job's next scheduled run: under the jobs, so whatever asks for the jobs again asks for these too. */
 export const upcomingRunsQueryKey = [...jobsQueryKey, "upcoming"] as const;
 export const upcomingRunsQueryKeyOf = (query: UpcomingRunsQuery) => [...upcomingRunsQueryKey, query] as const;
+/** The Schedule card's occurrences and runs: under the jobs too, so a run that ends or a job that changes asks again. */
+export const scheduleTimelineQueryKey = [...jobsQueryKey, "timeline"] as const;
+export const scheduleTimelineQueryKeyOf = (query: ScheduleTimelineKey) =>
+  [...scheduleTimelineQueryKey, { window: query.window, diskId: query.diskId ?? null }] as const;
 
 /** Every run query: pages, details, stored log pages and disk queues. The live log lines are kept apart. */
 export const runsQueryKey = ["runs"] as const;
@@ -128,6 +133,41 @@ export function useUpcomingRuns(query: UpcomingRunsQuery, { refreshMs }: Upcomin
   return useQuery({
     queryKey: upcomingRunsQueryKeyOf(query),
     queryFn: () => fetchJson(upcomingRunsRoute.response, withQuery(upcomingRunsRoute.path, { ...query })),
+    refetchInterval,
+  });
+}
+
+/** The Schedule card's window: a day around now, or the day before and the 6 days after it. */
+export type TimelineWindow = "day" | "week";
+
+export interface ScheduleTimelineKey {
+  window: TimelineWindow;
+  /** Only this disk's jobs and runs. */
+  diskId?: string | undefined;
+}
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** The window's ends around `now`, epoch ms: Day is now − 12 h … now + 12 h, Week is now − 1 day … now + 6 days. */
+export function timelineWindowBounds(kind: TimelineWindow, now: number): { from: number; to: number } {
+  return kind === "day" ? { from: now - 12 * HOUR_MS, to: now + 12 * HOUR_MS } : { from: now - DAY_MS, to: now + 6 * DAY_MS };
+}
+
+/**
+ * The scheduled occurrences and the runs in a window around now. The window is worked out at each fetch, so it moves
+ * forward as the query asks again: when a run ends, when a job changes, and every `UPCOMING_REFRESH_MS`.
+ */
+export function useScheduleTimeline(query: ScheduleTimelineKey) {
+  const pollInterval = useSyncPollInterval();
+  const refetchInterval = pollInterval !== false && pollInterval < UPCOMING_REFRESH_MS ? pollInterval : UPCOMING_REFRESH_MS;
+  return useQuery({
+    queryKey: scheduleTimelineQueryKeyOf(query),
+    queryFn: () => {
+      const { from, to } = timelineWindowBounds(query.window, Date.now());
+      const params = { from: new Date(from).toISOString(), to: new Date(to).toISOString(), diskId: query.diskId };
+      return fetchJson(scheduleTimelineRoute.response, withQuery(scheduleTimelineRoute.path, params));
+    },
     refetchInterval,
   });
 }
@@ -245,11 +285,12 @@ export function invalidateSync(queryClient: QueryClient): Promise<void> {
   ]).then(() => undefined);
 }
 
-/** After a job is created or changed: the lists and the next scheduled runs ask again. */
+/** After a job is created or changed: the lists, the next scheduled runs and the Schedule card ask again. */
 function invalidateJobLists(queryClient: QueryClient): Promise<void> {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: jobListsQueryKey }),
     queryClient.invalidateQueries({ queryKey: upcomingRunsQueryKey }),
+    queryClient.invalidateQueries({ queryKey: scheduleTimelineQueryKey }),
   ]).then(() => undefined);
 }
 

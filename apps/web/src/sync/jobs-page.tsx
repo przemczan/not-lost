@@ -5,6 +5,7 @@ import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.t
 import { JobMenu, jobPath, useJobActions } from "./job-actions.tsx";
 import { runPath } from "./run-now-dialog.tsx";
 import { RunStatusBadge } from "./run-status-badge.tsx";
+import { ScheduleTimeline } from "./schedule-timeline.tsx";
 import { describeSchedule, shareSource } from "./sync-labels.ts";
 import { useJobs } from "./sync-queries.ts";
 
@@ -108,9 +109,12 @@ export function JobsPage() {
             />
           </Card>
         ) : (
-          <Card padding="none">
-            <DataTable columns={jobColumns} rows={data.jobs} rowKey="id" caption="Sync jobs" />
-          </Card>
+          <div className="flex flex-col gap-4">
+            <ScheduleTimeline defaultWindow="week" />
+            <Card padding="none">
+              <DataTable columns={jobColumns} rows={data.jobs} rowKey="id" caption="Sync jobs" />
+            </Card>
+          </div>
         ))}
     </>
   );

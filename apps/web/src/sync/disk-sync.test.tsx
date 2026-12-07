@@ -1,9 +1,18 @@
 import type { DiskDetail, JobDetail, RunSummary } from "@notlost/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { installEventSource, makeDisk, mockApi, MockEventSource, noUnseen, renderApp, signedIn } from "../../test/index.ts";
+import { installEventSource, makeDisk, mockApi, MockEventSource, noUnseen, renderApp, signedIn, summaryOf } from "../../test/index.ts";
 import { formatTime } from "../ui/index.ts";
-import { makeEndedRun, makeJob, makeQueue, makeRun, makeRunPage, summaryOfJob } from "./test-helpers.ts";
+import {
+  makeEndedRun,
+  makeJob,
+  makeQueue,
+  makeRun,
+  makeRunPage,
+  makeScheduledRun,
+  makeScheduleTimeline,
+  summaryOfJob,
+} from "./test-helpers.ts";
 
 type Answers = Parameters<typeof mockApi>[0];
 
@@ -18,9 +27,11 @@ function api(extra: Answers = {}, disk: DiskDetail = awakeDisk) {
   return mockApi({
     "GET /api/session": signedIn,
     "GET /api/notices/summary": noUnseen,
+    "GET /api/disks": () => Response.json({ disks: [summaryOf(makeDisk({ id: "d0", label: "Archive" })), summaryOf(disk)] }),
     "GET /api/disks/d1": () => Response.json(disk),
     "GET /api/disks/d1/queue": () => Response.json(makeQueue()),
     "GET /api/runs": () => Response.json(makeRunPage()),
+    "GET /api/schedules/timeline": () => Response.json(makeScheduleTimeline({ scheduled: [makeScheduledRun()] })),
     ...extra,
   });
 }
@@ -154,6 +165,25 @@ describe("Disk › Sync jobs", () => {
     expect(within(table).getByText("New")).toBeTruthy();
     expect(within(table).getByText("Running")).toBeTruthy();
     expect(within(table).getByRole("button", { name: "Run Music now" })).toBeTruthy();
+  });
+
+  it("shows the disk's Schedule above its jobs: one lane in the disk's colour, without lane labels, on Week", async () => {
+    const calls = api({ "GET /api/jobs": jobs(makeJob()) });
+    renderApp("/disks/d1/jobs");
+
+    const card = await screen.findByRole("region", { name: "Schedule" });
+    const chart = await within(card).findByRole("figure", { name: "Schedule" });
+    expect(within(card).getByRole("radio", { name: "Week" }).getAttribute("aria-checked")).toBe("true");
+    expect(calls.find((call) => call.url.startsWith("/api/schedules/timeline?"))?.url).toContain("diskId=d1");
+    expect(
+      within(chart)
+        .getAllByRole("list")
+        .map((lane) => lane.getAttribute("aria-label")),
+    ).toEqual(["Backup A"]);
+    expect(within(chart).queryByRole("link", { name: "Backup A" })).toBeNull();
+    const photos = within(chart).getByRole("link", { name: /^Photos, / });
+    // The second disk in the Disks list: chart-2, as on the Overview.
+    expect(photos.closest("li")?.getAttribute("style")).toContain("var(--chart-2)");
   });
 
   it("shows each job's schedule and next run", async () => {

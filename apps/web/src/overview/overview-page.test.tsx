@@ -1,4 +1,4 @@
-import type { DiskDetail, RunSummary, UpcomingRun } from "@notlost/contracts";
+import type { DiskDetail, RunSummary, ScheduleTimeline, UpcomingRun } from "@notlost/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -7,6 +7,8 @@ import {
   makeEndedRun,
   makeRun,
   makeRunPage,
+  makeScheduledRun,
+  makeScheduleTimeline,
   mockApi,
   MockEventSource,
   renderApp,
@@ -32,6 +34,7 @@ interface Fixture {
   noticePages?: { pageCount: number; notices: number };
   active?: RunSummary[];
   upcoming?: UpcomingRun[];
+  timeline?: Partial<ScheduleTimeline>;
   timeZone?: string;
   unseen?: () => number;
   extra?: Answers;
@@ -63,6 +66,8 @@ function api(fixture: Fixture = {}) {
     "GET /api/runs": () => Response.json(makeRunPage([])),
     [UPCOMING]: upcoming,
     "GET /api/schedules/upcoming": upcoming,
+    "GET /api/schedules/timeline": () => Response.json(makeScheduleTimeline(fixture.timeline)),
+    "GET /api/jobs": () => Response.json({ jobs: [] }),
     ...fixture.extra,
   });
   return { calls, state };
@@ -393,6 +398,35 @@ describe("Overview", () => {
     // 14:05 UTC is 23:05 in Tokyo.
     expect(await within(card).findByText("7 Dec 2099, 23:05")).toBeTruthy();
     expect(within(card).queryByText("Old")).toBeNull();
+  });
+
+  it("shows the Schedule under Running now, on Day, and the disks under Next scheduled runs", async () => {
+    api({ disks: [makeDisk(), makeDisk({ id: "d2", label: "Backup B" })], timeline: { scheduled: [makeScheduledRun()] } });
+    renderApp("/");
+
+    const schedule = await screen.findByRole("region", { name: "Schedule" });
+    const chart = await within(schedule).findByRole("figure", { name: "Schedule" });
+    expect(within(schedule).getByRole("radio", { name: "Day" }).getAttribute("aria-checked")).toBe("true");
+    // A lane per disk, labelled with a link to its disk.
+    expect(within(chart).getAllByRole("list")).toHaveLength(2);
+    expect(within(chart).getByRole("link", { name: "Backup B" }).getAttribute("href")).toBe("/disks/d2");
+
+    const left = screen.getByRole("region", { name: "Running now" }).parentElement;
+    expect(left?.contains(schedule)).toBe(true);
+    const right = screen.getByRole("region", { name: "Next scheduled runs" }).parentElement;
+    const disks = screen.getByRole("region", { name: "Disks" });
+    expect(right?.contains(disks)).toBe(true);
+    expect(right?.contains(schedule)).toBe(false);
+    expect(left?.parentElement).toBe(right?.parentElement);
+  });
+
+  it("links an empty Schedule to Sync jobs", async () => {
+    api();
+    renderApp("/");
+
+    const schedule = await screen.findByRole("region", { name: "Schedule" });
+    expect(await within(schedule).findByText(/No scheduled runs in this window/)).toBeTruthy();
+    expect(within(schedule).getByRole("link", { name: "Sync jobs" }).getAttribute("href")).toBe("/jobs");
   });
 
   it("says when nothing is scheduled and links to Sync jobs", async () => {

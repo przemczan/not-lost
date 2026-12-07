@@ -15,6 +15,7 @@ export { diskPath, RunJobName } from "./run-cells.tsx";
 export { runPath } from "./run-now-dialog.tsx";
 export { RunProgress } from "./run-progress.tsx";
 export { RunStatusBadge } from "./run-status-badge.tsx";
+export { ScheduleTimeline } from "./schedule-timeline.tsx";
 export { isActiveRun } from "./sync-cache.ts";
 export { errorMessage, syncErrorOf } from "./sync-errors.ts";
 export { runNotice } from "./sync-labels.ts";

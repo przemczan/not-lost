@@ -1,5 +1,20 @@
-import { scheduleSchema, UPCOMING_RUNS_DEFAULT_LIMIT, type Schedule, type UpcomingRun } from "@notlost/contracts";
-import { lastScheduledFor, listScheduledJobs, type Database, type ScheduledJob } from "@notlost/core";
+import {
+  scheduleSchema,
+  UPCOMING_RUNS_DEFAULT_LIMIT,
+  type Schedule,
+  type ScheduledRun,
+  type TimelineRun,
+  type UpcomingRun,
+} from "@notlost/contracts";
+import {
+  lastFinishedRunTimes,
+  lastScheduledFor,
+  listRunsInWindow,
+  listScheduledJobs,
+  type Database,
+  type ScheduledJob,
+  type SyncRunRow,
+} from "@notlost/core";
 import type { Clock } from "../../../clock.ts";
 import { CATCH_UP_LIMIT_MS } from "../runs/limits.ts";
 import { latestOccurrence, nextOccurrence } from "./occurrences.ts";
@@ -12,6 +27,14 @@ export interface DueTime {
   readonly scheduledFor: Date;
   /** `CATCH_UP_LIMIT_MS` or more after `scheduledFor`: recorded as skipped `missed`. */
   readonly tooLate: boolean;
+}
+
+export interface ScheduleTimelineWindow {
+  /** Inclusive. */
+  readonly from: Date;
+  /** Exclusive. */
+  readonly to: Date;
+  readonly diskId?: string;
 }
 
 /** `services.schedules`: reads only, so it is built without HTTP or the scheduler loop (the management command's `status`). */
@@ -27,6 +50,8 @@ export interface ScheduleService {
   due(now: Date): DueTime[];
   /** The soonest next scheduled time of any enabled job, or null with none. */
   nextDueAfter(now: Date): Date | null;
+  /** Every occurrence of each enabled job inside the window, soonest first, then by name; and the runs overlapping it. */
+  timeline(window: ScheduleTimelineWindow): { scheduled: ScheduledRun[]; runs: TimelineRun[] };
 }
 
 export interface ScheduleServiceDeps {
@@ -48,6 +73,32 @@ const laterOf = (a: string | null | undefined, b: string | null | undefined): nu
   const times = [a, b].filter((time) => typeof time === "string").map((time) => Date.parse(time));
   return times.length === 0 ? undefined : Math.max(...times);
 };
+
+function toTimelineRun(row: SyncRunRow): TimelineRun {
+  return {
+    id: row.id,
+    jobId: row.jobId,
+    jobName: row.jobName,
+    diskId: row.diskId,
+    status: row.status,
+    startedAt: row.startedAt,
+    endedAt: row.endedAt,
+    warning: row.warningCode === null ? null : { code: row.warningCode, message: row.warningMessage ?? "" },
+  };
+}
+
+/** Each time the schedule falls due in `[from, to)`. */
+function occurrencesIn(schedule: Schedule, from: Date, to: Date, timeZone: string): Date[] {
+  const found: Date[] = [];
+  // nextOccurrence is strictly after its argument, so start a millisecond early to include `from` itself.
+  let cursor = new Date(from.getTime() - 1);
+  for (;;) {
+    const at = nextOccurrence(schedule, cursor, timeZone);
+    if (at === null || at.getTime() >= to.getTime() || at.getTime() <= cursor.getTime()) return found;
+    found.push(at);
+    cursor = at;
+  }
+}
 
 export function createScheduleService(deps: ScheduleServiceDeps): ScheduleService {
   const { database, clock, timeZone } = deps;
@@ -109,6 +160,34 @@ export function createScheduleService(deps: ScheduleServiceDeps): ScheduleServic
     nextDueAfter(now) {
       const next = nextRuns(withSchedules(), now)[0];
       return next === undefined ? null : new Date(next.at);
+    },
+
+    timeline({ from, to, diskId }) {
+      const jobs = withSchedules(diskId === undefined ? {} : { diskId });
+      const lastRuns = lastFinishedRunTimes(
+        db,
+        jobs.map(({ job }) => job.id),
+      );
+      const durations = new Map(lastRuns.map((run) => [run.jobId, Math.max(0, Date.parse(run.endedAt) - Date.parse(run.startedAt))]));
+      const scheduled = jobs
+        .flatMap(({ job, schedule }) =>
+          occurrencesIn(schedule, from, to, timeZone).map((at) => ({
+            jobId: job.id,
+            jobName: job.name,
+            diskId: job.diskId,
+            at: at.toISOString(),
+            expectedDurationMs: durations.get(job.id) ?? null,
+          })),
+        )
+        // Jobs come sorted by name and the sort is stable, so ties stay by name.
+        .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      const runs = listRunsInWindow(db, {
+        from: from.toISOString(),
+        to: to.toISOString(),
+        now: clock().toISOString(),
+        ...(diskId === undefined ? {} : { diskId }),
+      }).map(toTimelineRun);
+      return { scheduled, runs };
     },
   };
 }

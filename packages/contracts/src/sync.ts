@@ -572,6 +572,76 @@ export const upcomingRunsRoute = {
   response: upcomingRunsSchema,
 } as const;
 
+/** The longest window the schedule timeline answers for; the Week view asks for 7 days. */
+export const SCHEDULE_TIMELINE_MAX_WINDOW_MS = 8 * 24 * 60 * 60 * 1000;
+
+export const scheduleTimelineQuerySchema = z
+  .strictObject({
+    /** ISO UTC, inclusive. */
+    from: z.iso.datetime({ message: "Enter the window's start as an ISO date and time." }),
+    /** ISO UTC, exclusive. */
+    to: z.iso.datetime({ message: "Enter the window's end as an ISO date and time." }),
+    diskId: z.string().min(1).optional(),
+  })
+  .superRefine(({ from, to }, context) => {
+    const length = Date.parse(to) - Date.parse(from);
+    if (length <= 0) context.addIssue({ code: "custom", path: ["to"], message: "The window must end after it starts." });
+    else if (length > SCHEDULE_TIMELINE_MAX_WINDOW_MS)
+      context.addIssue({ code: "custom", path: ["to"], message: "The window can be at most 8 days long." });
+  });
+export type ScheduleTimelineQuery = z.infer<typeof scheduleTimelineQuerySchema>;
+
+/** One occurrence of an enabled job's schedule inside the window. */
+export const scheduledRunSchema = z.strictObject({
+  jobId: z.string(),
+  jobName: z.string(),
+  diskId: z.string(),
+  /** ISO UTC. */
+  at: z.iso.datetime(),
+  /** How long the job's last finished run took; null when it never finished a run. */
+  expectedDurationMs: z.number().int().nonnegative().nullable(),
+});
+export type ScheduledRun = z.infer<typeof scheduledRunSchema>;
+
+/** A run that started or ended inside the window, or is still running across it. Queued runs are left out. */
+export const timelineRunSchema = z.strictObject({
+  id: z.string(),
+  /** Null once the job is deleted. */
+  jobId: z.string().nullable(),
+  jobName: z.string(),
+  diskId: z.string(),
+  status: runStatusSchema,
+  /** ISO UTC; null for a run that ended without starting (skipped). */
+  startedAt: z.iso.datetime().nullable(),
+  /** ISO UTC; null while running. */
+  endedAt: z.iso.datetime().nullable(),
+  warning: runWarningSchema.nullable(),
+});
+export type TimelineRun = z.infer<typeof timelineRunSchema>;
+
+export const scheduleTimelineSchema = z.strictObject({
+  /** The host's IANA time zone, which schedules use. */
+  timeZone: z.string(),
+  from: z.iso.datetime(),
+  to: z.iso.datetime(),
+  /** Every occurrence inside the window, soonest first. */
+  scheduled: z.array(scheduledRunSchema),
+  /** Oldest start first. */
+  runs: z.array(timelineRunSchema),
+});
+export type ScheduleTimeline = z.infer<typeof scheduleTimelineSchema>;
+
+/**
+ * `GET /api/schedules/timeline?from=&to=&diskId=`: every occurrence of every enabled, scheduled job in the window
+ * and the runs that overlap it; 400 for a window that is empty, reversed or longer than 8 days.
+ */
+export const scheduleTimelineRoute = {
+  method: "GET",
+  path: "/api/schedules/timeline",
+  query: scheduleTimelineQuerySchema,
+  response: scheduleTimelineSchema,
+} as const;
+
 // ---------------------------------------------------------------------------------------------------------------
 // Streams (platform 0011)
 // ---------------------------------------------------------------------------------------------------------------

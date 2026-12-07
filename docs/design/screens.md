@@ -77,19 +77,22 @@ em dash.
 [platform 0011](../platform/decisions/0011-live-run-progress.md).
 
 - **Purpose:** what needs attention now, and every disk at a glance.
-- **Shows:**
+- **Shows:** the notices across the top, then a 2:1 grid: Running now and Schedule on the left, Next
+  scheduled runs and the disks on the right. On a narrow screen the columns stack.
   - one alert per [notice](#notices): danger for a failed run, warning for a skipped run or a
     warning. It shows the newest 50 (`GET /api/runs?filter=notices`); past them, a line says how
     many more there are, with a link to Run history;
   - **Running now:** one block per disk with a queued or running run: the run in progress with the
     same live progress as [Run](#run), fed by the runs stream, and under it "Next in queue", that
     disk's queued runs in the order they run;
+  - **Schedule:** the [schedule timeline](#schedule-timeline) for every disk, Day by default. Empty,
+    it links to Sync jobs;
   - **Next scheduled runs:** the next 5, with job, disk and time in the host's time zone. A time
     that has passed drops off at once; the list is asked for again when a run ends, a job changes
     and every minute. Empty, it says "No scheduled runs" with a link to Sync jobs;
-  - a card per disk: its state badge, pool space (`QuotaMeter`, or an em dash when the pool was
-    never read), queue, last run and next run, from the same sources as the Disks table. It shows
-    what the server last saw and never wakes a disk.
+  - under it, the disks as one column of cards: each with its state badge, pool space
+    (`QuotaMeter`, or an em dash when the pool was never read), queue, last run and next run, from
+    the same sources as the Disks table. It shows what the server last saw and never wakes a disk.
 - **Actions:** Add disk; Mark seen on each notice, and Run again on a failed or skipped one whose
   job still exists; open a run, a job or a disk. Run again starts the job with the run's own Dry
   run choice and without Keep awake; when the job is already queued or running, the notice offers
@@ -176,7 +179,8 @@ shows the disk's label, its state badge, and its model and pool.
 [sync 0003](../sync/decisions/0003-runs-queue-and-overlap.md).
 
 - **Purpose:** the jobs that copy to this disk; they share its queue and run one at a time.
-- **Shows:** the same table as [Sync jobs](#sync-jobs), for this disk only.
+- **Shows:** the [schedule timeline](#schedule-timeline) for this disk alone (one lane, no lane
+  label), Week by default, then the same table as [Sync jobs](#sync-jobs), for this disk only.
 - **Actions:** New sync job, and the row actions of Sync jobs.
 - **States:** default; empty.
 - **Leads to:** Job, Create sync job.
@@ -299,13 +303,39 @@ v1 has no way to remove a disk: the devices docs don't define one.
 [sync 0004](../sync/decisions/0004-rsync-options-and-deletion.md).
 
 - **Purpose:** every sync job.
-- **Shows:** a table of Job (name and share), Disk, Folder, Schedule, Last run (with the New badge of
-  a notice), Next run and Status (Enabled or Disabled).
+- **Shows:** the [schedule timeline](#schedule-timeline) for every disk, Week by default, above a
+  table of Job (name and share), Disk, Folder, Schedule, Last run (with the New badge of a notice),
+  Next run and Status (Enabled or Disabled).
 - **Actions:** New sync job; per row, Run now and a menu with Dry run, Edit, Disable or Enable, and
   Delete. Delete asks first and says it goes to the audit log; it is disabled while the job has a
   queued or running run.
-- **States:** default; empty (New sync job); loading; error.
+- **States:** default; empty (New sync job, and no timeline); loading; error.
 - **Leads to:** Job, Create sync job, Edit sync job, Run.
+
+### Schedule timeline
+
+A card titled Schedule on [Sync jobs](#sync-jobs), the [Overview](#overview) and
+[Disk › Sync jobs](#disk--sync-jobs), fed by `GET /api/schedules/timeline`
+([spec](../sync/spec.md)). Design: [schedule-timeline-overview-audit.html](schedule-timeline-overview-audit.html).
+
+- **Shows:** one lane per disk, in the Disks list's order, on a horizontal time axis in the host's
+  time zone ("Times in {zone}"). Day is 12 hours back to 12 hours ahead, with hour ticks; Week is 1
+  day back to 6 days ahead, with day ticks. A now line moves with the clock, and the past side is
+  shaded.
+  - each scheduled run from now on is a dashed block in its disk's chart colour, as long as the
+    job's last finished run; a job that never ran gets a thin marker. Scheduled times already past
+    are not drawn: the past shows what really ran;
+  - each run that overlaps the window is a solid block from its start to its end (or to now while
+    running), toned like its Status badge: succeeded, succeeded with a warning or skipped, failed,
+    running (striped), cancelled. Queued runs are in Running now instead;
+  - blocks that overlap in a lane stack into extra rows; a block wide enough shows its job name;
+  - a legend under the chart.
+- **Actions:** the Day / Week switch; hovering or focusing a block shows the job, its time and the
+  schedule (or, for a run, its outcome and how long it took); clicking opens the Job or the Run.
+- **States:** default; loading; error with Try again inside the card; empty ("No scheduled runs in
+  this window", with a link to Sync jobs on the Overview). It is asked for again when a run ends, a
+  job changes and every minute. On a narrow screen the chart scrolls sideways with the lane labels
+  pinned.
 
 ## Create sync job and Edit sync job
 
@@ -402,6 +432,11 @@ v1 has no way to remove a disk: the devices docs don't define one.
   disk filter; Previous and Next pages. The entries are snapshot removals, prunes, protects and
   unprotects, Import anyway, Delete sync job, and the files a mirror run deleted. A snapshot entry's
   Detail names each `dataset@name` and its result, and marks Other snapshots "not made by NotLost".
+  Detail shows one line, cut off with an ellipsis, and a Show details button; an empty Detail shows
+  an em dash and no button.
+- **Actions:** Show details opens the whole entry in a dialog titled with its What: When (UTC), Who,
+  What, Disk, Result and the full Detail with its line breaks kept. Closing it returns focus to the
+  button.
 - **States:** default; empty; loading; error.
 
 ## Questions this map answers

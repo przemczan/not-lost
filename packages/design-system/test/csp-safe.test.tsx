@@ -36,6 +36,7 @@ import {
   IconButton,
   IconButtonLink,
   Input,
+  LaneTimeline,
   Logo,
   Menu,
   PageHeader,
@@ -184,6 +185,70 @@ const cases: Readonly<Record<string, Case>> = {
   IconButton: { element: <IconButton icon={<Icon name="files" />} label="Files" /> },
   IconButtonLink: { element: <IconButtonLink href="/download" download icon={<Icon name="download" />} label="Download" /> },
   Input: { element: <Input label="Email" error="Required" iconLeft={<Icon name="files" />} suffix="@" /> },
+  LaneTimeline: {
+    element: (
+      <LaneTimeline
+        aria-label="Schedule"
+        start={0}
+        end={86_400_000}
+        now={43_200_000}
+        lanes={[{ id: "archive", label: "Archive", color: "chart-2" }]}
+        items={[
+          {
+            id: "r1",
+            laneId: "archive",
+            start: 3_600_000,
+            end: 7_200_000,
+            kind: "actual",
+            tone: "success",
+            label: "Photos",
+            tooltip: "Photos · succeeded",
+            href: "/runs/r1",
+          },
+          {
+            id: "r2",
+            laneId: "archive",
+            start: 39_600_000,
+            end: 43_200_000,
+            kind: "actual",
+            ongoing: true,
+            label: "Music",
+            tooltip: "Music · running",
+            href: "/runs/r2",
+          },
+          {
+            id: "j1",
+            laneId: "archive",
+            start: 50_400_000,
+            end: 54_000_000,
+            kind: "planned",
+            label: "Photos",
+            tooltip: "Photos · 14:00",
+            href: "/jobs/j1",
+          },
+          {
+            id: "j2",
+            laneId: "archive",
+            start: 61_200_000,
+            end: null,
+            kind: "planned",
+            label: "Docs",
+            tooltip: "Docs · 17:00",
+            href: "/jobs/j2",
+          },
+        ]}
+        ticks={[
+          { at: 0, label: "Tue 8", strength: "day" },
+          { at: 21_600_000, label: "06", strength: "major" },
+          { at: 25_200_000, strength: "minor" },
+        ]}
+      />
+    ),
+    interact: async (user) => {
+      await user.hover(screen.getByRole("link", { name: /^Photos, Photos · 14:00/ }));
+      expect(await screen.findByRole("tooltip")).toBeTruthy();
+    },
+  },
   Menu: {
     element: <Menu trigger={<button type="button">Actions</button>} items={menuItems} />,
     interact: async (user) => {
