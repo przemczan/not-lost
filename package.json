@@ -8,6 +8,7 @@
     "node": ">=24.11 <25"
   },
   "scripts": {
+    "build": "pnpm -r build",
     "lint": "oxlint --type-aware && node scripts/check-brand.ts",
     "typecheck": "tsc -b",
     "format": "prettier --write .",

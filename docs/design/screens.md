@@ -149,7 +149,7 @@ shows the disk's label, its state badge, and its model and pool.
     port, sleep setting, retention, last woken and next run.
 - **Actions:**
   - **Wake disk** keeps the disk awake like a browse session (see
-    [Choices the domain docs leave open](#choices-the-domain-docs-leave-open)).
+    [devices 0004](../devices/decisions/0004-operation-queue-and-leases.md)).
   - **Sleep disk** is disabled with its reason while a run is queued or running. While a browse
     session is open it asks "End browsing and sleep?" first.
   - **Cancel run** on a queued run, after a confirm dialog.
@@ -357,23 +357,3 @@ These were left to the screen design by the domain READMEs:
 - **What each snapshot shows, and how Used is shown:** see [Disk › Snapshots](#disk--snapshots).
 - **What the file browser looks like, and how to switch between live and a snapshot:** the View menu
   on [Disk › Files](#disk--files), and Browse on Disk › Snapshots.
-
-## Choices the domain docs leave open
-
-The prototype shows these; confirm or change them in the domain docs before they are built.
-
-- **Sign-in pause:** 5 wrong passwords pause sign-in for 15 minutes.
-  [platform 0001](../platform/decisions/0001-access-and-sign-in.md) gives no numbers (platform
-  README, open questions).
-- **Wake by hand:** Wake disk takes a "Woken by hand" lease that lasts until 10 minutes after the
-  last action on the disk, like a browse session. [devices 0004](../devices/decisions/0004-operation-queue-and-leases.md)
-  defines only run and browse leases.
-- **Monthly schedule:** days 1 to 28, so every month has the day.
-  [sync 0002](../sync/decisions/0002-schedules.md) says only "monthly on a day".
-- **Audit log:** "sync-delete actions" in [platform 0002](../platform/decisions/0002-secrets-and-audit-log.md)
-  is read as Delete sync job and the files a mirror run deletes. Automatic prunes and mirror
-  deletions are recorded under the admin account, as "who" is always that account.
-- **Jobs with a run queued or running:** Delete is disabled until the run ends or is cancelled, and
-  edits apply from the next run.
-- **Delete sync job and run history:** what deleting a job does to its run history (sync README,
-  open questions).

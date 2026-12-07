@@ -14,7 +14,7 @@ A schedule belongs to a job and is set with a simple picker. The in-app schedule
 
 ## Decision
 
-- Each job has at most one schedule: daily, weekly on chosen weekdays, or monthly on a day, at a time of day. It is stored as structured data and the UI has no cron syntax. The time zone is the host's.
+- Each job has at most one schedule: daily, weekly on chosen weekdays, or monthly on a day from 1 to 28 (so every month has it), at a time of day. It is stored as structured data and the UI has no cron syntax. The time zone is the host's.
 - Due jobs go into their disk's queue ([0003](0003-runs-queue-and-overlap.md)), so jobs due together share one wake and sleep cycle.
 - A run missed because the server was down is started once on the next start when it is less than 12 hours late. An older one is not run and a `skipped` run is written to history. A run missed because the same job was still running is skipped the same way.
 - A disabled job is not scheduled.

@@ -18,6 +18,7 @@ The app runs root operations and can destroy snapshots, so access needs a bounda
 - The app binds to a LAN address and is not exposed to the internet. Remote use goes through the user's own VPN.
 - There is one user, a single admin account, and no roles.
 - The user signs in with a local password stored hashed, and keeps a session cookie.
+- Five wrong passwords in a row pause sign-in for 15 minutes.
 - The app serves plain HTTP. TLS is optional, through a reverse proxy the user runs.
 
 ## Consequences

@@ -14,7 +14,7 @@ SMB credentials are encrypted at rest in the app's database with a key in a root
 ## Decision
 
 - SMB passwords and other secrets are encrypted at rest in the database. The key lives in a key file on the host, readable by root only, outside the database.
-- Destructive actions (snapshot, pool and sync-delete actions) are recorded in an append-only audit log in the database: who, what, when and result.
+- Destructive actions (snapshot, pool and sync-delete actions: deleting a sync job, and the files a mirror run deletes) are recorded in an append-only audit log in the database: who, what, when and result. Automatic snapshot prunes and mirror deletions are recorded under the admin account.
 
 ## Consequences
 

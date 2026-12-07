@@ -15,7 +15,7 @@ Every run's summary is kept forever. Full log lines are kept 90 days, at most 20
 - A run summary has: job, disk, trigger (schedule, manual, dry run), status, queued, start and end times, files and bytes copied, files deleted, and the error. Summaries are never removed.
 - Log lines are kept 90 days. Each run keeps at most 20,000 lines: error lines are always kept, and when the cap is hit the middle of the file listing is trimmed.
 - The numbers are fixed defaults in one place in the code, not user settings in v1.
-- What happens to a job's history when the job is deleted is not decided here (see the [README](../README.md)).
+- Deleting a job keeps its runs in history, labelled with the deleted job's name.
 
 ## Consequences
 

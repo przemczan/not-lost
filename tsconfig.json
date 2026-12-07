@@ -1,4 +1,29 @@
 {
   "files": [],
-  "references": [{ "path": "packages/design-system" }, { "path": "scripts" }]
+  "references": [
+    {
+      "path": "packages/design-system"
+    },
+    {
+      "path": "packages/contracts"
+    },
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/host"
+    },
+    {
+      "path": "apps/server"
+    },
+    {
+      "path": "apps/web"
+    },
+    {
+      "path": "apps/helper"
+    },
+    {
+      "path": "scripts"
+    }
+  ]
 }

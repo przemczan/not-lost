@@ -1,0 +1,11 @@
+{
+  "extends": "@notlost/tsconfig/node.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": ".tsbuild",
+    "emitDeclarationOnly": true,
+    "types": [],
+    "tsBuildInfoFile": ".tsbuild/tsconfig.tsbuildinfo"
+  },
+  "include": ["src", "vitest.config.ts"]
+}

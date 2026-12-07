@@ -24,7 +24,6 @@ Each question names the decision Task expected to settle it, or says it is defer
 
 1. Deferred: failure notices by email or webhook (later Task, see [0005](decisions/0005-failures-cancel-and-notices.md)).
 2. Deferred: a bandwidth limit per job (see [0004](decisions/0004-rsync-options-and-deletion.md)).
-3. Deferred: what happens to a job's run history when the job is deleted (see [0006](decisions/0006-run-history-and-logs.md)).
 
 How the app shows a run's live progress and failures is decided in the [v1 screen map](../design/screens.md#run).
 

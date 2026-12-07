@@ -13,7 +13,7 @@ The server keeps one operation queue per disk for wake, import, export and sleep
 ## Decision
 
 - Wake, import, export and sleep of a disk run one at a time through its queue in the server.
-- A run holds a lease while it is queued or running. A browse session holds a lease that ends 10 minutes after its last request.
+- A run holds a lease while it is queued or running. A browse session holds a lease that ends 10 minutes after its last request. Waking a disk by hand takes a "Woken by hand" lease that ends 10 minutes after the last action on the disk.
 - A disk exports and sleeps only when no lease is held. A manual sleep is refused while a run is active; while someone browses, the UI asks to end browsing first.
 - The helper refuses a second mutating operation on the same disk, as a second line of defence.
 - Different disks do not block each other.

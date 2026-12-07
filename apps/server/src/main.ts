@@ -1,0 +1,27 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { loadConfig } from "./config.ts";
+import { buildServer } from "./server.ts";
+
+const config = loadConfig(process.env);
+const hasWebApp = existsSync(join(config.webRoot, "index.html"));
+
+const app = await buildServer({
+  databasePath: config.databasePath,
+  ...(hasWebApp ? { webRoot: config.webRoot } : {}),
+  logger: { level: config.logLevel },
+});
+if (!hasWebApp) app.log.warn({ webRoot: config.webRoot }, "No built web app found; serving the API only");
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    void app.close();
+  });
+}
+
+try {
+  await app.listen({ host: config.host, port: config.port });
+} catch (error) {
+  app.log.error(error, "The server could not start");
+  process.exit(1);
+}

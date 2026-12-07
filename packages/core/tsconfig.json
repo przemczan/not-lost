@@ -1,0 +1,10 @@
+{
+  "extends": "@notlost/tsconfig/node.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": ".tsbuild",
+    "emitDeclarationOnly": true,
+    "tsBuildInfoFile": ".tsbuild/tsconfig.tsbuildinfo"
+  },
+  "include": ["src", "drizzle.config.ts", "vitest.config.ts"]
+}

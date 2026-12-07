@@ -20,6 +20,7 @@ The user wants an installation script like not-unreachable's. Its installer chec
 - Releases live in `/opt/notlost/<version>`, each with its own installer and the signing keys it trusts. `current` links to the one in use.
 - Upgrade: run the installer again, or `sudo notlost upgrade`. The new release is unpacked next to the old one, `current` is switched, units are replaced and the service restarts. The database is backed up before it is migrated. Config, key and data are left alone. The previous release is kept; older ones are removed.
 - Rollback: if the new release fails to start, the installer rolls back to the previous release and restores the pre-migration database backup. `sudo notlost rollback` does the same by hand.
+- Release signing and the release pipeline follow not-unreachable: `scripts/release/*` and `.github/workflows/release.yml` build the tarballs, `SHA256SUMS`, its signature and the SBOM, and sign with the release keys.
 - Updating from the UI is not in v1. The UI may show the running version, but installing is done on the server.
 
 ## Consequences

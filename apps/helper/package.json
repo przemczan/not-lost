@@ -1,0 +1,16 @@
+{
+  "name": "@notlost/helper",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js"
+  },
+  "devDependencies": {
+    "@notlost/tsconfig": "workspace:*"
+  }
+}

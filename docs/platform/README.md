@@ -30,8 +30,6 @@ How the app runs on the NAS host, root access, users, secrets and stack. Read it
 Each question names the decision Task expected to settle it, or "no Task".
 
 1. What are the helper's allow-listed operations and their argument rules, exactly? (no Task; written in the helper's spec when it is built)
-2. Where are the release signing keys generated and kept, and how is the release built and published? (no Task)
-3. Which sandbox settings do the web unit and the helper unit need to work with the host's ZFS, sysfs and mounts? (no Task)
-4. How many wrong passwords pause sign-in, and for how long? ([0001](decisions/0001-access-and-sign-in.md) gives no numbers; the [v1 screen map](../design/screens.md#sign-in) shows 5 tries and 15 minutes.) (no Task)
+2. Which sandbox settings do the web unit and the helper unit need to work with the host's ZFS, sysfs and mounts? (no Task)
 
 What `notlost migrate-nas-sync` imports is decided in [sync 0007](../sync/decisions/0007-nas-sync-import.md), and catch-up of missed runs in [sync 0002](../sync/decisions/0002-schedules.md).
