@@ -10,7 +10,8 @@
     "build": "tsc -p tsconfig.build.json && node scripts/copy-web.ts",
     "dev": "node --watch --conditions=@notlost/source src/main.ts",
     "start": "node dist/main.js",
-    "admin:reset": "node --conditions=@notlost/source src/cli.ts reset-admin"
+    "admin:reset": "node --conditions=@notlost/source src/cli.ts reset-admin",
+    "backup": "node --conditions=@notlost/source src/cli.ts backup"
   },
   "dependencies": {
     "@fastify/static": "10.1.12",

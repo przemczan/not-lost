@@ -33,3 +33,5 @@ Config and the key live under `/etc/notlost`, data under `/var/lib/notlost`, log
 - The helper unit's sandbox must let it read `/var/lib/notlost` and `/etc/notlost/credentials`; the web unit's must keep `/etc/notlost/credentials` out of reach.
 - A host without ZFS installs fine; the app reports the gap instead of failing at install.
 - Upgrades leave config, key and data alone, so rollback only needs the pre-migration database backup.
+
+The owners, modes and sandbox settings that follow from this are in the [deployment spec](../deployment-spec.md).

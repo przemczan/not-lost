@@ -58,14 +58,16 @@ describe("checkBrand", () => {
     expect(checkBrand(root).map(formatMatch)).toEqual([`${file}: file name matches "${match}"`]);
   });
 
-  it("checks nas-sync/ too, and files git doesn't track yet", () => {
+  it("checks nas-sync/ and deploy/ too, and files git doesn't track yet", () => {
     const root = repository({});
     mkdirSync(path.join(root, "nas-sync"));
+    mkdirSync(path.join(root, "deploy"));
     writeFileSync(path.join(root, "nas-sync", "sync-to-usb.sh"), `echo ${SOURCE}\n`);
-    expect(checkBrand(root).map((match) => match.path)).toEqual(["nas-sync/sync-to-usb.sh"]);
+    writeFileSync(path.join(root, "deploy", "install.sh"), `echo ${SOURCE}\n`);
+    expect(checkBrand(root).map((match) => match.path)).toEqual(["deploy/install.sh", "nas-sync/sync-to-usb.sh"]);
   });
 
-  it("passes on Drizzle's .notNull(), on words ending in nu- and outside apps/, packages/ and nas-sync/", () => {
+  it("passes on Drizzle's .notNull(), on words ending in nu- and outside the checked directories", () => {
     const root = repository({
       "apps/server/src/schema.ts": 'export const name = text("name").notNull();\nconst dnns_x = 1; // no word boundary before the prefix\n',
       "packages/design-system/src/menu.css": ".menu-item { width: var(--menu_w); }\n",

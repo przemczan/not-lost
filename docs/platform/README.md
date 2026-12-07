@@ -5,6 +5,8 @@ How the app runs on the NAS host, root access, users, secrets and stack. Read it
 ## Links
 
 - [Spec](spec.md)
+- [Deployment spec](deployment-spec.md): paths, owners and modes, the units and their sandbox settings, the start check, rollback and backups.
+- [Install guide](install.md): installing, upgrading, rolling back, and the maintainer's release checklist.
 - [Helper spec](helper-spec.md): the root helper's protocol, allow-list and argument rules.
 - [Research: nas-sync](research/nas-sync.md)
 - [Design system](../design/design-system.md)
@@ -28,8 +30,6 @@ How the app runs on the NAS host, root access, users, secrets and stack. Read it
 
 ## Open questions
 
-Each question names the decision Task expected to settle it, or "no Task".
-
-1. Which sandbox settings do the web unit and the helper unit need to work with the host's ZFS, sysfs and mounts? (no Task)
+None.
 
 What `notlost migrate-nas-sync` imports is decided in [sync 0007](../sync/decisions/0007-nas-sync-import.md), and catch-up of missed runs in [sync 0002](../sync/decisions/0002-schedules.md).

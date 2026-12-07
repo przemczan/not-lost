@@ -1,0 +1,15 @@
+# The root helper's socket (docs/platform/deployment-spec.md, "systemd units"). systemd creates
+# /run/notlost and the socket, and starts the helper on the first connection.
+[Unit]
+Description=NotLost root helper socket
+
+[Socket]
+ListenStream=/run/notlost/helper.sock
+SocketUser=notlost
+SocketGroup=notlost
+SocketMode=0600
+DirectoryMode=0755
+Accept=no
+
+[Install]
+WantedBy=sockets.target

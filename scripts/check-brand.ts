@@ -1,5 +1,5 @@
 /**
- * Fails when a source brand is left anywhere in apps/, packages/ or nas-sync/: in a file's contents
+ * Fails when a source brand is left anywhere in apps/, packages/, nas-sync/ or deploy/: in a file's contents
  * or in its path (docs/design/design-system.md, "Check that nothing is left"). The sources are
  * NotNullSoft, which the design system first came from, and NotUnreachable, which NotLost copied it
  * from. docs/design/ is not checked, as it has to name the sources. The pattern is deliberately not
@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 export const BRAND_PATTERN = /notnullsoft|not[-_ ]null[-_ ]soft|\bnns[-_]|nnsoft|notunreachable|not[-_ ]unreachable|\bnu[-_]/i;
-export const CHECKED_DIRECTORIES = ["apps", "packages", "nas-sync"] as const;
+export const CHECKED_DIRECTORIES = ["apps", "packages", "nas-sync", "deploy"] as const;
 
 export interface BrandMatch {
   /** The file's path from the repository's root. */

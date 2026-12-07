@@ -1,0 +1,38 @@
+# The root helper (docs/platform/deployment-spec.md, "systemd units"). Started by its socket, so it
+# has no [Install] section. It has no mount namespace: see the spec's sandbox table for why.
+[Unit]
+Description=NotLost root helper
+Requires=notlost-helper.socket
+After=notlost-helper.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node --disable-proto=delete /opt/notlost/current/helper/dist/main.js
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+Environment=NOTLOST_DATABASE_PATH=/var/lib/notlost/notlost.db
+Environment=NOTLOST_KEY_PATH=/etc/notlost/credentials/master.key
+Environment=NOTLOST_SMB_MOUNT_ROOT=/run/notlost/mnt
+Environment=NOTLOST_HELPER_SOCKET=/run/notlost/helper.sock
+EnvironmentFile=/etc/notlost/config.env
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=30s
+
+# Hardening, without a mount namespace
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_CHOWN CAP_FSETID CAP_MKNOD
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount
+UMask=0077
+DevicePolicy=closed
+DeviceAllow=/dev/zfs rw
+DeviceAllow=block-sd rw
+# V8's JIT needs writable and executable memory, so MemoryDenyWriteExecute stays off.
+MemoryDenyWriteExecute=no
+LimitNOFILE=65536

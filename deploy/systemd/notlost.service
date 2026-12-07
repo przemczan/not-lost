@@ -1,0 +1,61 @@
+# NotLost web process (docs/platform/deployment-spec.md, "systemd units"), installed by
+# deploy/install.sh as /etc/systemd/system/notlost.service. deploy/install/test checks that it
+# matches the spec.
+[Unit]
+Description=NotLost web process
+Wants=network-online.target notlost-helper.socket
+After=network-online.target notlost-helper.socket
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=all
+User=notlost
+Group=notlost
+WorkingDirectory=/opt/notlost/current/server
+ExecStart=/usr/bin/node --disable-proto=delete dist/main.js
+EnvironmentFile=/etc/notlost/config.env
+Environment=NODE_ENV=production
+Environment=NOTLOST_DATABASE_PATH=/var/lib/notlost/notlost.db
+Environment=NOTLOST_HELPER_SOCKET=/run/notlost/helper.sock
+StateDirectory=notlost
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+
+# Hardening
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @mount
+# V8's JIT needs writable and executable memory, so MemoryDenyWriteExecute stays off.
+MemoryDenyWriteExecute=no
+# The key and the SMB credentials are the helper's alone.
+InaccessiblePaths=/etc/notlost/credentials
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

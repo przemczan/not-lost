@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createHelperClient } from "./helper/index.ts";
 import { loadConfig } from "./config.ts";
+import { notifyReady } from "./ready.ts";
 import { buildServer } from "./server.ts";
 
 const config = loadConfig(process.env);
@@ -23,6 +24,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 
 try {
   await app.listen({ host: config.host, port: config.port });
+  await notifyReady(process.env);
 } catch (error) {
   app.log.error(error, "The server could not start");
   process.exit(1);

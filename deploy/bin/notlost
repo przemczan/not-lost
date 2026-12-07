@@ -1,0 +1,146 @@
+#!/bin/bash
+# notlost: the management command, installed as /usr/local/bin/notlost (root 0755)
+# (docs/platform/decisions/0005-management-command.md).
+#
+# Only root runs it. This release ships the frame: help, upgrade, rollback and the helper that runs a
+# command as the service user in the web unit's sandbox. The other subcommands come in later releases.
+set -euo pipefail
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+readonly SERVICE_USER=notlost
+# Only the tests set NOTLOST_INSTALL_ROOT, to point the command at stub scripts in a temp folder.
+readonly INSTALL_ROOT="${NOTLOST_INSTALL_ROOT:-/opt/notlost}"
+readonly RELEASE_DIR="$INSTALL_ROOT/current"
+readonly CONFIG_FILE=/etc/notlost/config.env
+
+readonly SUBCOMMANDS=(status setup doctor upgrade rollback backup restore reset-admin migrate-nas-sync uninstall logs)
+
+# The web unit's settings that shape what a process sees, for run_as_service_user.
+# shellcheck disable=SC2034 # read through run_as_service_user's nameref.
+readonly SANDBOX_PROPERTIES=(
+  "User=$SERVICE_USER"
+  "Group=$SERVICE_USER"
+  "WorkingDirectory=$RELEASE_DIR/server"
+  "EnvironmentFile=$CONFIG_FILE"
+  "Environment=NODE_ENV=production NOTLOST_DATABASE_PATH=/var/lib/notlost/notlost.db NOTLOST_HELPER_SOCKET=/run/notlost/helper.sock"
+  "StateDirectory=notlost"
+  "UMask=0077"
+  "ProtectSystem=strict"
+  "ProtectHome=yes"
+  "PrivateTmp=yes"
+  "PrivateDevices=yes"
+  "NoNewPrivileges=yes"
+  "CapabilityBoundingSet="
+  "InaccessiblePaths=/etc/notlost/credentials"
+  "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6"
+  "SystemCallFilter=@system-service"
+  "SystemCallFilter=~@privileged @mount"
+  "SystemCallArchitectures=native"
+  "RestrictNamespaces=yes"
+  "LockPersonality=yes"
+  "ProtectKernelTunables=yes"
+  "ProtectKernelModules=yes"
+  "ProtectKernelLogs=yes"
+  "ProtectControlGroups=yes"
+  "ProtectClock=yes"
+  "ProtectHostname=yes"
+  "RestrictRealtime=yes"
+  "RestrictSUIDSGID=yes"
+  "ProcSubset=pid"
+  "ProtectProc=invisible"
+  "RemoveIPC=yes"
+  "MemoryDenyWriteExecute=no"
+)
+
+die() {
+  printf 'notlost: %s\n' "$1" >&2
+  exit "${2:-1}"
+}
+
+# Runs a command as the service user in a transient unit with the web unit's sandbox.
+run_as_service_user() {
+  local arguments=(--wait --pipe --collect "--description=notlost $1")
+  local property
+  for property in "${SANDBOX_PROPERTIES[@]}"; do
+    arguments+=(-p "$property")
+  done
+  systemd-run "${arguments[@]}" -- "$@"
+}
+
+show_usage() {
+  cat <<'USAGE'
+Usage: sudo notlost <command>
+
+Commands:
+  status                         Version in use, service and helper state, host tool check.
+  setup                          Checks and installs host tools, and checks the pool and permissions.
+  doctor                         Same checks as setup, reported only.
+  backup                         Backs up the database and config now.
+  restore <file>                 Stops the service, puts a backup back, starts the service.
+  upgrade [--version <v>]        Fetches, verifies and installs the latest or the given release.
+  rollback                       Returns to the previous release and the pre-migration database.
+  reset-admin                    Sets a new admin password, for first run or when it is forgotten.
+  migrate-nas-sync <config.json> Imports an existing nas-sync config.
+  uninstall [--purge]            Removes the app; keeps config, key and data unless --purge.
+  logs                           Wraps journalctl for the NotLost units.
+  help                           Shows this text.
+USAGE
+}
+
+upgrade() {
+  if (($# == 0)); then
+    exec "$RELEASE_DIR/installer/bootstrap-install.sh"
+  elif (($# == 2)) && [[ "$1" == --version && -n "$2" ]]; then
+    exec "$RELEASE_DIR/installer/bootstrap-install.sh" --version "$2"
+  fi
+  die "usage: notlost upgrade [--version <v>]" 2
+}
+
+rollback() {
+  (($# == 0)) || die "usage: notlost rollback" 2
+  exec "$RELEASE_DIR/installer/install.sh" --rollback
+}
+
+contains() {
+  local wanted="$1" item
+  shift
+  for item in "$@"; do
+    [[ "$item" == "$wanted" ]] && return 0
+  done
+  return 1
+}
+
+main() {
+  local command="${1:-}"
+  case "$command" in
+    "" | help | --help | -h)
+      show_usage
+      return 0
+      ;;
+  esac
+  [[ "$(id -u)" == 0 ]] || die "run it as root, such as with sudo. Nothing changed."
+
+  case "$command" in
+    upgrade)
+      shift
+      upgrade "$@"
+      ;;
+    rollback)
+      shift
+      rollback "$@"
+      ;;
+    *)
+      if contains "$command" "${SUBCOMMANDS[@]}"; then
+        printf 'notlost %s: not in this release yet\n' "$command" >&2
+        exit 2
+      fi
+      die "unknown command: $command (see notlost help)" 2
+      ;;
+  esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

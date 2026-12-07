@@ -1,8 +1,9 @@
-import { migrate, openDatabase, type Database } from "@notlost/core";
+import { openDatabase, type Database } from "@notlost/core";
 import Fastify, { type FastifyInstance } from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { systemClock, type Clock } from "./clock.ts";
 import { createUnavailableHelperClient, type HelperClient } from "./helper/index.ts";
+import { migrateWithBackup } from "./migrations.ts";
 import { registerHealthRoute } from "./health-route.ts";
 import { AuditLog } from "./modules/audit/audit-log.ts";
 import { registerAuditRoute } from "./modules/audit/audit-route.ts";
@@ -57,9 +58,10 @@ declare module "fastify" {
 
 /** Builds the server without listening, so tests use `inject()`: opens the database and applies its migrations. */
 export async function buildServer(options: ServerOptions): Promise<FastifyInstance> {
+  const clock = options.clock ?? systemClock;
   const database = openDatabase(options.databasePath);
   try {
-    migrate(database);
+    migrateWithBackup(database, options.databasePath, clock);
     const app = Fastify({ logger: options.logger ?? false, trustProxy: options.trustProxy ?? false });
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
@@ -69,7 +71,6 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     app.addHook("onClose", () => {
       database.sqlite.close();
     });
-    const clock = options.clock ?? systemClock;
     const sessions = createSessionsService(database, clock);
     const signIn = createSignInService(database, createPasswordHasher(), clock);
     const audit = new AuditLog(database, clock, app.log);

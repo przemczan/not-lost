@@ -1,0 +1,11 @@
+# Runs notlost-backup.service daily, and at the next boot after a missed day (platform 0006).
+[Unit]
+Description=NotLost daily database backup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=30m
+
+[Install]
+WantedBy=timers.target

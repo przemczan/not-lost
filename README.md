@@ -16,7 +16,8 @@ external USB drives (ZFS pools) on a schedule, with snapshots.
 | `packages/host/`          | `@notlost/host`: the host ports (USB, ZFS, SMB, rsync) and their adapters, still empty.                                               |
 | `packages/design-system/` | `@notlost/design-system`: tokens, components, layouts, brand and lint rules for NotLost's web UI. See `docs/design/design-system.md`. |
 | `packages/tsconfig/`      | `@notlost/tsconfig`: the shared TypeScript settings.                                                                                  |
-| `scripts/`                | Repository checks, such as `check-brand.ts`.                                                                                          |
+| `scripts/`                | Repository checks, such as `check-brand.ts`, and the release scripts in `scripts/release/`.                                           |
+| `deploy/`                 | The installer, systemd units, host tool checks and the `notlost` command, shipped in each release.                                    |
 | `docs/design/`            | Design notes.                                                                                                                         |
 
 ## Working on it
@@ -49,6 +50,10 @@ In `packages/design-system`, `pnpm tokens:check` checks the generated CSS, and
 
 `nas-sync/` is Bash and runs on the NAS host itself; `nas-sync/install-deps.sh`
 installs its `jq` and `dialog` there. Check its syntax with `bash -n`.
+
+## Releases and install
+
+A push to `main` releases through `.github/workflows/release.yml` when the repository variable `RELEASES_ENABLED` is `true`: per-architecture tarballs, an SBOM, `SHA256SUMS` and its ed25519 signature. The host installs with a one-line, signature-checking installer, and upgrades by running it again (`scripts/release/`, `deploy/`). See `docs/platform/install.md` for the install, upgrade, rollback and maintainer steps, and `docs/platform/deployment-spec.md` for the layout and the systemd units.
 
 ## Licence
 

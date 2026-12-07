@@ -1,7 +1,9 @@
-import { migrate, openDatabase } from "@notlost/core";
+import { openDatabase } from "@notlost/core";
+import { backUpScheduled } from "./backups.ts";
 import { systemClock } from "./clock.ts";
 import { readFirstLine, readHidden } from "./cli-input.ts";
 import { loadConfig } from "./config.ts";
+import { migrateWithBackup } from "./migrations.ts";
 import { createPasswordHasher, createSessionsService, resetAdminPassword } from "./modules/auth/index.ts";
 
 async function readNewPassword(): Promise<string> {
@@ -14,9 +16,10 @@ async function readNewPassword(): Promise<string> {
 
 async function resetAdmin(): Promise<void> {
   const password = await readNewPassword();
-  const database = openDatabase(loadConfig(process.env).databasePath);
+  const { databasePath } = loadConfig(process.env);
+  const database = openDatabase(databasePath);
   try {
-    migrate(database);
+    migrateWithBackup(database, databasePath, systemClock);
     await resetAdminPassword(database, createPasswordHasher(), createSessionsService(database, systemClock), password, systemClock);
   } finally {
     database.sqlite.close();
@@ -24,9 +27,21 @@ async function resetAdmin(): Promise<void> {
   process.stdout.write("The admin password is set. Every session is signed out.\n");
 }
 
+function backup(): void {
+  const { databasePath } = loadConfig(process.env);
+  const database = openDatabase(databasePath, { readonly: true });
+  try {
+    process.stdout.write(`${backUpScheduled(database.sqlite, databasePath, systemClock())}\n`);
+  } finally {
+    database.sqlite.close();
+  }
+}
+
 try {
-  if (process.argv[2] !== "reset-admin") throw new Error("Usage: cli reset-admin");
-  await resetAdmin();
+  const command = process.argv[2];
+  if (command === "reset-admin") await resetAdmin();
+  else if (command === "backup") backup();
+  else throw new Error("Usage: cli reset-admin | backup");
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;

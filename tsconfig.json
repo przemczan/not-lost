@@ -24,6 +24,9 @@
     },
     {
       "path": "scripts"
+    },
+    {
+      "path": "deploy/install"
     }
   ]
 }
