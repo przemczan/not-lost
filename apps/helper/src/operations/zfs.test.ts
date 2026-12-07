@@ -290,10 +290,23 @@ describe("zfs.destroySnapshots", () => {
     expect(await snapshotNames()).toContain(SNAPSHOT);
   });
 
+  it("answers a dry run's combined total over the names that passed", async () => {
+    host.fakes.zfs.addSnapshot({ dataset: "tank", name: "notlost-auto-20260103T000000Z", usedBytes: 7 });
+    host.fakes.zfs.addSnapshot({ dataset: "tank", name: "notlost-auto-20260104T000000Z", usedBytes: 5 });
+    const outcome = await handlers()["zfs.destroySnapshots"](
+      { pool: "tank", names: ["notlost-auto-20260103T000000Z", "notlost-auto-20260104T000000Z"], dryRun: true },
+      call,
+    );
+    expect(outcome.totalReclaimBytes).toBe(12);
+    expect(helperOperations["zfs.destroySnapshots"].result.safeParse(outcome).success).toBe(true);
+  });
+
   it("destroys the named snapshots once each and leaves others alone", async () => {
-    const { results } = await handlers()["zfs.destroySnapshots"]({ pool: "tank", names: [SNAPSHOT, SNAPSHOT], dryRun: false }, call);
-    expect(results.map((result) => result.name)).toEqual([SNAPSHOT]);
-    expect(helperOperations["zfs.destroySnapshots"].result.safeParse({ results }).success).toBe(true);
+    const outcome = await handlers()["zfs.destroySnapshots"]({ pool: "tank", names: [SNAPSHOT, SNAPSHOT], dryRun: false }, call);
+    expect(outcome.results.map((result) => result.name)).toEqual([SNAPSHOT]);
+    expect(outcome.totalReclaimBytes).toBeNull();
+    expect(helperOperations["zfs.destroySnapshots"].result.safeParse(outcome).success).toBe(true);
+    expect(helperOperations["zfs.destroySnapshots"].result.safeParse({ results: outcome.results }).success).toBe(false);
     expect(await snapshotNames()).toEqual(expect.arrayContaining([second, "mine"]));
     expect(await snapshotNames()).not.toContain(SNAPSHOT);
   });

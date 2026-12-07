@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
 import { installEventSource, makeDisk } from "./test-helpers.ts";
 
-const base = { "GET /api/session": signedIn, "GET /api/notices/summary": noUnseen, "GET /api/disks/d1": () => Response.json(makeDisk()) };
+const base = {
+  "GET /api/session": signedIn,
+  "GET /api/notices/summary": noUnseen,
+  "GET /api/disks/d1": () => Response.json(makeDisk()),
+  "GET /api/disks/d1/retention": () => Response.json({ days: 7, weeks: 1, months: 6 }),
+};
 const label = () => screen.getByLabelText<HTMLInputElement>(/Label/);
 const save = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" });
 const patched = (calls: { method: string; body: string | undefined }[]) => calls.find((call) => call.method === "PATCH")?.body;
@@ -20,7 +25,16 @@ describe("Disk › Settings", () => {
     expect(screen.getByText("1058:2621:WX12")).toBeTruthy();
     expect(screen.getByText("2-1")).toBeTruthy();
     expect(screen.getByText("1234567890123456789")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Retention not set, open Snapshots" }).getAttribute("href")).toBe("/disks/d1/snapshots");
+    expect((await screen.findByRole("link", { name: "7 days, 1 week, 6 months" })).getAttribute("href")).toBe("/disks/d1/snapshots");
+  });
+
+  it("shows an em dash for Retention, still linking to Snapshots, until it loads", async () => {
+    mockApi({ ...base, "GET /api/disks/d1/retention": () => new Promise<Response>(() => undefined) });
+    renderApp("/disks/d1/settings");
+
+    const link = await screen.findByRole("link", { name: "Retention not loaded, open Snapshots" });
+    expect(link.textContent).toBe("—");
+    expect(link.getAttribute("href")).toBe("/disks/d1/snapshots");
   });
 
   it("saves the trimmed label and the sleep setting, then says so", async () => {

@@ -83,6 +83,16 @@ export interface DestroySnapshotResult {
   readonly reclaimBytes: number;
 }
 
+/**
+ * What `destroySnapshots` answers, the same shape for both modes (helper-spec): a result per name, and for a dry
+ * run the space the names that passed would free together, from one combined `zfs destroy -nvp -r`, which counts
+ * blocks adjacent snapshots share. Null for a real destroy, and for a dry run where no name passed.
+ */
+export interface DestroySnapshotsOutcome {
+  readonly results: readonly DestroySnapshotResult[];
+  readonly totalReclaimBytes: number | null;
+}
+
 export const HOLD_TAG = "notlost";
 
 export interface ZfsPort {
@@ -98,8 +108,8 @@ export interface ZfsPort {
   listSnapshots(pool: string): Promise<Snapshot[]>;
   /** Recursive: one same-named snapshot on every dataset of the pool. */
   createSnapshot(pool: string, name: string, options?: { readonly label?: string }): Promise<void>;
-  /** One result per name, never `-R`. */
-  destroySnapshots(pool: string, names: readonly string[], options: { readonly dryRun: boolean }): Promise<DestroySnapshotResult[]>;
+  /** One result per name, never `-R`; a real destroy is one command per name, so each failure keeps its own message. */
+  destroySnapshots(pool: string, names: readonly string[], options: { readonly dryRun: boolean }): Promise<DestroySnapshotsOutcome>;
   /** Recursive hold with tag `notlost`. */
   hold(pool: string, name: string): Promise<void>;
   release(pool: string, name: string): Promise<void>;

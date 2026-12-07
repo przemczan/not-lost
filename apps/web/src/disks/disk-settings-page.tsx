@@ -1,11 +1,10 @@
 import type { DiskDetail } from "@notlost/contracts";
 import { Alert, Button, Card, DescriptionList, Input, Switch } from "@notlost/design-system";
 import { useState } from "react";
-import { Link } from "react-router";
+import { RetentionLink } from "../snapshots/index.ts";
 import { MISSING_VALUE } from "../ui/index.ts";
 import { useDisk } from "./disk-layout.tsx";
 import { diskUrl } from "./disk-queries.ts";
-import { RETENTION_LINK_NAME } from "./disk-labels.ts";
 import { errorCode, errorMessage, useDiskWrite } from "./use-disk-action.ts";
 
 const LABEL_MISSING = "Enter a label.";
@@ -110,11 +109,7 @@ export function DiskSettingsPage() {
             { label: "GUID", value: disk.poolGuid ?? MISSING_VALUE, mono: true },
             {
               label: "Retention",
-              value: (
-                <Link to={`/disks/${encodeURIComponent(disk.id)}/snapshots`} aria-label={RETENTION_LINK_NAME}>
-                  {MISSING_VALUE}
-                </Link>
-              ),
+              value: <RetentionLink diskId={disk.id} />,
             },
           ]}
         />

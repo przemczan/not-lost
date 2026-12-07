@@ -48,7 +48,8 @@ export const auditEntries = sqliteTable(
 /**
  * A backup disk. The USB columns are the device's fingerprint parts (devices 0001); `usb_port` is the sysfs bus
  * id it was last seen on, such as `2-1.3`. The pool columns are filled when the disk is added. The problem and
- * space columns are the last known facts; the live power state is never stored (devices 0002).
+ * space columns are the last known facts; the live power state is never stored (devices 0002). The retention columns
+ * are the disk's policy, shaped as the contracts' `RetentionPolicy` and checked by the server (snapshots 0002).
  */
 export const disks = sqliteTable(
   "disks",
@@ -71,6 +72,9 @@ export const disks = sqliteTable(
     poolSizeBytes: integer("pool_size_bytes"),
     poolAllocatedBytes: integer("pool_allocated_bytes"),
     spaceAt: text("space_at"),
+    retentionDays: integer("retention_days").notNull().default(7),
+    retentionWeeks: integer("retention_weeks").notNull().default(4),
+    retentionMonths: integer("retention_months").notNull().default(6),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },

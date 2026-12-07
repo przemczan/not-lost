@@ -16,8 +16,9 @@ Rollback destroys newer snapshots and live changes, and a clone writes to the po
 
 - Neither rollback nor clone is in v1. Getting a file back is a download from a snapshot ([browse 0003](../../browse/decisions/0003-downloads-and-read-only.md)).
 - The app supports OpenZFS 2.1 and later. It lists snapshots with `zfs list -Hp -t snapshot -r -o name,creation,used,referenced,userrefs,notlost:label -s creation <pool>`, parsed by tab. No JSON output is used. `notlost setup` and `doctor` report an older or missing ZFS.
-- Every `zfs` error of a create, destroy, hold or release is shown for its snapshot with ZFS's own message.
-- A failed automatic snapshot or prune does not fail the sync run: the run is successful and carries a warning, shown until seen like other notices ([sync 0005](../../sync/decisions/0005-failures-cancel-and-notices.md)).
+- The list groups the datasets' snapshots by the name after `@`, one row per name. Created and the label come from the pool root's snapshot; Used and Referenced are the sums over the datasets, Used as ZFS reports it with a hint that it changes as neighbours go.
+- Every `zfs` error of a create, destroy, hold or release is shown for its snapshot with ZFS's own message. A pool exported between the awake check and the call answers as asleep (409), not as a `zfs` failure.
+- A failed automatic snapshot or prune does not fail the sync run: the run is successful and carries a warning, shown until seen like other notices ([sync 0005](../../sync/decisions/0005-failures-cancel-and-notices.md)). Its codes: `snapshot-failed` (no prune follows), `snapshot-cancelled` and `prune-cancelled` (the run was cancelled before that step), and `prune-failed`.
 
 ## Consequences
 

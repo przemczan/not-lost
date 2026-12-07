@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   clearProblem,
   getDisk,
+  getRetention,
   IN_MEMORY,
   insertDisk,
   listDisks,
@@ -9,6 +10,7 @@ import {
   openDatabase,
   recordSpace,
   recordWake,
+  saveRetention,
   setDiskPort,
   setProblem,
   updateDiskSettings,
@@ -88,6 +90,24 @@ describe("disk queries", () => {
 
     clearProblem(database.db, "d1");
     expect(getDisk(database.db, "d1")).toMatchObject({ problemCode: null, problemMessage: null, problemAt: null });
+  });
+});
+
+describe("disk retention", () => {
+  it("keeps 7 days, 4 weeks and 6 months on a new disk, and has none for an unknown one", () => {
+    insertDisk(database.db, disk(), NOW);
+
+    expect(getRetention(database.db, "d1")).toEqual({ days: 7, weeks: 4, months: 6 });
+    expect(getRetention(database.db, "nope")).toBeNull();
+  });
+
+  it("saves a policy for one disk only", () => {
+    insertDisk(database.db, disk(), NOW);
+    insertDisk(database.db, disk({ id: "d2", label: "Other", usbSerial: "S2", poolGuid: "222" }), NOW);
+
+    saveRetention(database.db, "d1", { days: 0, weeks: 12, months: 999 });
+    expect(getRetention(database.db, "d1")).toEqual({ days: 0, weeks: 12, months: 999 });
+    expect(getRetention(database.db, "d2")).toEqual({ days: 7, weeks: 4, months: 6 });
   });
 });
 

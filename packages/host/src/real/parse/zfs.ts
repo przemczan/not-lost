@@ -55,6 +55,16 @@ export function parseDestroyPlan(output: string): DestroyPlan {
   return { candidates, reclaimBytes };
 }
 
+/**
+ * The `reclaim` of a combined `zfs destroy -nvp -r pool@a,b,c`: the space all the names free together, which counts
+ * the blocks adjacent snapshots share and so is more than the sum of their own reclaims.
+ */
+export function parseDestroyReclaim(output: string): number {
+  const line = output.split("\n").find((candidate) => candidate.startsWith("reclaim\t"));
+  if (line === undefined) throw new Error(`No reclaim line in: ${output.trim()}`);
+  return parseCount(line.slice("reclaim\t".length));
+}
+
 /** Parses `zfs holds -H`: `name<TAB>tag<TAB>timestamp`. */
 export function parseHolds(output: string): SnapshotHold[] {
   return tabRows(output, 3).map(([snapshot, tag, createdAt]) => ({

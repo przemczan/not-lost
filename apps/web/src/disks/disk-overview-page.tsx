@@ -13,10 +13,10 @@ import {
 } from "@notlost/design-system";
 import type { UseMutationResult } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { Link } from "react-router";
+import { RetentionLink } from "../snapshots/index.ts";
 import { DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
-import { leaseLabels, leaseUntil, RETENTION_LINK_NAME, sleepStepLabels, sleepSteps, wakeStepLabels, wakeSteps } from "./disk-labels.ts";
+import { leaseLabels, leaseUntil, sleepStepLabels, sleepSteps, wakeStepLabels, wakeSteps } from "./disk-labels.ts";
 import { diskUrl } from "./disk-queries.ts";
 import { useDisk } from "./disk-layout.tsx";
 import { DiskStateBadge } from "./disk-state-badge.tsx";
@@ -310,11 +310,7 @@ function DetailsCard({ disk }: { readonly disk: DiskDetail }) {
     { label: "Sleep setting", value: disk.sleepWhenIdle ? "Sleeps when the queue is empty" : "Stays awake" },
     {
       label: "Retention",
-      value: (
-        <Link to={`/disks/${encodeURIComponent(disk.id)}/snapshots`} aria-label={RETENTION_LINK_NAME}>
-          {MISSING_VALUE}
-        </Link>
-      ),
+      value: <RetentionLink diskId={disk.id} />,
     },
     { label: "Last woken", value: formatTime(disk.lastWokenAt) },
     { label: "Next run", value: <DiskNextRun diskId={disk.id} /> },

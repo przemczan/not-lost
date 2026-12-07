@@ -37,6 +37,13 @@ export interface StoredSpace {
   readonly at: string;
 }
 
+/** A disk's retention policy, shaped as the contracts' `RetentionPolicy`: core doesn't depend on @notlost/contracts. */
+export interface StoredRetention {
+  readonly days: number;
+  readonly weeks: number;
+  readonly months: number;
+}
+
 /** Every disk, by label without regard to case. */
 export function listDisks(db: Db): DiskRow[] {
   return db
@@ -96,6 +103,24 @@ export function clearProblem(db: Db, id: string): void {
 export function recordSpace(db: Db, id: string, space: StoredSpace): void {
   db.update(disks)
     .set({ poolSizeBytes: space.sizeBytes, poolAllocatedBytes: space.allocatedBytes, spaceAt: space.at })
+    .where(eq(disks.id, id))
+    .run();
+}
+
+/** Null when there is no such disk. A new disk keeps 7 days, 4 weeks and 6 months. */
+export function getRetention(db: Db, id: string): StoredRetention | null {
+  const row = db
+    .select({ days: disks.retentionDays, weeks: disks.retentionWeeks, months: disks.retentionMonths })
+    .from(disks)
+    .where(eq(disks.id, id))
+    .get();
+  return row ?? null;
+}
+
+/** The server validates the policy first (counts 0–999, at least one 1 or more). */
+export function saveRetention(db: Db, id: string, policy: StoredRetention): void {
+  db.update(disks)
+    .set({ retentionDays: policy.days, retentionWeeks: policy.weeks, retentionMonths: policy.months })
     .where(eq(disks.id, id))
     .run();
 }

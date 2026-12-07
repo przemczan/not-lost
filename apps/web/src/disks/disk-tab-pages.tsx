@@ -1,5 +1,6 @@
 import type { IconName } from "@notlost/design-system";
 import { DiskJobs } from "../sync/index.ts";
+import { DiskSnapshots } from "../snapshots/index.ts";
 import { PlaceholderPage } from "../ui/index.ts";
 import { DiskAsleepCard } from "./disk-asleep-card.tsx";
 import { useDisk } from "./disk-layout.tsx";
@@ -17,8 +18,10 @@ export function DiskJobsPage() {
   return <DiskJobs diskId={disk.id} />;
 }
 
+/** `/disks/:diskId/snapshots`: the disk's snapshots, and how many are kept. */
 export function DiskSnapshotsPage() {
-  return <DiskTabPlaceholder title="Snapshots" description="The disk's snapshots." icon="scroll-text" needsAwake="list its snapshots" />;
+  const disk = useDisk();
+  return <DiskSnapshots disk={disk} />;
 }
 
 export function DiskFilesPage() {

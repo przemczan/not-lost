@@ -1,0 +1,171 @@
+import {
+  createSnapshotRoute,
+  diskIdParamsSchema,
+  errorBodySchema,
+  getRetentionRoute,
+  listSnapshotsRoute,
+  previewRetentionRoute,
+  previewSnapshotRemovalRoute,
+  protectSnapshotsRoute,
+  removeSnapshotsRoute,
+  saveRetentionRoute,
+  unprotectSnapshotsRoute,
+} from "@notlost/contracts";
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { SnapshotError, type SnapshotService, type SnapshotServiceErrorCode } from "./types.ts";
+
+type ErrorStatus = 404 | 409 | 502 | 503;
+
+/** Every other code is a disk that isn't usable now, such as `locked`: 409. */
+const refusalStatus: Partial<Record<SnapshotServiceErrorCode, ErrorStatus>> = {
+  "not-found": 404,
+  "zfs-failed": 502,
+  "helper-unavailable": 503,
+};
+
+const errorSchemas = {
+  400: errorBodySchema,
+  404: errorBodySchema,
+  409: errorBodySchema,
+  502: errorBodySchema,
+  503: errorBodySchema,
+} as const;
+
+/** A request that fails validation is a 400 in the shape of every other error here; anything else keeps Fastify's own answer. */
+function answerValidation(error: FastifyError, _request: FastifyRequest, reply: FastifyReply): void {
+  if (error.validation === undefined) void reply.send(error);
+  else void reply.code(400).send({ code: "invalid-request", message: error.message });
+}
+
+/** Sends a refusal the service threw as its status and `{code, message}`; anything else is rethrown (500). */
+function refuse(reply: FastifyReply, error: unknown): undefined {
+  if (!(error instanceof SnapshotError)) throw error;
+  void reply.code(refusalStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
+  return undefined;
+}
+
+/** The snapshot and retention routes, from their contracts. All sit under `/api`, so the session guard and the CSRF check cover them. */
+export function registerSnapshotRoutes(app: FastifyInstance, snapshots: SnapshotService): void {
+  const typed = app.withTypeProvider<ZodTypeProvider>();
+
+  typed.route({
+    method: listSnapshotsRoute.method,
+    url: listSnapshotsRoute.path,
+    schema: { params: diskIdParamsSchema, response: { 200: listSnapshotsRoute.response, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await snapshots.list(request.params.diskId);
+      } catch (error) {
+        return refuse(reply, error);
+      }
+    },
+  });
+
+  typed.route({
+    method: createSnapshotRoute.method,
+    url: createSnapshotRoute.path,
+    schema: {
+      params: diskIdParamsSchema,
+      body: createSnapshotRoute.body,
+      response: { 201: createSnapshotRoute.response, ...errorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        const created = await snapshots.create(request.params.diskId, request.body);
+        void reply.code(201).send(created);
+        return undefined;
+      } catch (error) {
+        return refuse(reply, error);
+      }
+    },
+  });
+
+  typed.route({
+    method: previewSnapshotRemovalRoute.method,
+    url: previewSnapshotRemovalRoute.path,
+    schema: {
+      params: diskIdParamsSchema,
+      body: previewSnapshotRemovalRoute.body,
+      response: { 200: previewSnapshotRemovalRoute.response, ...errorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await snapshots.previewRemoval(request.params.diskId, request.body.names);
+      } catch (error) {
+        return refuse(reply, error);
+      }
+    },
+  });
+
+  const perName = [
+    [removeSnapshotsRoute, (diskId: string, names: readonly string[]) => snapshots.remove(diskId, names)],
+    [protectSnapshotsRoute, (diskId: string, names: readonly string[]) => snapshots.protect(diskId, names)],
+    [unprotectSnapshotsRoute, (diskId: string, names: readonly string[]) => snapshots.unprotect(diskId, names)],
+  ] as const;
+  for (const [route, act] of perName) {
+    typed.route({
+      method: route.method,
+      url: route.path,
+      schema: { params: diskIdParamsSchema, body: route.body, response: { 200: route.response, ...errorSchemas } },
+      errorHandler: answerValidation,
+      handler: async (request, reply) => {
+        try {
+          return { results: await act(request.params.diskId, request.body.names) };
+        } catch (error) {
+          return refuse(reply, error);
+        }
+      },
+    });
+  }
+
+  typed.route({
+    method: getRetentionRoute.method,
+    url: getRetentionRoute.path,
+    schema: { params: diskIdParamsSchema, response: { 200: getRetentionRoute.response, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: (request, reply) => {
+      try {
+        return snapshots.retention.get(request.params.diskId);
+      } catch (error) {
+        return refuse(reply, error);
+      }
+    },
+  });
+
+  typed.route({
+    method: saveRetentionRoute.method,
+    url: saveRetentionRoute.path,
+    schema: { params: diskIdParamsSchema, body: saveRetentionRoute.body, response: { 200: saveRetentionRoute.response, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: (request, reply) => {
+      const { confirmLowering, ...policy } = request.body;
+      try {
+        return snapshots.retention.save(request.params.diskId, policy, confirmLowering === undefined ? {} : { confirmLowering });
+      } catch (error) {
+        return refuse(reply, error);
+      }
+    },
+  });
+
+  typed.route({
+    method: previewRetentionRoute.method,
+    url: previewRetentionRoute.path,
+    schema: {
+      params: diskIdParamsSchema,
+      body: previewRetentionRoute.body,
+      response: { 200: previewRetentionRoute.response, ...errorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await snapshots.retention.preview(request.params.diskId, request.body);
+      } catch (error) {
+        return refuse(reply, error);
+      }
+    },
+  });
+}

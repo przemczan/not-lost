@@ -19,6 +19,7 @@ import {
 import { registerDiskRoutes } from "./modules/disks/routes.ts";
 import { createDiskDevices, type DiskDevices, type DiskTimings } from "./modules/disks/index.ts";
 import { NoticeRegistry, registerNoticesRoute } from "./modules/notices/notice-registry.ts";
+import { createSnapshotService, registerSnapshotRoutes, type SnapshotService } from "./modules/snapshots/index.ts";
 import {
   createScheduleService,
   createSyncService,
@@ -68,6 +69,7 @@ export interface Services {
   readonly scheduler: Scheduler;
   readonly sessions: SessionsService;
   readonly signIn: SignInService;
+  readonly snapshots: SnapshotService;
   readonly sync: SyncService;
 }
 
@@ -114,6 +116,8 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     const sync = createSyncService({ database, helper, disks, audit, notices, clock, schedules, logger: app.log });
     // After the disks' hook, so it runs before it: workers stop and hooks abort while the disks still answer.
     app.addHook("onClose", () => sync.close());
+    // Registers the after-run snapshot and prune on the run engine.
+    const snapshots = createSnapshotService({ database, helper, disks, audit, clock, runs: sync.runs });
     const scheduler = startScheduler({
       sync,
       jobs: sync.jobs,
@@ -124,7 +128,7 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     });
     // After the sync's hook, so it runs before it: no scheduled run starts while the workers stop.
     app.addHook("onClose", () => scheduler.stop());
-    const services: Services = { audit, disks, notices, schedules, scheduler, sessions, signIn, sync };
+    const services: Services = { audit, disks, notices, schedules, scheduler, sessions, signIn, snapshots, sync };
     app.decorate("services", services);
     registerApiGuard(app, sessions);
     registerHealthRoute(app);
@@ -141,6 +145,7 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
       diskExists: (diskId) => services.disks.get(diskId) !== null,
       ...(options.runEventsHeartbeatMs === undefined ? {} : { heartbeatMs: options.runEventsHeartbeatMs }),
     });
+    registerSnapshotRoutes(app, services.snapshots);
     await registerWebAndNotFound(app, options.webRoot);
     return app;
   } catch (error) {

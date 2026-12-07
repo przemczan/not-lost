@@ -182,7 +182,8 @@ export const helperOperations = {
       names: z.array(notlostSnapshotNameSchema).min(1).max(MAX_DESTROY_NAMES),
       dryRun: z.boolean(),
     }),
-    z.strictObject({ results: z.array(destroyResultSchema) }),
+    // Both modes answer this shape; totalReclaimBytes is null for a real destroy, and for a dry run where no name passed.
+    z.strictObject({ results: z.array(destroyResultSchema), totalReclaimBytes: z.number().nullable() }),
   ),
 
   "smb.mount": operation(

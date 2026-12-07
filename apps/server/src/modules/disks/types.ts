@@ -47,6 +47,8 @@ export interface DiskLeases {
   acquireBrowse(diskId: string, options: { readonly sessionId: string; readonly onEnd: (reason: BrowseEndReason) => void }): LeaseId;
   touch(leaseId: LeaseId): void;
   release(leaseId: LeaseId): void;
+  /** An action on the disk, such as a snapshot's: extends its `hand` lease to 10 minutes from now if held; never takes one. */
+  touchHand(diskId: string): void;
 }
 
 export interface AdditionRequest {

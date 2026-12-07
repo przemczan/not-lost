@@ -19,6 +19,7 @@ The app creates and prunes snapshots itself with `zfs`, through the root helper.
 - The user can take a manual snapshot of a disk at any time, with an optional label. The disk must be awake.
 - Both use `zfs snapshot -r <pool>@<name>`, so every dataset of the pool gets the same-named snapshot atomically.
 - Names are `notlost-auto-<YYYYMMDDTHHMMSSZ>` and `notlost-manual-<YYYYMMDDTHHMMSSZ>`, in UTC. A manual label is stored in the user property `notlost:label` set at creation (`-o`), not in the name.
+- A snapshot's kind comes from its exact name: `^notlost-auto-\d{8}T\d{6}Z$` is Automatic, `^notlost-manual-\d{8}T\d{6}Z$` Manual, anything else Other, a near miss such as `notlost-auto-old` included. Other snapshots have no actions.
 - The app only prunes and removes snapshots whose name starts with `notlost-`. Other snapshots on the pool are listed but never touched.
 
 ## Consequences

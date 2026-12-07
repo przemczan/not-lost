@@ -274,6 +274,9 @@ class DiskService implements DiskDevices {
       release: (leaseId) => {
         this.#leaseBook.release(leaseId);
       },
+      touchHand: (diskId) => {
+        this.#leaseBook.touchHand(diskId);
+      },
     };
   }
 

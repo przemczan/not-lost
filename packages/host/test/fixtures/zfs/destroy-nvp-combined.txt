@@ -1,0 +1,8 @@
+# source: `zfs destroy -nvp -r tank@notlost-auto-20260101T000000Z,notlost-auto-20260102T000000Z`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS. One reclaim line for all names,
+# counting the blocks the two snapshots share, so it is more than the sum of their own reclaims.
+destroy	tank@notlost-auto-20260101T000000Z
+destroy	tank/data@notlost-auto-20260101T000000Z
+destroy	tank@notlost-auto-20260102T000000Z
+destroy	tank/data@notlost-auto-20260102T000000Z
+reclaim	53248

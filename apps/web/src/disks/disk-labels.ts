@@ -94,6 +94,3 @@ export function stateBadge(state: DiskState): StateBadgeContent {
 export function leaseUntil(lease: DiskLease, format: (value: string) => string): string {
   return lease.expiresAt === null ? "while it runs" : `until ${format(lease.expiresAt)}`;
 }
-
-/** The accessible name of the Retention link, whose only text is the em dash until Snapshots sets one. */
-export const RETENTION_LINK_NAME = "Retention not set, open Snapshots";

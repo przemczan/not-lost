@@ -95,8 +95,16 @@ describe("sync jobs and runs on a real helper", () => {
       },
       { timeout: 5000, interval: 25 },
     );
-    expect(run).toMatchObject({ jobName: "Photos", filesCopied: 1, bytesCopied: 7, filesDeleted: 2, error: null, warning: null });
-    expect(run.steps.map((step) => step.step)).toEqual(["queued", "waking", "mounting", "copying", "finishing"]);
+    expect(run).toMatchObject({
+      jobName: "Photos",
+      filesCopied: 1,
+      bytesCopied: 7,
+      filesDeleted: 2,
+      error: null,
+      warning: null,
+      snapshotName: expect.stringMatching(/^notlost-auto-\d{8}T\d{6}Z$/),
+    });
+    expect(run.steps.map((step) => step.step)).toEqual(["queued", "waking", "mounting", "copying", "snapshot", "pruning", "finishing"]);
 
     const log = runLogPageSchema.parse((await server.request({ method: "GET", url: `/api/runs/${runId}/log` })).json());
     expect(log.lines.filter((line) => line.kind === "copied").map((line) => line.text)).toEqual(["new.jpg"]);

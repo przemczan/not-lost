@@ -4,6 +4,7 @@ import {
   type CanMount,
   type Dataset,
   type DestroySnapshotResult,
+  type DestroySnapshotsOutcome,
   type ImportablePool,
   type ImportedPool,
   type Snapshot,
@@ -234,14 +235,21 @@ export class FakeZfsPort implements ZfsPort {
     for (const dataset of found.datasets.keys()) this.addSnapshot({ dataset, name, label: label || null });
   }
 
-  /** A dry run only checks that the snapshot exists, as `zfs destroy -n` does. */
+  /**
+   * A dry run refuses a missing snapshot and a dependent clone, as `zfs destroy -n` does; it passes a held one, since
+   * only the kernel checks holds, at the real destroy. Its total is the `usedBytes` of the names that passed, as their
+   * own results count them: the fake has no blocks shared between snapshots.
+   */
   async destroySnapshots(
     pool: string,
     names: readonly string[],
     { dryRun }: { readonly dryRun: boolean },
-  ): Promise<DestroySnapshotResult[]> {
+  ): Promise<DestroySnapshotsOutcome> {
     this.failures.check("destroySnapshots");
-    return names.map((name) => this.destroyOne(pool, name, dryRun));
+    const results = names.map((name) => this.destroyOne(pool, name, dryRun));
+    const passed = results.filter((result) => result.ok);
+    const totalReclaimBytes = dryRun && passed.length > 0 ? passed.reduce((sum, { reclaimBytes }) => sum + reclaimBytes, 0) : null;
+    return { results, totalReclaimBytes };
   }
 
   async hold(pool: string, name: string): Promise<void> {
@@ -283,6 +291,15 @@ export class FakeZfsPort implements ZfsPort {
     });
     if (targets.length === 0) return fail("not-found", "could not find any snapshots to destroy; check snapshot names.");
     const candidates = targets.map(fullName);
+    const dependents = [...this.clones].filter(([, origin]) => candidates.includes(origin));
+    const cloned = dependents[0];
+    if (cloned) {
+      const names = dependents.map(([clone]) => clone).join("\n");
+      return fail(
+        "dependent-clones",
+        `cannot destroy '${cloned[1]}': snapshot has dependent clones\nuse '-R' to destroy the following datasets:\n${names}`,
+      );
+    }
     if (dryRun) {
       return {
         name,
@@ -292,15 +309,6 @@ export class FakeZfsPort implements ZfsPort {
         candidates,
         reclaimBytes: targets.reduce((sum, { usedBytes }) => sum + usedBytes, 0),
       };
-    }
-    const dependents = [...this.clones].filter(([, origin]) => candidates.includes(origin));
-    const cloned = dependents[0];
-    if (cloned) {
-      const names = dependents.map(([clone]) => clone).join("\n");
-      return fail(
-        "dependent-clones",
-        `cannot destroy '${cloned[1]}': snapshot has dependent clones\nuse '-R' to destroy the following datasets:\n${names}`,
-      );
     }
     const held = targets.find((snapshot) => snapshot.holds.size > 0);
     if (held) return fail("busy", `cannot destroy snapshot ${fullName(held)}: dataset is busy`);

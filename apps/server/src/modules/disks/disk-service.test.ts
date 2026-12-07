@@ -479,6 +479,24 @@ describe("leases", () => {
     expect(h.disks.state(disk.id).power).toBe("asleep");
   });
 
+  it("extends the hand lease on touchHand, and never takes one", async () => {
+    const byHand = h.add();
+    const other = h.add({ imported: true });
+    await ready();
+    await h.disks.wake(byHand.id);
+
+    await tick(TEN_MINUTES - 1);
+    h.disks.leases.touchHand(byHand.id);
+    h.disks.leases.touchHand(other.id);
+    await tick(TEN_MINUTES - 1);
+    expect(h.disks.state(byHand.id).power).toBe("awake");
+    expect(h.disks.state(other.id).leases.map((lease) => lease.kind)).not.toContain("hand");
+    await tick(1);
+    await tick(0);
+
+    expect(h.disks.state(byHand.id).power).toBe("asleep");
+  });
+
   it("refuses a manual sleep while someone browses, unless browsing ends", async () => {
     const disk = h.add();
     await ready();

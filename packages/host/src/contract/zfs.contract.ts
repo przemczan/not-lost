@@ -124,14 +124,23 @@ export function describeZfsContract(name: string, makeHarness: () => Promise<Zfs
       expect((await port.listSnapshots(pool)).every((snapshot) => snapshot.holdCount === 1)).toBe(true);
       await expect(port.hold(pool, "keep")).rejects.toMatchObject({ reason: "held" });
 
-      const [refused] = await port.destroySnapshots(pool, ["keep"], { dryRun: false });
+      const {
+        results: [refused],
+      } = await port.destroySnapshots(pool, ["keep"], { dryRun: false });
       expect(refused?.ok).toBe(false);
       expect(refused?.message).toBeTruthy();
+      // `zfs destroy -n` checks no holds: only the kernel does, at the real destroy.
+      const {
+        results: [planned],
+      } = await port.destroySnapshots(pool, ["keep"], { dryRun: true });
+      expect(planned).toMatchObject({ ok: true });
       expect(await port.listSnapshots(pool)).toHaveLength(2);
 
       await port.release(pool, "keep");
       await expect(port.release(pool, "keep")).rejects.toMatchObject({ reason: "no-such-hold" });
-      const [destroyed] = await port.destroySnapshots(pool, ["keep"], { dryRun: false });
+      const {
+        results: [destroyed],
+      } = await port.destroySnapshots(pool, ["keep"], { dryRun: false });
       expect(destroyed?.ok).toBe(true);
       expect(await port.listSnapshots(pool)).toEqual([]);
     });
@@ -139,17 +148,45 @@ export function describeZfsContract(name: string, makeHarness: () => Promise<Zfs
     it("lists what a dry run would destroy without destroying it", async () => {
       const pool = await importedPool();
       await port.createSnapshot(pool, "old");
-      const [plan] = await port.destroySnapshots(pool, ["old"], { dryRun: true });
+      const {
+        results: [plan],
+        totalReclaimBytes,
+      } = await port.destroySnapshots(pool, ["old"], { dryRun: true });
       expect(plan).toMatchObject({ name: "old", ok: true, message: null });
       expect([...(plan?.candidates ?? [])].toSorted()).toEqual([`${pool}/data@old`, `${pool}@old`].toSorted());
       expect(plan?.reclaimBytes).toBeGreaterThanOrEqual(0);
+      expect(totalReclaimBytes).toBeGreaterThanOrEqual(0);
       expect(await port.listSnapshots(pool)).toHaveLength(2);
+    });
+
+    it("totals a dry run over the names that passed, leaving a refused one out", async () => {
+      const pool = await importedPool();
+      await port.createSnapshot(pool, "first");
+      await port.createSnapshot(pool, "second");
+      const { results, totalReclaimBytes } = await port.destroySnapshots(pool, ["first", "missing", "second"], { dryRun: true });
+      expect(results.map(({ name: snapshot, ok }) => ({ name: snapshot, ok }))).toEqual([
+        { name: "first", ok: true },
+        { name: "missing", ok: false },
+        { name: "second", ok: true },
+      ]);
+      // The combined total counts blocks the snapshots share, so it is never below the sum of their own.
+      const sum = results.reduce((total, { reclaimBytes }) => total + reclaimBytes, 0);
+      expect(totalReclaimBytes).toBeGreaterThanOrEqual(sum);
+      expect(await port.listSnapshots(pool)).toHaveLength(4);
+    });
+
+    it("has no dry-run total when no name passed", async () => {
+      const pool = await importedPool();
+      const { results, totalReclaimBytes } = await port.destroySnapshots(pool, ["missing"], { dryRun: true });
+      expect(results[0]?.ok).toBe(false);
+      expect(totalReclaimBytes).toBeNull();
     });
 
     it("answers each snapshot of a destroy on its own", async () => {
       const pool = await importedPool();
       await port.createSnapshot(pool, "one");
-      const results = await port.destroySnapshots(pool, ["one", "missing"], { dryRun: false });
+      const { results, totalReclaimBytes } = await port.destroySnapshots(pool, ["one", "missing"], { dryRun: false });
+      expect(totalReclaimBytes).toBeNull();
       expect(results.map(({ name: snapshot, ok }) => ({ name: snapshot, ok }))).toEqual([
         { name: "one", ok: true },
         { name: "missing", ok: false },
@@ -163,9 +200,15 @@ export function describeZfsContract(name: string, makeHarness: () => Promise<Zfs
       const pool = await importedPool();
       await port.createSnapshot(pool, "origin");
       await createClone!(`${pool}/data@origin`, `${pool}/clone`);
-      const [refused] = await port.destroySnapshots(pool, ["origin"], { dryRun: false });
+      const {
+        results: [refused],
+      } = await port.destroySnapshots(pool, ["origin"], { dryRun: false });
       expect(refused).toMatchObject({ ok: false, reason: "dependent-clones" });
       expect(refused?.message).toContain(`${pool}/clone`);
+      const {
+        results: [planned],
+      } = await port.destroySnapshots(pool, ["origin"], { dryRun: true });
+      expect(planned).toMatchObject({ ok: false, reason: "dependent-clones" });
     });
   });
 }

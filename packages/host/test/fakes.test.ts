@@ -92,10 +92,23 @@ describe("FakeZfsPort", () => {
     zfs.addSnapshot({ dataset: "tank/data", name: "someone", holds: ["theirs"], usedBytes: 5 });
     zfs.addSnapshot({ dataset: "tank/data", name: "origin" });
     zfs.addClone("tank/data@origin", "tank/copy");
-    const results = await zfs.destroySnapshots("tank", ["someone", "origin"], { dryRun: false });
+    const { results } = await zfs.destroySnapshots("tank", ["someone", "origin"], { dryRun: false });
     expect(results.map((result) => result.reason)).toEqual(["busy", "dependent-clones"]);
     expect(await zfs.listHolds("tank", "someone")).toEqual([expect.objectContaining({ tag: "theirs" })]);
     expect(await zfs.listSnapshots("tank")).toHaveLength(2);
+  });
+
+  it("totals a dry run as the used bytes of every dataset of the names that passed", async () => {
+    const zfs = new FakeZfsPort();
+    await zfs.importPool(zfs.addPool({ name: "tank", datasets: [{ name: "data" }] }));
+    zfs.addSnapshot({ dataset: "tank", name: "a", usedBytes: 1 });
+    zfs.addSnapshot({ dataset: "tank/data", name: "a", usedBytes: 10 });
+    zfs.addSnapshot({ dataset: "tank/data", name: "b", usedBytes: 100 });
+    const outcome = await zfs.destroySnapshots("tank", ["a", "missing", "b"], { dryRun: true });
+    expect(outcome.results.map((result) => result.reclaimBytes)).toEqual([11, 0, 100]);
+    expect(outcome.totalReclaimBytes).toBe(111);
+    expect((await zfs.destroySnapshots("tank", ["missing"], { dryRun: true })).totalReclaimBytes).toBeNull();
+    expect((await zfs.destroySnapshots("tank", ["a"], { dryRun: false })).totalReclaimBytes).toBeNull();
   });
 
   it("keeps a pool listed as held elsewhere until a forced import", async () => {

@@ -5,7 +5,11 @@ import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
 import { formatTime } from "../ui/index.ts";
 import { installEventSource, makeDisk, MockEventSource } from "./test-helpers.ts";
 
-const base = { "GET /api/session": signedIn, "GET /api/notices/summary": noUnseen };
+const base = {
+  "GET /api/session": signedIn,
+  "GET /api/notices/summary": noUnseen,
+  "GET /api/disks/d1/retention": () => Response.json({ days: 7, weeks: 4, months: 6 }),
+};
 const AT = "2026-12-07T10:00:00.000Z";
 
 const serve = (disk: DiskDetail) => ({ ...base, "GET /api/disks/d1": () => Response.json(disk) });
@@ -40,7 +44,7 @@ describe("Disk › Overview", () => {
     expect(screen.getByText("Sleeps when the queue is empty")).toBeTruthy();
     expect(screen.getByRole("progressbar", { name: "Space" })).toBeTruthy();
     expect(screen.getByText("What keeps it awake")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Retention not set, open Snapshots" }).getAttribute("href")).toBe("/disks/d1/snapshots");
+    expect((await screen.findByRole("link", { name: "7 days, 4 weeks, 6 months" })).getAttribute("href")).toBe("/disks/d1/snapshots");
   });
 
   it("shows the disk's next scheduled run in its details", async () => {
@@ -389,7 +393,7 @@ describe("Disk › Overview", () => {
     await waitFor(() => expect(screen.getAllByText("Awake").length).toBeGreaterThan(0));
   });
 
-  it("shows Wake disk on Snapshots and Files while the disk is asleep", async () => {
+  it("shows Wake disk on Files while the disk is asleep", async () => {
     const calls = mockApi({ ...serve(makeDisk()), "POST /api/disks/d1/wake": accepted });
     renderApp("/disks/d1/files");
 
@@ -398,10 +402,10 @@ describe("Disk › Overview", () => {
     await waitFor(() => expect(calls.some((call) => call.url === "/api/disks/d1/wake")).toBe(true));
   });
 
-  it("shows the placeholder on Snapshots when the disk is awake", async () => {
+  it("shows the placeholder on Files when the disk is awake", async () => {
     mockApi(serve(makeDisk({ state: awake })));
-    renderApp("/disks/d1/snapshots");
-    expect(await screen.findByText("Snapshots is not built yet")).toBeTruthy();
+    renderApp("/disks/d1/files");
+    expect(await screen.findByText("Files is not built yet")).toBeTruthy();
     expect(screen.queryByText("The disk is asleep")).toBeNull();
   });
 });

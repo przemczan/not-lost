@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { isSupportedZfsVersion } from "../../src/ports/zfs.ts";
-import { parseDatasets, parseDestroyPlan, parseHolds, parseSnapshots, parseZfsVersion } from "../../src/real/parse/zfs.ts";
+import {
+  parseDatasets,
+  parseDestroyPlan,
+  parseDestroyReclaim,
+  parseHolds,
+  parseSnapshots,
+  parseZfsVersion,
+} from "../../src/real/parse/zfs.ts";
 import { classifyZfsFailure, zfsFailureMessage } from "../../src/real/parse/zfsErrors.ts";
 import { readFixture } from "../support/fixture.ts";
 
@@ -41,6 +48,16 @@ describe("parseDestroyPlan", () => {
       candidates: ["tank@notlost-auto-20260101T000000Z", "tank/data@notlost-auto-20260101T000000Z"],
       reclaimBytes: 12288,
     });
+  });
+});
+
+describe("parseDestroyReclaim", () => {
+  it("reads the one reclaim line of a combined dry run", () => {
+    expect(parseDestroyReclaim(readFixture("zfs/destroy-nvp-combined.txt"))).toBe(53248);
+  });
+
+  it("refuses output without a reclaim line", () => {
+    expect(() => parseDestroyReclaim("destroy\ttank@a\n")).toThrow(/No reclaim line/);
   });
 });
 

@@ -43,6 +43,22 @@ export function createFakeHelperClient(ports: { readonly usb: FakeUsbPort; reado
     "zfs.listDatasets": async (args) => ({ datasets: await zfs.listDatasets(text(args, "pool")) }),
     "zfs.mount": async (args) => zfs.mountDataset(text(args, "dataset")).then(() => ({})),
     "zfs.unmount": async (args) => zfs.unmountDataset(text(args, "dataset")).then(() => ({})),
+    "zfs.listSnapshots": async (args) => ({ snapshots: await zfs.listSnapshots(text(args, "pool")) }),
+    "zfs.listHolds": async (args) => ({ holds: await zfs.listHolds(text(args, "pool"), text(args, "name")) }),
+    "zfs.snapshot": async (args) => {
+      const label: unknown = Reflect.get(args, "label");
+      await zfs.createSnapshot(text(args, "pool"), text(args, "name"), typeof label === "string" ? { label } : undefined);
+      return {};
+    },
+    "zfs.hold": async (args) => zfs.hold(text(args, "pool"), text(args, "name")).then(() => ({})),
+    "zfs.release": async (args) => zfs.release(text(args, "pool"), text(args, "name")).then(() => ({})),
+    "zfs.destroySnapshots": async (args) => {
+      const names: unknown = Reflect.get(args, "names");
+      const { results, totalReclaimBytes } = await zfs.destroySnapshots(text(args, "pool"), Array.isArray(names) ? names.map(String) : [], {
+        dryRun: Reflect.get(args, "dryRun") === true,
+      });
+      return { results: results.map((result) => ({ ...result, candidates: [...result.candidates] })), totalReclaimBytes };
+    },
     // Not real encryption: enough for a test to see the helper sealed the password for this share.
     "secrets.encrypt": (args) => Promise.resolve({ ciphertext: `sealed:${text(args, "shareId")}` }),
   };
@@ -99,6 +115,10 @@ export function createFakeHelperClient(ports: { readonly usb: FakeUsbPort; reado
 function asHelperError(error: unknown): unknown {
   if (error instanceof PoolInUseElsewhere) return new HelperError("PoolInUseElsewhere", error.message);
   if (error instanceof UsbDeviceAbsent) return new HelperError("NotFound", error.message);
-  if (error instanceof ZfsOperationFailed) return new HelperError("CommandFailed", error.message);
+  if (error instanceof ZfsOperationFailed) {
+    // As the helper maps ZFS's reasons.
+    const code = error.reason === "busy" ? "Busy" : error.reason === "not-found" ? "NotFound" : "CommandFailed";
+    return new HelperError(code, error.message);
+  }
   return error;
 }

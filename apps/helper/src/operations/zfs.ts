@@ -131,8 +131,8 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
       if (missing !== undefined) throw notFound(`Snapshot ${pool}@${missing} does not exist.`);
       const destroy = () => zfs.destroySnapshots(pool, unique, { dryRun });
       // A dry run changes nothing, so it needs no lock.
-      const results = await (dryRun ? destroy() : locks.run(poolLockKey(found.guid), destroy));
-      return { results: results.map((result) => ({ ...result, candidates: [...result.candidates] })) };
+      const { results, totalReclaimBytes } = await (dryRun ? destroy() : locks.run(poolLockKey(found.guid), destroy));
+      return { results: results.map((result) => ({ ...result, candidates: [...result.candidates] })), totalReclaimBytes };
     },
   };
 }

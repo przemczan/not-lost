@@ -2,6 +2,7 @@ import { CommandFailed, PoolInUseElsewhere, ZfsOperationFailed } from "../errors
 import {
   HOLD_TAG,
   type DestroySnapshotResult,
+  type DestroySnapshotsOutcome,
   type ImportablePool,
   type ImportedPool,
   type Dataset,
@@ -15,6 +16,7 @@ import {
   SNAPSHOT_COLUMNS,
   parseDatasets,
   parseDestroyPlan,
+  parseDestroyReclaim,
   parseHolds,
   parseSnapshots,
   parseZfsVersion,
@@ -123,7 +125,7 @@ export class RealZfsPort implements ZfsPort {
     pool: string,
     names: readonly string[],
     { dryRun }: { readonly dryRun: boolean },
-  ): Promise<DestroySnapshotResult[]> {
+  ): Promise<DestroySnapshotsOutcome> {
     const results: DestroySnapshotResult[] = [];
     // One command per snapshot, so each failure carries its own ZFS message.
     for (const name of names) {
@@ -138,7 +140,11 @@ export class RealZfsPort implements ZfsPort {
         results.push({ name, ok: false, message: failure.message, reason: failure.reason, candidates: [], reclaimBytes: 0 });
       }
     }
-    return results;
+    const passed = results.filter((result) => result.ok).map((result) => result.name);
+    if (!dryRun || passed.length === 0) return { results, totalReclaimBytes: null };
+    // One combined dry run of the names that passed: its reclaim counts the blocks adjacent snapshots share.
+    const combined = await this.execute(["zfs", "destroy", "-nvp", "-r", `${pool}@${passed.join(",")}`]);
+    return { results, totalReclaimBytes: parseDestroyReclaim(combined) };
   }
 
   async hold(pool: string, name: string): Promise<void> {

@@ -179,21 +179,51 @@ describe("ZFS argv", () => {
   });
 
   it("destroys one snapshot per command with -r, never -R, and a dry run uses -nvp", async () => {
-    const { runner, port } = setup(readFixture("zfs/destroy-nvp.txt"));
-    const [plan] = await port.destroySnapshots("tank", ["a"], { dryRun: true });
-    await port.destroySnapshots("tank", ["a", "b"], { dryRun: false });
-    expect(plan).toMatchObject({ ok: true, reclaimBytes: 12288 });
+    const plan = readFixture("zfs/destroy-nvp.txt");
+    const runner = new RecordingRunner()
+      .reply({ stdout: plan })
+      .reply({ stdout: plan })
+      .reply({ stdout: readFixture("zfs/destroy-nvp-combined.txt") });
+    const port = new RealZfsPort({ runner });
+    const dryRun = await port.destroySnapshots("tank", ["a", "b"], { dryRun: true });
+    const destroyed = await port.destroySnapshots("tank", ["a", "b"], { dryRun: false });
+    expect(dryRun.results[0]).toMatchObject({ ok: true, reclaimBytes: 12288 });
+    expect(dryRun.totalReclaimBytes).toBe(53248);
+    expect(destroyed.totalReclaimBytes).toBeNull();
     expect(runner.argvs).toEqual([
       ["zfs", "destroy", "-nvp", "-r", "tank@a"],
+      ["zfs", "destroy", "-nvp", "-r", "tank@b"],
+      ["zfs", "destroy", "-nvp", "-r", "tank@a,b"],
       ["zfs", "destroy", "-r", "tank@a"],
       ["zfs", "destroy", "-r", "tank@b"],
     ]);
     expect(runner.argvs.flat()).not.toContain("-R");
   });
 
+  it("totals a dry run over only the names whose own dry run passed", async () => {
+    const runner = new RecordingRunner()
+      .reply({ exitCode: 1, stderr: readFixture("zfs/stderr-dependent-clones.txt") })
+      .reply({ stdout: readFixture("zfs/destroy-nvp.txt") })
+      .reply({ stdout: readFixture("zfs/destroy-nvp.txt") })
+      .reply({ stdout: readFixture("zfs/destroy-nvp-combined.txt") });
+    const { results, totalReclaimBytes } = await new RealZfsPort({ runner }).destroySnapshots("tank", ["a", "b", "c"], {
+      dryRun: true,
+    });
+    expect(results.map((result) => result.ok)).toEqual([false, true, true]);
+    expect(totalReclaimBytes).toBe(53248);
+    expect(runner.argvs.at(-1)).toEqual(["zfs", "destroy", "-nvp", "-r", "tank@b,c"]);
+  });
+
+  it("runs no combined dry run when no name passed", async () => {
+    const runner = new RecordingRunner().reply({ exitCode: 1, stderr: readFixture("zfs/stderr-not-found.txt") });
+    const outcome = await new RealZfsPort({ runner }).destroySnapshots("tank", ["a"], { dryRun: true });
+    expect(outcome).toMatchObject({ results: [{ ok: false }], totalReclaimBytes: null });
+    expect(runner.argvs).toHaveLength(1);
+  });
+
   it("reports a failed destroy per snapshot with ZFS's message", async () => {
     const runner = new RecordingRunner().reply({ exitCode: 1, stderr: readFixture("zfs/stderr-dependent-clones.txt") }).reply({});
-    const results = await new RealZfsPort({ runner }).destroySnapshots("tank", ["a", "b"], { dryRun: false });
+    const { results } = await new RealZfsPort({ runner }).destroySnapshots("tank", ["a", "b"], { dryRun: false });
     expect(results).toEqual([
       expect.objectContaining({ name: "a", ok: false, reason: "dependent-clones", message: expect.stringContaining("tank/clone") }),
       expect.objectContaining({ name: "b", ok: true, message: null }),
