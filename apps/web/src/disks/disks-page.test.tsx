@@ -13,7 +13,7 @@ const list =
 describe("Disks", () => {
   beforeEach(installEventSource);
 
-  it("lists the disks with their state, pool and space, and dashes for what Sync fills", async () => {
+  it("lists the disks with their state, pool and space, and dashes for what is not known yet", async () => {
     const awake = makeDisk({
       id: "d1",
       label: "Backup A",

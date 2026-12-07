@@ -43,6 +43,8 @@ export function createFakeHelperClient(ports: { readonly usb: FakeUsbPort; reado
     "zfs.listDatasets": async (args) => ({ datasets: await zfs.listDatasets(text(args, "pool")) }),
     "zfs.mount": async (args) => zfs.mountDataset(text(args, "dataset")).then(() => ({})),
     "zfs.unmount": async (args) => zfs.unmountDataset(text(args, "dataset")).then(() => ({})),
+    // Not real encryption: enough for a test to see the helper sealed the password for this share.
+    "secrets.encrypt": (args) => Promise.resolve({ ciphertext: `sealed:${text(args, "shareId")}` }),
   };
   const calls: string[] = [];
   const failures = new Map<string, Error[]>();

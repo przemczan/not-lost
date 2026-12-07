@@ -10,23 +10,26 @@ import {
   ZfsOperationFailed,
 } from "@notlost/host";
 import { SecretDecryptionError, SecretKeyUnavailableError } from "@notlost/core";
-import type { HelperErrorCode } from "@notlost/contracts";
+import type { HelperErrorCode, HelperErrorReason } from "@notlost/contracts";
 import { ZodError } from "zod";
 
 /** An error the helper answers with an `error` line. Its message is safe to send: never a secret. */
 export class HelperFailure extends Error {
   override name = "HelperFailure";
   readonly code: HelperErrorCode;
+  readonly reason: HelperErrorReason | undefined;
 
-  constructor(code: HelperErrorCode, message: string, options?: ErrorOptions) {
+  constructor(code: HelperErrorCode, message: string, options?: ErrorOptions & { reason?: HelperErrorReason }) {
     super(message, options);
     this.code = code;
+    this.reason = options?.reason;
   }
 }
 
 export const invalidArguments = (message: string): HelperFailure => new HelperFailure("InvalidArguments", message);
 export const notFound = (message: string): HelperFailure => new HelperFailure("NotFound", message);
-export const notAllowed = (message: string): HelperFailure => new HelperFailure("NotAllowed", message);
+export const notAllowed = (message: string, reason?: HelperErrorReason): HelperFailure =>
+  new HelperFailure("NotAllowed", message, reason === undefined ? undefined : { reason });
 export const busy = (message: string): HelperFailure => new HelperFailure("Busy", message);
 
 const ZFS_REASON_CODES: Partial<Record<ZfsOperationFailed["reason"], HelperErrorCode>> = {

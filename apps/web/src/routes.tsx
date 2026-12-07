@@ -7,12 +7,16 @@ import { DiskFilesPage, DiskJobsPage, DiskSnapshotsPage } from "./disks/disk-tab
 import { DisksLayout } from "./disks/disks-layout.tsx";
 import { DisksPage } from "./disks/disks-page.tsx";
 import { AppFrame } from "./frame/app-frame.tsx";
-import { JobsPage } from "./pages/jobs-page.tsx";
 import { NotFoundPage } from "./pages/not-found-page.tsx";
 import { OverviewPage } from "./pages/overview-page.tsx";
-import { RunsPage } from "./pages/runs-page.tsx";
 import { RequireSession } from "./session/require-session.tsx";
 import { SignInPage } from "./session/sign-in-page.tsx";
+import { CreateJobPage, EditJobPage } from "./sync/job-form-pages.tsx";
+import { JobPage } from "./sync/job-page.tsx";
+import { JobsPage } from "./sync/jobs-page.tsx";
+import { RunPage } from "./sync/run-page.tsx";
+import { RunsPage } from "./sync/runs-page.tsx";
+import { SyncLayout } from "./sync/sync-layout.tsx";
 
 export const appRoutes: RouteObject[] = [
   { path: "/sign-in", element: <SignInPage /> },
@@ -22,30 +26,50 @@ export const appRoutes: RouteObject[] = [
       {
         element: <AppFrame />,
         children: [
-          { index: true, element: <OverviewPage /> },
           {
-            path: "disks",
-            element: <DisksLayout />,
+            // The runs stream opens once for the whole app, so every screen shows live runs and the notice count follows.
+            element: <SyncLayout />,
             children: [
-              { index: true, element: <DisksPage /> },
-              { path: "new", element: <DisksPage addingDisk /> },
+              { index: true, element: <OverviewPage /> },
               {
-                path: ":diskId",
-                element: <DiskLayout />,
+                path: "disks",
+                element: <DisksLayout />,
                 children: [
-                  { index: true, element: <DiskOverviewPage /> },
-                  { path: "jobs", element: <DiskJobsPage /> },
-                  { path: "snapshots", element: <DiskSnapshotsPage /> },
-                  { path: "files", element: <DiskFilesPage /> },
-                  { path: "settings", element: <DiskSettingsPage /> },
+                  { index: true, element: <DisksPage /> },
+                  { path: "new", element: <DisksPage addingDisk /> },
+                  {
+                    path: ":diskId",
+                    element: <DiskLayout />,
+                    children: [
+                      { index: true, element: <DiskOverviewPage /> },
+                      { path: "jobs", element: <DiskJobsPage /> },
+                      { path: "snapshots", element: <DiskSnapshotsPage /> },
+                      { path: "files", element: <DiskFilesPage /> },
+                      { path: "settings", element: <DiskSettingsPage /> },
+                    ],
+                  },
                 ],
               },
+              {
+                path: "jobs",
+                children: [
+                  { index: true, element: <JobsPage /> },
+                  { path: "new", element: <CreateJobPage /> },
+                  { path: ":jobId", element: <JobPage /> },
+                  { path: ":jobId/edit", element: <EditJobPage /> },
+                ],
+              },
+              {
+                path: "runs",
+                children: [
+                  { index: true, element: <RunsPage /> },
+                  { path: ":runId", element: <RunPage /> },
+                ],
+              },
+              { path: "audit", element: <AuditPage /> },
+              { path: "*", element: <NotFoundPage /> },
             ],
           },
-          { path: "jobs", element: <JobsPage /> },
-          { path: "runs", element: <RunsPage /> },
-          { path: "audit", element: <AuditPage /> },
-          { path: "*", element: <NotFoundPage /> },
         ],
       },
     ],

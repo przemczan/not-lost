@@ -1,4 +1,4 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, opendir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import type { Dataset } from "@notlost/host";
 import type { HelperContext } from "../context.ts";
@@ -50,6 +50,20 @@ async function sourceDirectory(mountPoint: string, sourceSubpath: string): Promi
     throw notAllowed("The source is outside the mount.");
   }
   return source;
+}
+
+/**
+ * Mirror deletes what the source lacks, so an empty source (a share that came up empty) would empty the
+ * destination. A dry run is refused too, so the user sees the problem before a real run (sync 0004).
+ */
+async function refuseEmptyMirrorSource(source: string): Promise<void> {
+  const directory = await opendir(source);
+  try {
+    if ((await directory.read()) === null)
+      throw notAllowed("The source folder is empty, so mirror would delete everything.", "source-empty");
+  } finally {
+    await directory.close().catch(() => undefined);
+  }
 }
 
 const notInside = (): HelperFailure => notAllowed("The destination is not inside a mounted dataset of the pool.");
@@ -112,6 +126,7 @@ export function rsyncHandlers(context: HelperContext): Handlers<"rsync.start" | 
     "rsync.start": async (args) => {
       const mountPoint = await liveMountPoint(context, args.mountId);
       const source = await sourceDirectory(mountPoint, args.sourceSubpath);
+      if (args.mirror) await refuseEmptyMirrorSource(source);
       const pool = await context.guard.knownImportedPool(args.pool);
       // One lock around check and claim, so two starts cannot both pass the "no run on this pool" check.
       return context.locks.run(poolLockKey(pool.guid), async () => {

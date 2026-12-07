@@ -14,6 +14,7 @@ import {
 import type { UseMutationResult } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { Link } from "react-router";
+import { DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
 import { leaseLabels, leaseUntil, RETENTION_LINK_NAME, sleepStepLabels, sleepSteps, wakeStepLabels, wakeSteps } from "./disk-labels.ts";
 import { diskUrl } from "./disk-queries.ts";
@@ -334,13 +335,9 @@ export function DiskOverviewPage() {
       <Problem disk={disk} wake={wake} />
       <div className="grid gap-4 md:grid-cols-2">
         <PowerCard disk={disk} wake={wake} />
-        <Card title="Queue">
-          <p className="m-0 type-body text-fg-3">The run in progress and the queued runs will appear here once sync is built.</p>
-        </Card>
+        <DiskQueueCard diskId={disk.id} />
         <SpaceCard disk={disk} />
-        <Card title="Recent runs">
-          <p className="m-0 type-body text-fg-3">The last runs to this disk will appear here once sync is built.</p>
-        </Card>
+        <DiskRecentRuns diskId={disk.id} />
         <DetailsCard disk={disk} />
       </div>
     </div>

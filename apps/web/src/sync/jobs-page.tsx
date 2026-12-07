@@ -1,0 +1,118 @@
+import type { JobSummary } from "@notlost/contracts";
+import { Badge, Button, Card, DataTable, EmptyState, PageHeader, type DataTableColumn } from "@notlost/design-system";
+import { Link, useNavigate } from "react-router";
+import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
+import { JobMenu, jobPath, useJobActions } from "./job-actions.tsx";
+import { runPath } from "./run-now-dialog.tsx";
+import { RunStatusBadge } from "./run-status-badge.tsx";
+import { shareSource } from "./sync-labels.ts";
+import { useJobs } from "./sync-queries.ts";
+
+export const NEW_JOB_PATH = "/jobs/new";
+
+function JobRowActions({ job }: { readonly job: JobSummary }) {
+  const actions = useJobActions(job);
+  return (
+    <span className="inline-flex items-center gap-1">
+      <Button variant="secondary" size="sm" aria-label={`Run ${job.name} now`} onClick={() => actions.runNow()}>
+        Run now
+      </Button>
+      <JobMenu job={job} items={actions.menuItems()} />
+      {actions.dialogs}
+    </span>
+  );
+}
+
+/** The newest ended run, with its New badge, linking to it; an em dash before the first. */
+export function LastRunCell({ job }: { readonly job: Pick<JobSummary, "lastRun"> }) {
+  const run = job.lastRun;
+  if (run === null) return MISSING_VALUE;
+  return (
+    <span className="flex flex-col items-start gap-0.5">
+      <RunStatusBadge run={run} />
+      <Link to={runPath(run.id)} className="type-caption text-fg-3 hover:underline">
+        {formatTime(run.endedAt ?? run.queuedAt)}
+      </Link>
+    </span>
+  );
+}
+
+/** Enabled or Disabled, and the run in progress. */
+export function JobStatusCell({ job }: { readonly job: Pick<JobSummary, "enabled" | "activeRun"> }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <Badge tone={job.enabled ? "success" : "neutral"}>{job.enabled ? "Enabled" : "Disabled"}</Badge>
+      {job.activeRun !== null && <RunStatusBadge run={job.activeRun} showNew={false} />}
+    </span>
+  );
+}
+
+/** The columns of a jobs table; Disk › Sync jobs leaves out the Disk column. */
+export const jobColumns: DataTableColumn<JobSummary>[] = [
+  {
+    key: "job",
+    header: "Job",
+    render: (job) => (
+      <span className="flex flex-col">
+        <Link to={jobPath(job.id)} className="type-label text-fg-1 hover:underline">
+          {job.name}
+        </Link>
+        <span className="type-caption text-fg-3 font-mono">{shareSource(job)}</span>
+      </span>
+    ),
+  },
+  {
+    key: "disk",
+    header: "Disk",
+    render: (job) => (
+      <Link to={`/disks/${encodeURIComponent(job.diskId)}`} className="hover:underline">
+        {job.diskLabel}
+      </Link>
+    ),
+  },
+  { key: "folder", header: "Folder", mono: true, render: (job) => job.destinationPath },
+  // Schedules come with sync 0002.
+  { key: "schedule", header: "Schedule", muted: true, render: () => "None" },
+  { key: "lastRun", header: "Last run", render: (job) => <LastRunCell job={job} /> },
+  { key: "nextRun", header: "Next run", muted: true, render: () => MISSING_VALUE },
+  { key: "status", header: "Status", render: (job) => <JobStatusCell job={job} /> },
+  { key: "actions", header: <span className="sr-only">Actions</span>, align: "right", render: (job) => <JobRowActions job={job} /> },
+];
+
+/** `/jobs`: every sync job, with its last run and the run in progress, live from the runs stream. */
+export function JobsPage() {
+  const navigate = useNavigate();
+  const jobs = useJobs();
+  const data = jobs.data;
+  const create = () => void navigate(NEW_JOB_PATH);
+
+  return (
+    <>
+      <PageHeader
+        title="Sync jobs"
+        description="What is copied to your disks, and when."
+        actions={<Button onClick={create}>New sync job</Button>}
+      />
+      {jobs.isPending && <PageLoading label="Loading sync jobs…" />}
+      {/* A failed refetch keeps the list it has: the runs stream or the polling brings it up to date again. */}
+      {jobs.isError && data === undefined && (
+        <PageError title="Couldn't load the sync jobs" error={jobs.error} onRetry={() => void jobs.refetch()} />
+      )}
+      {data !== undefined &&
+        (data.jobs.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon="refresh-cw"
+              title="No sync jobs yet"
+              description="A sync job copies a share on your NAS to a folder on a disk."
+              action={<Button onClick={create}>New sync job</Button>}
+            />
+          </Card>
+        ) : (
+          <Card padding="none">
+            <DataTable columns={jobColumns} rows={data.jobs} rowKey="id" caption="Sync jobs" />
+          </Card>
+        ))}
+    </>
+  );
+}

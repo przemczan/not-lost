@@ -1,0 +1,413 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  appendRunBatch,
+  countUnseenNotices,
+  deleteSyncJob,
+  findActiveRunForJob,
+  findSyncJobIdByName,
+  getRunningRun,
+  getSyncJob,
+  getSyncRun,
+  IN_MEMORY,
+  insertDisk,
+  insertSyncJob,
+  insertSyncRun,
+  lastEndedRunForDisk,
+  lastEndedRunForJob,
+  listJobDestinations,
+  listQueuedRuns,
+  listRunLog,
+  listRunsPage,
+  listRunsWithStatus,
+  listSyncJobs,
+  markRunsSeen,
+  migrate,
+  openDatabase,
+  removeLogsOfRunsEndedBefore,
+  smbShares,
+  trimRunLog,
+  updateSyncJob,
+  updateSyncRun,
+  type Database,
+  type NewSyncRun,
+  type NewSyncRunLogLine,
+  type SyncRunLogKindValue,
+} from "./index.ts";
+
+const NOW = "2026-01-01T00:00:00.000Z";
+const at = (minute: number): string => `2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z`;
+
+let database: Database;
+
+function addDisk(id: string, label: string): void {
+  insertDisk(
+    database.db,
+    {
+      id,
+      label,
+      usbVendor: "0781",
+      usbProduct: "5583",
+      usbSerial: id,
+      usbPort: "2-1",
+      usbModel: null,
+      sizeBytes: null,
+      poolName: id,
+      poolGuid: id,
+    },
+    NOW,
+  );
+}
+
+function addJob(id: string, name: string, diskId = "d1"): void {
+  insertSyncJob(database.db, {
+    share: { id: `s-${id}`, address: "//nas/photos", username: "me", encryptedPassword: "blob", createdAt: NOW, updatedAt: NOW },
+    job: {
+      id,
+      name,
+      shareId: `s-${id}`,
+      sourceSubpath: "",
+      diskId,
+      destinationPath: `backups/${id}`,
+      excludes: ["*.tmp"],
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+  });
+}
+
+function addRun(id: string, overrides: Partial<NewSyncRun> = {}): void {
+  insertSyncRun(database.db, {
+    id,
+    jobId: "j1",
+    jobName: "Photos",
+    diskId: "d1",
+    diskLabel: "Disk one",
+    trigger: "manual",
+    status: "queued",
+    step: "queued",
+    queuedAt: NOW,
+    ...overrides,
+  });
+}
+
+function line(seq: number, kind: SyncRunLogKindValue = "copied"): NewSyncRunLogLine {
+  return { seq, at: NOW, kind, text: `line ${seq}` };
+}
+
+function storedSeqs(runId: string): number[] {
+  return listRunLog(database.db, runId, { limit: 1000, errorsOnly: false }).lines.map((row) => row.seq);
+}
+
+function seqs(query: Parameters<typeof listRunLog>[2]): { seqs: number[]; hasOlder: boolean } {
+  const page = listRunLog(database.db, "r1", query);
+  return { seqs: page.lines.map((row) => row.seq), hasOlder: page.hasOlder };
+}
+
+beforeEach(() => {
+  database = openDatabase(IN_MEMORY);
+  migrate(database);
+  addDisk("d1", "Disk one");
+  addDisk("d2", "Disk two");
+});
+
+describe("sync jobs", () => {
+  it("inserts a job with its share, and gets and lists it with the disk label", () => {
+    addJob("j1", "photos");
+    addJob("j2", "Archive", "d2");
+
+    expect(getSyncJob(database.db, "j1")).toEqual({
+      job: {
+        id: "j1",
+        name: "photos",
+        shareId: "s-j1",
+        sourceSubpath: "",
+        diskId: "d1",
+        destinationPath: "backups/j1",
+        mirror: true,
+        excludes: ["*.tmp"],
+        enabled: true,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      share: { id: "s-j1", address: "//nas/photos", username: "me", encryptedPassword: "blob", createdAt: NOW, updatedAt: NOW },
+      diskLabel: "Disk one",
+    });
+    expect(getSyncJob(database.db, "nope")).toBeUndefined();
+    expect(listSyncJobs(database.db).map((row) => row.job.id)).toEqual(["j2", "j1"]);
+    expect(listSyncJobs(database.db, { diskId: "d1" }).map((row) => row.job.id)).toEqual(["j1"]);
+    expect(listJobDestinations(database.db, "d2")).toEqual([{ id: "j2", name: "Archive", destinationPath: "backups/j2" }]);
+  });
+
+  it("finds a job by name without regard to case and refuses a duplicate name", () => {
+    addJob("j1", "Photos");
+
+    expect(findSyncJobIdByName(database.db, "PHOTOS")).toBe("j1");
+    expect(findSyncJobIdByName(database.db, "Other")).toBeUndefined();
+    expect(() => {
+      addJob("j2", "photos");
+    }).toThrow(/unique/i);
+    // The share insert was rolled back with the job.
+    expect(database.db.select().from(smbShares).all()).toHaveLength(1);
+    // Beyond ASCII too, which SQLite's lower() doesn't fold.
+    addJob("j3", "Zdjęcia");
+    expect(findSyncJobIdByName(database.db, "ZDJĘCIA")).toBe("j3");
+  });
+
+  it("updates the job and its share together", () => {
+    addJob("j1", "Photos");
+
+    expect(
+      updateSyncJob(database.db, "j1", {
+        job: { name: "Pictures", mirror: false, excludes: [], updatedAt: at(5) },
+        share: { address: "//nas/pictures", encryptedPassword: "blob2", updatedAt: at(5) },
+      }),
+    ).toBe(true);
+    const row = getSyncJob(database.db, "j1");
+    expect(row?.job).toMatchObject({ name: "Pictures", mirror: false, excludes: [], updatedAt: at(5) });
+    expect(row?.share).toMatchObject({ address: "//nas/pictures", username: "me", encryptedPassword: "blob2", updatedAt: at(5) });
+    expect(updateSyncJob(database.db, "nope", { job: { name: "x" } })).toBe(false);
+  });
+
+  it("deletes the job and its share; its runs keep the job name", () => {
+    addJob("j1", "Photos");
+    addRun("r1", { status: "succeeded", endedAt: at(1) });
+
+    expect(deleteSyncJob(database.db, "j1")).toBe(true);
+    expect(deleteSyncJob(database.db, "j1")).toBe(false);
+    expect(getSyncJob(database.db, "j1")).toBeUndefined();
+    expect(database.db.select().from(smbShares).all()).toEqual([]);
+    expect(getSyncRun(database.db, "r1")).toMatchObject({ jobId: null, jobName: "Photos" });
+  });
+});
+
+describe("sync runs", () => {
+  beforeEach(() => {
+    addJob("j1", "Photos");
+    addJob("j2", "Music");
+  });
+
+  it("stores the defaults of a new run", () => {
+    addRun("r1");
+    expect(getSyncRun(database.db, "r1")).toMatchObject({
+      dryRun: false,
+      keepAwake: false,
+      steps: [],
+      settings: null,
+      helperSeq: 0,
+      logSeq: 0,
+      logTrimmed: 0,
+      seenAt: null,
+    });
+  });
+
+  it("lists the queue in queue order, insertion order breaking ties", () => {
+    addRun("b", { queuedAt: at(2) });
+    addRun("c", { queuedAt: at(1), jobId: "j2" });
+    addRun("a", { queuedAt: at(2), jobId: "j2" });
+    addRun("other-disk", { diskId: "d2", queuedAt: at(0) });
+    addRun("running", { status: "running", step: "copying", queuedAt: at(0) });
+
+    expect(listQueuedRuns(database.db, "d1").map((row) => row.id)).toEqual(["c", "b", "a"]);
+    expect(getRunningRun(database.db, "d1")?.id).toBe("running");
+    expect(getRunningRun(database.db, "d2")).toBeUndefined();
+    expect(listRunsWithStatus(database.db, ["queued", "running"]).map((row) => row.id)).toEqual(["other-disk", "running", "c", "b", "a"]);
+    expect(findActiveRunForJob(database.db, "j1")?.id).toBe("b");
+  });
+
+  it("finds the last ended run of a job and of a disk", () => {
+    addRun("r1", { status: "succeeded", endedAt: at(3) });
+    addRun("r2", { status: "failed", endedAt: at(5), jobId: "j2" });
+    addRun("r3", { status: "running" });
+
+    expect(lastEndedRunForJob(database.db, "j1")?.id).toBe("r1");
+    expect(lastEndedRunForDisk(database.db, "d1")?.id).toBe("r2");
+    expect(lastEndedRunForDisk(database.db, "d2")).toBeUndefined();
+  });
+
+  it("updates a run", () => {
+    addRun("r1");
+    updateSyncRun(database.db, "r1", {
+      status: "running",
+      steps: [{ step: "waking", startedAt: at(1), endedAt: null, outcome: null }],
+      settings: { address: "//nas/photos", sourceSubpath: "", destinationPath: "x", mirror: true, excludes: [] },
+    });
+    expect(getSyncRun(database.db, "r1")).toMatchObject({
+      status: "running",
+      steps: [{ step: "waking", startedAt: at(1), endedAt: null, outcome: null }],
+      settings: { destinationPath: "x" },
+    });
+  });
+
+  it("pages newest first, with filters and counts within the job and disk", () => {
+    addRun("q", { queuedAt: at(9) });
+    addRun("f1", { status: "failed", queuedAt: at(8) });
+    addRun("s", { status: "skipped", queuedAt: at(7) });
+    addRun("dry", { status: "succeeded", dryRun: true, queuedAt: at(6) });
+    addRun("f2", { status: "failed", queuedAt: at(5), jobId: "j2" });
+    addRun("d2", { status: "succeeded", queuedAt: at(4), diskId: "d2" });
+
+    const first = listRunsPage(database.db, { filter: "all", page: 1, pageSize: 4 });
+    expect(first.rows.map((row) => row.id)).toEqual(["q", "f1", "s", "dry"]);
+    expect(first.total).toBe(6);
+    expect(first.counts).toEqual({ all: 6, active: 1, failed: 2, skipped: 1, "dry-run": 1 });
+    expect(listRunsPage(database.db, { filter: "all", page: 2, pageSize: 4 }).rows.map((row) => row.id)).toEqual(["f2", "d2"]);
+
+    const failed = listRunsPage(database.db, { filter: "failed", jobId: "j1", page: 1, pageSize: 50 });
+    expect(failed.rows.map((row) => row.id)).toEqual(["f1"]);
+    expect(failed.total).toBe(1);
+    expect(failed.counts).toEqual({ all: 5, active: 1, failed: 1, skipped: 1, "dry-run": 1 });
+
+    expect(listRunsPage(database.db, { filter: "active", diskId: "d1", page: 1, pageSize: 50 }).rows.map((row) => row.id)).toEqual(["q"]);
+    expect(listRunsPage(database.db, { filter: "dry-run", page: 1, pageSize: 50 }).rows.map((row) => row.id)).toEqual(["dry"]);
+    expect(listRunsPage(database.db, { filter: "all", diskId: "d2", page: 1, pageSize: 50 }).counts.all).toBe(1);
+  });
+
+  it("counts unseen notices and marks runs seen", () => {
+    addRun("failed", { status: "failed", endedAt: at(1) });
+    addRun("skipped", { status: "skipped", errorCode: "missed", endedAt: at(1) });
+    addRun("warned", { status: "succeeded", warningCode: "files-vanished", warningMessage: "w", endedAt: at(1) });
+    addRun("cancelled-warned", { status: "cancelled", warningCode: "unmount-failed", warningMessage: "w", endedAt: at(1) });
+    addRun("clean", { status: "succeeded", endedAt: at(1) });
+    addRun("running", { status: "running", warningCode: "files-vanished", warningMessage: "w" });
+
+    expect(countUnseenNotices(database.db)).toBe(4);
+    expect(markRunsSeen(database.db, { runIds: ["failed", "running"] }, at(2))).toBe(1);
+    expect(countUnseenNotices(database.db)).toBe(3);
+    expect(markRunsSeen(database.db, { runIds: ["failed"] }, at(3))).toBe(0);
+    expect(getSyncRun(database.db, "failed")?.seenAt).toBe(at(2));
+    expect(getSyncRun(database.db, "running")?.seenAt).toBeNull();
+
+    expect(markRunsSeen(database.db, { all: true }, at(4))).toBe(4);
+    expect(countUnseenNotices(database.db)).toBe(0);
+    expect(markRunsSeen(database.db, { runIds: [] }, at(5))).toBe(0);
+  });
+});
+
+describe("run log", () => {
+  const limits = { maxLines: 1000, headLines: 10 };
+
+  beforeEach(() => {
+    addJob("j1", "Photos");
+    addRun("r1", { status: "running", step: "copying" });
+  });
+
+  it("commits lines and the run patch together, and ignores a replayed batch", () => {
+    const first = appendRunBatch(database.db, {
+      runId: "r1",
+      lines: [line(2), line(1)],
+      runPatch: { progressBytes: 100, progressPercent: 12.5, currentFile: "a.jpg" },
+      limits,
+    });
+    expect(first.inserted.map((row) => row.seq)).toEqual([1, 2]);
+    expect(getSyncRun(database.db, "r1")).toMatchObject({ logSeq: 2, progressBytes: 100, progressPercent: 12.5, currentFile: "a.jpg" });
+
+    const again = appendRunBatch(database.db, { runId: "r1", lines: [line(1), line(2)], limits });
+    expect(again.inserted).toEqual([]);
+    expect(storedSeqs("r1")).toEqual([1, 2]);
+
+    const mixed = appendRunBatch(database.db, { runId: "r1", lines: [line(2), line(3)], limits });
+    expect(mixed.inserted.map((row) => row.seq)).toEqual([3]);
+    expect(getSyncRun(database.db, "r1")?.logSeq).toBe(3);
+  });
+
+  it("never moves log_seq backwards", () => {
+    appendRunBatch(database.db, { runId: "r1", lines: [line(5)], limits });
+    appendRunBatch(database.db, { runId: "r1", lines: [line(3)], limits });
+    expect(getSyncRun(database.db, "r1")?.logSeq).toBe(5);
+  });
+
+  it("rolls the lines back when the run patch fails", () => {
+    expect(() =>
+      appendRunBatch(database.db, {
+        runId: "r1",
+        lines: [line(1)],
+        // A run's disk must exist.
+        runPatch: { diskId: "no-such-disk" },
+        limits,
+      }),
+    ).toThrow(/foreign key/i);
+    expect(storedSeqs("r1")).toEqual([]);
+    expect(getSyncRun(database.db, "r1")?.logSeq).toBe(0);
+  });
+
+  describe("the cap", () => {
+    const small = { maxLines: 10, headLines: 4 };
+
+    it("keeps the head and the newest lines, and every error while errors fit", () => {
+      const lines = Array.from({ length: 16 }, (_, index) => line(index + 1, [6, 8].includes(index + 1) ? "error" : "copied"));
+      appendRunBatch(database.db, { runId: "r1", lines, limits: small });
+
+      // 6 over: the oldest non-errors after the head (5, 7, 9, 10, 11, 12) go.
+      expect(storedSeqs("r1")).toEqual([1, 2, 3, 4, 6, 8, 13, 14, 15, 16]);
+      expect(getSyncRun(database.db, "r1")).toMatchObject({ logTrimmed: 6, logSeq: 16 });
+
+      appendRunBatch(database.db, { runId: "r1", lines: [line(17)], limits: small });
+      expect(storedSeqs("r1")).toEqual([1, 2, 3, 4, 6, 8, 14, 15, 16, 17]);
+      expect(getSyncRun(database.db, "r1")?.logTrimmed).toBe(7);
+    });
+
+    it("trims the oldest errors after the head once only errors are left after it", () => {
+      const lines = [
+        ...Array.from({ length: 4 }, (_, index) => line(index + 1, "info")),
+        ...Array.from({ length: 8 }, (_, index) => line(index + 5, "error")),
+        line(13, "copied"),
+      ];
+      appendRunBatch(database.db, { runId: "r1", lines, limits: small });
+
+      // 13 lines, 3 over: the one non-error (13) goes, then the two oldest errors after the head (5, 6).
+      expect(storedSeqs("r1")).toEqual([1, 2, 3, 4, 7, 8, 9, 10, 11, 12]);
+      expect(getSyncRun(database.db, "r1")?.logTrimmed).toBe(3);
+    });
+
+    it("does nothing under the cap", () => {
+      appendRunBatch(database.db, { runId: "r1", lines: [line(1), line(2)], limits });
+      expect(trimRunLog(database.db, "r1", small)).toBe(0);
+      expect(getSyncRun(database.db, "r1")?.logTrimmed).toBe(0);
+    });
+  });
+
+  describe("listRunLog", () => {
+    beforeEach(() => {
+      const lines = Array.from({ length: 10 }, (_, index) => line(index + 1, (index + 1) % 3 === 0 ? "error" : "copied"));
+      appendRunBatch(database.db, { runId: "r1", lines, limits });
+    });
+
+    it("gives the newest lines oldest first", () => {
+      expect(seqs({ limit: 3, errorsOnly: false })).toEqual({ seqs: [8, 9, 10], hasOlder: true });
+      expect(seqs({ limit: 50, errorsOnly: false })).toEqual({ seqs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], hasOlder: false });
+    });
+
+    it("pages forward after a seq", () => {
+      expect(seqs({ after: 4, limit: 3, errorsOnly: false })).toEqual({ seqs: [5, 6, 7], hasOlder: true });
+      expect(seqs({ after: 0, limit: 2, errorsOnly: false })).toEqual({ seqs: [1, 2], hasOlder: false });
+      expect(seqs({ after: 10, limit: 2, errorsOnly: false })).toEqual({ seqs: [], hasOlder: true });
+    });
+
+    it("pages back before a seq", () => {
+      expect(seqs({ before: 8, limit: 3, errorsOnly: false })).toEqual({ seqs: [5, 6, 7], hasOlder: true });
+      expect(seqs({ before: 3, limit: 3, errorsOnly: false })).toEqual({ seqs: [1, 2], hasOlder: false });
+    });
+
+    it("filters to errors", () => {
+      expect(seqs({ limit: 2, errorsOnly: true })).toEqual({ seqs: [6, 9], hasOlder: true });
+      expect(seqs({ before: 6, limit: 2, errorsOnly: true })).toEqual({ seqs: [3], hasOlder: false });
+      expect(seqs({ after: 3, limit: 5, errorsOnly: true })).toEqual({ seqs: [6, 9], hasOlder: true });
+    });
+  });
+
+  it("retention removes the lines of runs that ended before the cutoff and keeps their rows", () => {
+    addRun("old", { status: "succeeded", endedAt: at(1) });
+    addRun("new", { status: "failed", endedAt: at(30) });
+    appendRunBatch(database.db, { runId: "old", lines: [line(1), line(2)], limits });
+    appendRunBatch(database.db, { runId: "new", lines: [line(1)], limits });
+    appendRunBatch(database.db, { runId: "r1", lines: [line(1)], limits });
+
+    expect(removeLogsOfRunsEndedBefore(database.db, at(10), at(40))).toBe(1);
+    expect(storedSeqs("old")).toEqual([]);
+    expect(storedSeqs("new")).toEqual([1]);
+    expect(storedSeqs("r1")).toEqual([1]);
+    expect(getSyncRun(database.db, "old")).toMatchObject({ status: "succeeded", logSeq: 2, logRemovedAt: at(40) });
+    expect(removeLogsOfRunsEndedBefore(database.db, at(10), at(50))).toBe(0);
+    expect(getSyncRun(database.db, "old")?.logRemovedAt).toBe(at(40));
+  });
+});

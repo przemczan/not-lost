@@ -19,6 +19,11 @@ Each disk has a queue and runs one job at a time; different disks run in paralle
 - A job cannot be deleted while one of its runs is queued or running; it can be again once the run ends or is cancelled. Edits to a job apply from its next run.
 - Runs on different disks may run at the same time. Each run mounts its share on its own mount point under the NotLost mount root.
 - A run goes ahead while the disk is browsed, because browsing is read-only. The disk is not put to sleep while a browse lease is held.
+- A dry run counts as a run for overlap: while a job has a dry run queued or running, it is not started again.
+- A disabled job is left out of schedules but can still be run by hand.
+- The queue is the run rows themselves: a queued run is a `sync_runs` row with status `queued`, worked through in `queued_at` order by one worker per disk. The rows survive a restart; after `disks.ready` each queued run takes its run lease again, before the restart lease can end, and the workers start again.
+- A run copies its job's settings (share, subfolder, destination, mirror, excludes) when it leaves the queue, so an edit made while it waits applies to it, and an edit made while it runs doesn't.
+- After-run hooks, such as taking a snapshot, run inside the run's lease, before it is released, so the disk can't sleep or be exported between the copy and the snapshot.
 
 ## Consequences
 

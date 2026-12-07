@@ -75,6 +75,7 @@ beforeEach(() => {
   addPool("tank", [{ name: "data" }, { name: "secret", encrypted: true }]);
   const mountPoint = join(host.mountRoot, MOUNT_ID);
   mkdirSync(join(mountPoint, "docs"), { recursive: true });
+  writeFileSync(join(mountPoint, "docs", "keep.txt"), "kept");
   host.context.smbMounts.set(MOUNT_ID, mountPoint);
   host.fakes.smb.seedMount(mountPoint);
   requests = [];
@@ -132,6 +133,19 @@ describe("rsync.start", () => {
     const excludes = ["--delete-before", "-rf", "a b", "*.tmp; rm -rf /", "$(id)"];
     await handlers["rsync.start"]({ ...baseArguments, excludes }, call());
     expect(requests[0]?.excludes).toEqual(excludes);
+  });
+
+  it("refuses mirror on an empty source with source-empty, for a dry run too, and allows it without mirror", async () => {
+    mkdirSync(join(host.mountRoot, MOUNT_ID, "empty"));
+    const empty = { ...baseArguments, sourceSubpath: "empty" };
+    for (const dryRun of [false, true]) {
+      const error = await handlers["rsync.start"]({ ...empty, mirror: true, dryRun }, call()).catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(HelperFailure);
+      expect(error).toMatchObject({ code: "NotAllowed", reason: "source-empty" });
+    }
+    expect(requests).toEqual([]);
+    await handlers["rsync.start"]({ ...empty, mirror: false }, call());
+    expect(requests).toHaveLength(1);
   });
 
   it("refuses a mount id the helper did not make", async () => {

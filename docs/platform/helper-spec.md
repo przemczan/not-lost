@@ -12,7 +12,7 @@ A Task that needs a new operation or a changed argument rule edits this file, th
 - **Peer check.** Node has no `SO_PEERCRED` and the supply-chain rules rule out a native addon, so the check is the socket's permissions: the Installer sets `SocketUser=notlost` and `SocketMode=0600`. At start the helper refuses to serve if the socket is group- or world-accessible or has an unexpected owner. It will not replace a file that is not a socket.
 - **One request per connection.** The request is one line, `{"operation": "...", "arguments": {...}}`, at most 64 KiB, complete within 5 s (`TimedOut` otherwise). At most 64 connections are open at once; further ones are dropped. A client must never half-close (`socket.end()`) after writing: the helper treats that as the client leaving.
 - **Reply lines** (newline-delimited JSON, discriminated by `type`):
-  - `result`, or `error {code, message}`
+  - `result`, or `error {code, message, reason?}`; `reason` is a finer cause of a refusal the caller acts on, only `source-empty` in v1
   - `run {handle}`, then `event {seq, event}`…, then `end {result}`
   - `entries {entries}`…, then `end {truncated}`
   - `file {size, range}`, then raw bytes until the helper closes the connection. This is the one exception to NDJSON: base64 would add a third to multi-GB downloads. If fewer bytes than `range.length` arrive, the client treats it as an error.
@@ -117,6 +117,7 @@ These are the second line of defence behind [devices 0004](../devices/decisions/
 
 ## Runs
 
+- **Empty-source guard.** `rsync.start` with `mirror` on refuses a source folder with no entries: `NotAllowed` with the reason `source-empty`, a dry run included, so the user sees it before a real run ([sync 0004](../sync/decisions/0004-rsync-options-and-deletion.md)). Without mirror an empty source is allowed.
 - An rsync run belongs to the helper, not to a connection. A dropped connection leaves it alone; `rsync.cancel` calls the port's `cancel()`.
 - Each run keeps a ring buffer of its last 10,000 events, numbered by `seq` from 1. Attaching with `afterSeq` replays what is buffered after it, then goes live, with no gap and no duplicate.
 - A finished run and its result are kept for 24 h, at most 100 finished runs.

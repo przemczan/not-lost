@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { helperErrorCodeSchema } from "./errors.ts";
+import { helperErrorCodeSchema, helperErrorReasonSchema } from "./errors.ts";
 import { fileEntrySchema, fileHeaderSchema } from "./files.ts";
 import { rsyncEventSchema, rsyncRunResultSchema } from "./rsync.ts";
 
@@ -16,7 +16,12 @@ export const helperRequestSchema = z.strictObject({
 export type HelperRequest = z.infer<typeof helperRequestSchema>;
 
 export const resultLineSchema = z.strictObject({ type: z.literal("result"), result: z.unknown() });
-export const errorLineSchema = z.strictObject({ type: z.literal("error"), code: helperErrorCodeSchema, message: z.string() });
+export const errorLineSchema = z.strictObject({
+  type: z.literal("error"),
+  code: helperErrorCodeSchema,
+  message: z.string(),
+  reason: helperErrorReasonSchema.optional(),
+});
 export const runLineSchema = z.strictObject({ type: z.literal("run"), handle: z.uuid() });
 export const eventLineSchema = z.strictObject({ type: z.literal("event"), seq: z.number().int().positive(), event: rsyncEventSchema });
 export const runEndLineSchema = z.strictObject({ type: z.literal("end"), result: rsyncRunResultSchema });

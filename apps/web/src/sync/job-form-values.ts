@@ -1,0 +1,112 @@
+import {
+  createJobBodySchema,
+  jobFieldSchema,
+  updateJobBodySchema,
+  type CreateJobBody,
+  type JobDetail,
+  type JobField,
+  type UpdateJobBody,
+} from "@notlost/contracts";
+import type { z } from "zod";
+
+/** What the job form holds, as typed. */
+export interface JobFormValues {
+  name: string;
+  address: string;
+  sourceSubpath: string;
+  username: string;
+  password: string;
+  diskId: string;
+  destinationPath: string;
+  mirror: boolean;
+  /** One pattern per line. */
+  excludes: string;
+  enabled: boolean;
+}
+
+export type JobFieldErrors = Partial<Record<JobField, string>>;
+
+export function emptyJobForm(diskId = ""): JobFormValues {
+  return {
+    name: "",
+    address: "",
+    sourceSubpath: "",
+    username: "",
+    password: "",
+    diskId,
+    destinationPath: "",
+    mirror: true,
+    excludes: "",
+    enabled: true,
+  };
+}
+
+/** The form of a saved job: its password is never sent back, so the field starts empty. */
+export function jobFormOf(job: JobDetail): JobFormValues {
+  return {
+    name: job.name,
+    address: job.address,
+    sourceSubpath: job.sourceSubpath,
+    username: job.username,
+    password: "",
+    diskId: job.diskId,
+    destinationPath: job.destinationPath,
+    mirror: job.mirror,
+    excludes: job.excludes.join("\n"),
+    enabled: job.enabled,
+  };
+}
+
+/** A folder without the slashes people type around it: "/photos/2024/" is "photos/2024". */
+export function trimSlashes(path: string): string {
+  return path.trim().replace(/^\/+|\/+$/g, "");
+}
+
+/** One pattern per line; blank lines are dropped. */
+export function excludesOf(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/\r$/, ""))
+    .filter((line) => line.trim() !== "");
+}
+
+function bodyOf(values: JobFormValues) {
+  return {
+    name: values.name,
+    address: values.address,
+    username: values.username,
+    password: values.password,
+    sourceSubpath: trimSlashes(values.sourceSubpath),
+    diskId: values.diskId,
+    destinationPath: trimSlashes(values.destinationPath),
+    mirror: values.mirror,
+    excludes: excludesOf(values.excludes),
+    enabled: values.enabled,
+  };
+}
+
+function errorsOf(error: z.ZodError): JobFieldErrors {
+  const errors: JobFieldErrors = {};
+  for (const issue of error.issues) {
+    const field = jobFieldSchema.safeParse(issue.path[0]);
+    if (!field.success || errors[field.data] !== undefined) continue;
+    const line = issue.path[1];
+    errors[field.data] = field.data === "excludes" && typeof line === "number" ? `Line ${line + 1}: ${issue.message}` : issue.message;
+  }
+  return errors;
+}
+
+export type Checked<Body> = { ok: true; body: Body } | { ok: false; errors: JobFieldErrors };
+
+/** The body of Create sync job, checked with the contract's rules, or each field's error. */
+export function createBodyOf(values: JobFormValues): Checked<CreateJobBody> {
+  const parsed = createJobBodySchema.safeParse(bodyOf(values));
+  return parsed.success ? { ok: true, body: parsed.data } : { ok: false, errors: errorsOf(parsed.error) };
+}
+
+/** The body of Save changes: every field, and the password only when one was typed (an empty one keeps the saved one). */
+export function updateBodyOf(values: JobFormValues): Checked<UpdateJobBody> {
+  const { password, ...rest } = bodyOf(values);
+  const parsed = updateJobBodySchema.safeParse(password === "" ? rest : { ...rest, password });
+  return parsed.success ? { ok: true, body: parsed.data } : { ok: false, errors: errorsOf(parsed.error) };
+}

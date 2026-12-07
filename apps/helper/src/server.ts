@@ -190,7 +190,12 @@ async function serveConnection(socket: Socket, controller: AbortController, sett
     const failure = toHelperFailure(error);
     code = failure.code;
     if (failure.code === "Internal" && !(error instanceof HelperFailure)) errorName = error instanceof Error ? error.name : typeof error;
-    await writeLine(socket, { type: "error", code: failure.code, message: failure.message });
+    await writeLine(socket, {
+      type: "error",
+      code: failure.code,
+      message: failure.message,
+      ...(failure.reason === undefined ? {} : { reason: failure.reason }),
+    });
   } finally {
     finished = true;
     logRequest(settings.logger, { operation: loggedOperation(line), code, errorName, durationMs: Math.round(performance.now() - started) });

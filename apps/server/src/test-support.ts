@@ -48,6 +48,8 @@ export interface TestServerOptions {
   readonly diskTimings?: Partial<DiskTimings>;
   /** The disk event stream's heartbeat interval. */
   readonly diskEventsHeartbeatMs?: number;
+  /** The run event streams' heartbeat interval. */
+  readonly runEventsHeartbeatMs?: number;
 }
 
 export async function startTestServer(options: TestServerOptions = {}): Promise<TestServer> {
@@ -60,6 +62,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.helper === undefined ? {} : { helper: options.helper }),
     ...(options.diskTimings === undefined ? {} : { diskTimings: options.diskTimings }),
     ...(options.diskEventsHeartbeatMs === undefined ? {} : { diskEventsHeartbeatMs: options.diskEventsHeartbeatMs }),
+    ...(options.runEventsHeartbeatMs === undefined ? {} : { runEventsHeartbeatMs: options.runEventsHeartbeatMs }),
   });
   if (options.withPassword !== false) {
     await resetAdminPassword(app.database, createPasswordHasher(), createSessionsService(app.database, clock), PASSWORD, clock);

@@ -1,0 +1,169 @@
+import { jobDetailSchema, runDetailSchema, runSummarySchema, type RunStep } from "@notlost/contracts";
+import type { SyncJobWithShare, SyncRunRow } from "@notlost/core";
+import { describe, expect, it } from "vitest";
+import { toJobDetail, toRunDetail, toRunSummary } from "./views.ts";
+
+const AT = "2026-01-01T00:00:00.000Z";
+const LATER = "2026-01-01T00:05:00.000Z";
+const PLANNED: RunStep[] = ["queued", "waking", "mounting", "copying", "finishing"];
+
+function run(overrides: Partial<SyncRunRow> = {}): SyncRunRow {
+  return {
+    id: "r1",
+    jobId: "j1",
+    jobName: "Photos",
+    diskId: "d1",
+    diskLabel: "Disk one",
+    trigger: "manual",
+    dryRun: false,
+    keepAwake: false,
+    scheduledFor: null,
+    status: "queued",
+    step: "queued",
+    steps: [],
+    queuedAt: AT,
+    startedAt: null,
+    endedAt: null,
+    settings: null,
+    helperHandle: null,
+    helperSeq: 0,
+    mountId: null,
+    copySeqBase: null,
+    filesCopied: null,
+    bytesCopied: null,
+    filesDeleted: null,
+    exitCode: null,
+    errorCode: null,
+    errorMessage: null,
+    warningCode: null,
+    warningMessage: null,
+    snapshotName: null,
+    progressBytes: null,
+    progressPercent: null,
+    progressRate: null,
+    progressFiles: null,
+    progressDeleted: null,
+    currentFile: null,
+    logSeq: 0,
+    logTrimmed: 0,
+    logRemovedAt: null,
+    seenAt: null,
+    ...overrides,
+  };
+}
+
+const ended: Partial<SyncRunRow> = {
+  startedAt: AT,
+  endedAt: LATER,
+  step: null,
+  steps: [{ step: "queued", startedAt: AT, endedAt: AT, outcome: "done" }],
+};
+
+describe("run views", () => {
+  it("maps a queued run", () => {
+    const detail = runDetailSchema.parse(toRunDetail(run(), PLANNED));
+    expect(detail).toMatchObject({
+      status: "queued",
+      error: null,
+      skipReason: null,
+      warning: null,
+      progress: null,
+      notice: false,
+      seen: false,
+    });
+    expect(detail.plannedSteps).toEqual(PLANNED);
+  });
+
+  it("maps a running copy with its progress, clamping the percent", () => {
+    const row = run({
+      status: "running",
+      step: "copying",
+      startedAt: AT,
+      steps: [{ step: "copying", startedAt: AT, endedAt: null, outcome: null }],
+      settings: { address: "//nas/photos", sourceSubpath: "", destinationPath: "backups", mirror: true, excludes: ["*.tmp"] },
+      progressBytes: 2048,
+      progressPercent: 104.2,
+      progressRate: 512,
+      progressFiles: 3,
+      currentFile: "a.jpg",
+      logSeq: 12,
+    });
+    const detail = runDetailSchema.parse(toRunDetail(row, PLANNED));
+    expect(detail.progress).toEqual({ bytes: 2048, percent: 100, bytesPerSecond: 512, files: 3, deleted: 0, currentFile: "a.jpg" });
+    expect(detail.settings?.excludes).toEqual(["*.tmp"]);
+    expect(detail.notice).toBe(false);
+  });
+
+  it("gives no progress while not copying", () => {
+    expect(toRunSummary(run({ status: "running", step: "mounting", progressBytes: 10 })).progress).toBeNull();
+  });
+
+  it("maps a failed run as a notice until seen", () => {
+    const row = run({ ...ended, status: "failed", errorCode: "rsync-failed", errorMessage: "rsync exited 23", exitCode: 23 });
+    expect(runDetailSchema.parse(toRunDetail(row, PLANNED))).toMatchObject({
+      error: { code: "rsync-failed", message: "rsync exited 23" },
+      exitCode: 23,
+      notice: true,
+    });
+    expect(toRunSummary({ ...row, seenAt: LATER }).notice).toBe(false);
+    expect(toRunSummary({ ...row, errorCode: "something-new" }).error?.code).toBe("failed");
+  });
+
+  it("maps a skipped run with its reason and no error", () => {
+    const row = run({ ...ended, trigger: "schedule", scheduledFor: AT, status: "skipped", errorCode: "missed" });
+    expect(runSummarySchema.parse(toRunSummary(row))).toMatchObject({ skipReason: "missed", error: null, notice: true });
+  });
+
+  it("maps a succeeded run with a warning", () => {
+    const row = run({
+      ...ended,
+      status: "succeeded",
+      warningCode: "files-vanished",
+      warningMessage: "Some files vanished.",
+      filesCopied: 4,
+      bytesCopied: 100,
+      filesDeleted: 0,
+      exitCode: 24,
+      logRemovedAt: LATER,
+    });
+    expect(runDetailSchema.parse(toRunDetail(row, PLANNED))).toMatchObject({
+      warning: { code: "files-vanished", message: "Some files vanished." },
+      error: null,
+      notice: true,
+    });
+  });
+});
+
+describe("job views", () => {
+  const job: SyncJobWithShare = {
+    job: {
+      id: "j1",
+      name: "Photos",
+      shareId: "s1",
+      sourceSubpath: "",
+      diskId: "d1",
+      destinationPath: "backups",
+      mirror: true,
+      excludes: [],
+      enabled: true,
+      createdAt: AT,
+      updatedAt: AT,
+    },
+    share: { id: "s1", address: "//nas/photos", username: "me", encryptedPassword: "blob", createdAt: AT, updatedAt: AT },
+    diskLabel: "Disk one",
+  };
+
+  it("maps a job with its runs and never its password", () => {
+    const detail = jobDetailSchema.parse(toJobDetail(job, { activeRun: run(), lastRun: run({ ...ended, id: "r0", status: "succeeded" }) }));
+    expect(detail).toMatchObject({ address: "//nas/photos", diskLabel: "Disk one", passwordSet: true });
+    expect(detail.activeRun?.id).toBe("r1");
+    expect(detail.lastRun?.id).toBe("r0");
+    expect(
+      toJobDetail({ ...job, share: { ...job.share, encryptedPassword: "" } }, { activeRun: undefined, lastRun: undefined }),
+    ).toMatchObject({
+      passwordSet: false,
+      activeRun: null,
+      lastRun: null,
+    });
+  });
+});

@@ -363,7 +363,7 @@ describe("Disk › Overview", () => {
 
     await screen.findByRole("heading", { name: "Backup A" });
     expect(screen.getAllByText("Asleep").length).toBeGreaterThan(0);
-    act(() => MockEventSource.latest().emit("disk.state", { type: "disk.state", disk: makeDisk({ state: awake }) }));
+    act(() => MockEventSource.at("/api/disks/events").emit("disk.state", { type: "disk.state", disk: makeDisk({ state: awake }) }));
     await waitFor(() => expect(screen.getAllByText("Awake").length).toBeGreaterThan(0));
   });
 

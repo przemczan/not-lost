@@ -45,3 +45,6 @@ export function renderApp(path: string) {
   render(createElement(App, { router, queryClient: createQueryClient() }));
   return router;
 }
+
+// Shared by the screens of every module: a hand-driven EventSource and disk fixtures.
+export { installEventSource, makeDisk, MockEventSource } from "../src/disks/test-helpers.ts";

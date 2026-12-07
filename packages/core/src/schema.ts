@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 /** Facts about the database itself, as key and value. The feature tables are added by the Tasks that need them. */
 export const schemaInfo = sqliteTable("schema_info", {
@@ -95,3 +95,131 @@ export const smbShares = sqliteTable("smb_shares", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+// The sync value sets, kept equal to the contracts' enums: core doesn't depend on @notlost/contracts.
+export const syncRunTriggers = ["manual", "schedule"] as const;
+export const syncRunStatuses = ["queued", "running", "succeeded", "failed", "cancelled", "skipped"] as const;
+export const syncRunSteps = ["queued", "waking", "mounting", "copying", "snapshot", "pruning", "finishing"] as const;
+export const syncRunStepOutcomes = ["done", "failed", "cancelled", "warning"] as const;
+export const syncRunLogKinds = ["info", "copied", "deleted", "warning", "error"] as const;
+
+export type SyncRunStatusValue = (typeof syncRunStatuses)[number];
+export type SyncRunStepValue = (typeof syncRunSteps)[number];
+export type SyncRunLogKindValue = (typeof syncRunLogKinds)[number];
+
+/** One entry of `sync_runs.steps`, shaped as the contracts' `RunStepRecord`. */
+export interface StoredRunStep {
+  readonly step: SyncRunStepValue;
+  readonly startedAt: string;
+  readonly endedAt: string | null;
+  readonly outcome: (typeof syncRunStepOutcomes)[number] | null;
+}
+
+/** `sync_runs.settings`, shaped as the contracts' `RunSettings`. */
+export interface StoredRunSettings {
+  readonly address: string;
+  readonly sourceSubpath: string;
+  readonly destinationPath: string;
+  readonly mirror: boolean;
+  readonly excludes: string[];
+}
+
+/** A sync job. Each job owns its own `smb_shares` row; `source_subpath` `''` is the share root. */
+export const syncJobs = sqliteTable(
+  "sync_jobs",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    shareId: text("share_id")
+      .notNull()
+      .unique()
+      .references(() => smbShares.id),
+    sourceSubpath: text("source_subpath").notNull(),
+    diskId: text("disk_id")
+      .notNull()
+      .references(() => disks.id),
+    destinationPath: text("destination_path").notNull(),
+    mirror: integer("mirror", { mode: "boolean" }).notNull().default(true),
+    excludes: text("excludes", { mode: "json" }).$type<string[]>().notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [uniqueIndex("sync_jobs_name_index").on(sql`lower(${table.name})`), index("sync_jobs_disk_index").on(table.diskId)],
+);
+
+/**
+ * One run of a job. `job_name` and `disk_label` are copied when it is queued, so the row outlives its job; `settings`
+ * is copied when it leaves the queue. A skipped run keeps its skip reason in `error_code`. `log_seq` is the seq of the
+ * newest stored log line; `log_trimmed` counts the lines the cap dropped (sync 0006).
+ */
+export const syncRuns = sqliteTable(
+  "sync_runs",
+  {
+    id: text("id").primaryKey(),
+    jobId: text("job_id").references(() => syncJobs.id, { onDelete: "set null" }),
+    jobName: text("job_name").notNull(),
+    diskId: text("disk_id")
+      .notNull()
+      .references(() => disks.id),
+    diskLabel: text("disk_label").notNull(),
+    trigger: text("trigger", { enum: syncRunTriggers }).notNull(),
+    dryRun: integer("dry_run", { mode: "boolean" }).notNull().default(false),
+    keepAwake: integer("keep_awake", { mode: "boolean" }).notNull().default(false),
+    scheduledFor: text("scheduled_for"),
+    status: text("status", { enum: syncRunStatuses }).notNull(),
+    step: text("step", { enum: syncRunSteps }),
+    steps: text("steps", { mode: "json" })
+      .$type<StoredRunStep[]>()
+      .notNull()
+      .default(sql`'[]'`),
+    queuedAt: text("queued_at").notNull(),
+    startedAt: text("started_at"),
+    endedAt: text("ended_at"),
+    settings: text("settings", { mode: "json" }).$type<StoredRunSettings>(),
+    helperHandle: text("helper_handle"),
+    helperSeq: integer("helper_seq").notNull().default(0),
+    mountId: text("mount_id"),
+    copySeqBase: integer("copy_seq_base"),
+    filesCopied: integer("files_copied"),
+    bytesCopied: integer("bytes_copied"),
+    filesDeleted: integer("files_deleted"),
+    exitCode: integer("exit_code"),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    warningCode: text("warning_code"),
+    warningMessage: text("warning_message"),
+    snapshotName: text("snapshot_name"),
+    progressBytes: integer("progress_bytes"),
+    progressPercent: real("progress_percent"),
+    progressRate: integer("progress_rate"),
+    progressFiles: integer("progress_files"),
+    progressDeleted: integer("progress_deleted"),
+    currentFile: text("current_file"),
+    logSeq: integer("log_seq").notNull().default(0),
+    logTrimmed: integer("log_trimmed").notNull().default(0),
+    logRemovedAt: text("log_removed_at"),
+    seenAt: text("seen_at"),
+  },
+  (table) => [
+    index("sync_runs_disk_status_index").on(table.diskId, table.status, table.queuedAt),
+    index("sync_runs_job_index").on(table.jobId, table.queuedAt),
+    index("sync_runs_queued_at_index").on(table.queuedAt),
+    index("sync_runs_seen_at_index").on(table.seenAt),
+  ],
+);
+
+/** A run's stored log lines, by the seq the run gave them. Deleted with the run, and by retention (sync 0006). */
+export const syncRunLog = sqliteTable(
+  "sync_run_log",
+  {
+    runId: text("run_id")
+      .notNull()
+      .references(() => syncRuns.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    at: text("at").notNull(),
+    kind: text("kind", { enum: syncRunLogKinds }).notNull(),
+    text: text("text").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.runId, table.seq] }), index("sync_run_log_kind_index").on(table.runId, table.kind)],
+);

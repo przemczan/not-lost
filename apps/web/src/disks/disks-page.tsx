@@ -12,6 +12,7 @@ import {
   type DataTableColumn,
 } from "@notlost/design-system";
 import { Link, useNavigate } from "react-router";
+import { DiskLastRunCell, DiskQueueCell } from "../sync/index.ts";
 import { MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
 import { AddDiskDialog } from "./add-disk-dialog.tsx";
 import { useDisksQuery } from "./disk-queries.ts";
@@ -56,9 +57,9 @@ const columns: DataTableColumn<DiskSummary>[] = [
   { key: "state", header: "State", render: (disk) => <DiskStateBadge state={disk.state} /> },
   { key: "pool", header: "Pool", mono: true, render: (disk) => disk.poolName ?? MISSING_VALUE },
   { key: "space", header: "Space", render: (disk) => <Space disk={disk} /> },
-  // Sync fills these three.
-  { key: "queue", header: "Queue", render: () => MISSING_VALUE },
-  { key: "lastRun", header: "Last run", render: () => MISSING_VALUE },
+  { key: "queue", header: "Queue", render: (disk) => <DiskQueueCell diskId={disk.id} /> },
+  { key: "lastRun", header: "Last run", render: (disk) => <DiskLastRunCell diskId={disk.id} /> },
+  // Schedules come with sync 0002.
   { key: "nextRun", header: "Next run", render: () => MISSING_VALUE },
   { key: "actions", header: <span className="sr-only">Actions</span>, align: "right", render: (disk) => <DiskRowMenu disk={disk} /> },
 ];

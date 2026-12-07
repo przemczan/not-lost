@@ -1,0 +1,154 @@
+import type { RunSummary } from "@notlost/contracts";
+import { Button, Card, DataTable, EmptyState, type DataTableColumn } from "@notlost/design-system";
+import { Link, useNavigate } from "react-router";
+import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
+import { CancelRunButton } from "./cancel-run.tsx";
+import { jobColumns, LastRunCell, NEW_JOB_PATH } from "./jobs-page.tsx";
+import { RunJobName, RunLinkCell } from "./run-cells.tsx";
+import { runPath } from "./run-now-dialog.tsx";
+import { RunProgress } from "./run-progress.tsx";
+import { RunStatusBadge } from "./run-status-badge.tsx";
+import { useDiskQueue, useJobs, useRuns } from "./sync-queries.ts";
+
+/** How many runs Disk › Overview shows under Recent runs. */
+export const RECENT_RUNS = 5;
+
+const cancelLabel = (run: RunSummary) => `Cancel run of ${run.jobName}`;
+
+function RunningRun({ run }: { readonly run: RunSummary }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-2">
+          <Link to={runPath(run.id)} className="type-label text-fg-1 hover:underline">
+            {run.jobName}
+          </Link>
+          <RunStatusBadge run={run} showNew={false} />
+        </span>
+        <CancelRunButton run={run} size="sm" label={cancelLabel(run)} />
+      </div>
+      <RunProgress run={run} />
+    </div>
+  );
+}
+
+/** Disk › Overview's Queue: the run in progress with its progress, then the queued runs in the order they run. */
+export function DiskQueueCard({ diskId }: { readonly diskId: string }) {
+  const queue = useDiskQueue(diskId);
+  const data = queue.data;
+  return (
+    <Card title="Queue">
+      {queue.isPending && <p className="m-0 type-body text-fg-2">Loading the queue…</p>}
+      {queue.isError && data === undefined && (
+        <PageError title="Couldn't load the queue" error={queue.error} onRetry={() => void queue.refetch()} />
+      )}
+      {data !== undefined &&
+        (data.running === null && data.queued.length === 0 ? (
+          <p className="m-0 type-body text-fg-3">Nothing is queued or running.</p>
+        ) : (
+          <div className="flex flex-col gap-4">
+            {data.running !== null && <RunningRun run={data.running} />}
+            {data.queued.length > 0 && (
+              <ol aria-label="Queued runs" className="m-0 flex list-none flex-col gap-2 p-0">
+                {data.queued.map((run, index) => (
+                  <li key={run.id} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 type-body text-fg-2">
+                      <span className="type-mono text-fg-3">{index + 1}.</span>
+                      <Link to={runPath(run.id)} className="type-label text-fg-1 hover:underline">
+                        {run.jobName}
+                      </Link>
+                      <span className="type-caption text-fg-3">queued {formatTime(run.queuedAt)}</span>
+                    </span>
+                    <CancelRunButton run={run} size="sm" label={cancelLabel(run)} />
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        ))}
+    </Card>
+  );
+}
+
+const recentColumns: DataTableColumn<RunSummary>[] = [
+  { key: "run", header: "Run", render: (run) => <RunLinkCell run={run} /> },
+  { key: "job", header: "Job", render: (run) => <RunJobName run={run} /> },
+  { key: "status", header: "Status", render: (run) => <RunStatusBadge run={run} /> },
+];
+
+/** Disk › Overview's Recent runs: the newest runs to the disk, with the New badge of a notice. */
+export function DiskRecentRuns({ diskId }: { readonly diskId: string }) {
+  const runs = useRuns({ diskId });
+  const data = runs.data;
+  const recent = data?.runs.slice(0, RECENT_RUNS) ?? [];
+  return (
+    <Card title="Recent runs" padding={recent.length > 0 ? "none" : "md"}>
+      {runs.isPending && <p className="m-0 type-body text-fg-2">Loading runs…</p>}
+      {runs.isError && data === undefined && (
+        <PageError title="Couldn't load the runs" error={runs.error} onRetry={() => void runs.refetch()} />
+      )}
+      {data !== undefined &&
+        (recent.length === 0 ? (
+          <p className="m-0 type-body text-fg-3">No runs to this disk yet.</p>
+        ) : (
+          <DataTable columns={recentColumns} rows={recent} rowKey="id" density="compact" caption="Recent runs" />
+        ))}
+    </Card>
+  );
+}
+
+/** Disks' Queue column: the run in progress and how many wait. */
+export function DiskQueueCell({ diskId }: { readonly diskId: string }) {
+  const queue = useDiskQueue(diskId).data;
+  if (queue === undefined) return MISSING_VALUE;
+  if (queue.running === null && queue.queued.length === 0) return "Empty";
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      {queue.running !== null && <RunStatusBadge run={queue.running} showNew={false} />}
+      {queue.queued.length > 0 && <span className="type-body-sm text-fg-2">{queue.queued.length} queued</span>}
+    </span>
+  );
+}
+
+/**
+ * Disks' Last run column: the newest run to the disk that ended. It reads the disk's first page of runs, the same
+ * query (and cache entry) as Recent runs on Disk › Overview: a disk has few active runs, so its newest ended one is on it.
+ */
+export function DiskLastRunCell({ diskId }: { readonly diskId: string }) {
+  const page = useRuns({ diskId }).data;
+  if (page === undefined) return MISSING_VALUE;
+  return <LastRunCell job={{ lastRun: page.runs.find((run) => run.endedAt !== null) ?? null }} />;
+}
+
+const diskJobColumns = jobColumns.filter((column) => column.key !== "disk");
+
+/** Disk › Sync jobs: the jobs that copy to this disk, with the row actions of Sync jobs. */
+export function DiskJobs({ diskId }: { readonly diskId: string }) {
+  const navigate = useNavigate();
+  const jobs = useJobs({ diskId });
+  const data = jobs.data;
+  const create = () => void navigate(`${NEW_JOB_PATH}?diskId=${encodeURIComponent(diskId)}`);
+  const createButton = <Button onClick={create}>New sync job</Button>;
+
+  if (jobs.isPending) return <PageLoading label="Loading sync jobs…" />;
+  if (data === undefined) {
+    return <PageError title="Couldn't load the sync jobs" error={jobs.error} onRetry={() => void jobs.refetch()} />;
+  }
+  if (data.jobs.length === 0) {
+    return (
+      <Card>
+        <EmptyState
+          icon="refresh-cw"
+          title="No sync jobs to this disk yet"
+          description="A sync job copies a share on your NAS to a folder on this disk. The jobs of a disk share its queue and run one at a time."
+          action={createButton}
+        />
+      </Card>
+    );
+  }
+  return (
+    <Card title="Sync jobs" subtitle="They share the disk's queue and run one at a time." actions={createButton} padding="none">
+      <DataTable columns={diskJobColumns} rows={data.jobs} rowKey="id" caption="Sync jobs to this disk" />
+    </Card>
+  );
+}

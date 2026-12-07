@@ -1,4 +1,5 @@
 import type { IconName } from "@notlost/design-system";
+import { DiskJobs } from "../sync/index.ts";
 import { PlaceholderPage } from "../ui/index.ts";
 import { DiskAsleepCard } from "./disk-asleep-card.tsx";
 import { useDisk } from "./disk-layout.tsx";
@@ -10,8 +11,10 @@ function DiskTabPlaceholder(props: { title: string; description: string; icon: I
   return <PlaceholderPage title={props.title} description={props.description} icon={props.icon} />;
 }
 
+/** `/disks/:diskId/jobs`: the jobs that copy to this disk. */
 export function DiskJobsPage() {
-  return <DiskTabPlaceholder title="Sync jobs" description="The jobs that copy to this disk." icon="refresh-cw" />;
+  const disk = useDisk();
+  return <DiskJobs diskId={disk.id} />;
 }
 
 export function DiskSnapshotsPage() {

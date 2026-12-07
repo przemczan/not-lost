@@ -1,13 +1,16 @@
-import type { HelperErrorCode } from "@notlost/contracts";
+import type { HelperErrorCode, HelperErrorReason } from "@notlost/contracts";
 
 /** The helper answered with an `error` line, or its reply broke the protocol (`Internal`). */
 export class HelperError extends Error {
   override name = "HelperError";
   readonly code: HelperErrorCode;
+  /** A finer reason the helper gave for a refusal, such as `source-empty`. */
+  readonly reason: HelperErrorReason | undefined;
 
-  constructor(code: HelperErrorCode, message: string, options?: ErrorOptions) {
+  constructor(code: HelperErrorCode, message: string, options?: ErrorOptions & { reason?: HelperErrorReason }) {
     super(message, options);
     this.code = code;
+    this.reason = options?.reason;
   }
 }
 

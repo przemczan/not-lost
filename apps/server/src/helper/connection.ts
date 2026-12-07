@@ -91,7 +91,7 @@ export class HelperConnection {
     }
     if (parsed.type === "error") {
       this.close();
-      throw new HelperError(parsed.code, parsed.message);
+      throw new HelperError(parsed.code, parsed.message, parsed.reason === undefined ? undefined : { reason: parsed.reason });
     }
     return parsed;
   }

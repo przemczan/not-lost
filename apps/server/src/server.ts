@@ -19,6 +19,7 @@ import {
 import { registerDiskRoutes } from "./modules/disks/routes.ts";
 import { createDiskDevices, type DiskDevices, type DiskTimings } from "./modules/disks/index.ts";
 import { NoticeRegistry, registerNoticesRoute } from "./modules/notices/notice-registry.ts";
+import { createSyncService, registerSyncRoutes, type SyncService } from "./modules/sync/index.ts";
 import { registerWebAndNotFound } from "./static-web.ts";
 
 export interface ServerOptions {
@@ -38,6 +39,8 @@ export interface ServerOptions {
   readonly diskTimings?: Partial<DiskTimings>;
   /** The disk event stream's heartbeat interval; tests shorten it. */
   readonly diskEventsHeartbeatMs?: number;
+  /** The run event streams' heartbeat interval; tests shorten it. */
+  readonly runEventsHeartbeatMs?: number;
 }
 
 /** What routes and later features use; `audit.record(...)` writes an audit entry. */
@@ -47,6 +50,7 @@ export interface Services {
   readonly notices: NoticeRegistry;
   readonly sessions: SessionsService;
   readonly signIn: SignInService;
+  readonly sync: SyncService;
 }
 
 declare module "fastify" {
@@ -74,9 +78,10 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     const sessions = createSessionsService(database, clock);
     const signIn = createSignInService(database, createPasswordHasher(), clock);
     const audit = new AuditLog(database, clock, app.log);
+    const helper = options.helper ?? createUnavailableHelperClient();
     const disks = createDiskDevices({
       database,
-      helper: options.helper ?? createUnavailableHelperClient(),
+      helper,
       audit,
       clock,
       ...(options.diskTimings === undefined ? {} : { timings: options.diskTimings }),
@@ -85,7 +90,11 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     app.addHook("onClose", () => {
       disks.close();
     });
-    const services: Services = { audit, disks, notices: new NoticeRegistry(), sessions, signIn };
+    const notices = new NoticeRegistry();
+    const sync = createSyncService({ database, helper, disks, audit, notices, clock, logger: app.log });
+    // After the disks' hook, so it runs before it: workers stop and hooks abort while the disks still answer.
+    app.addHook("onClose", () => sync.close());
+    const services: Services = { audit, disks, notices, sessions, signIn, sync };
     app.decorate("services", services);
     registerApiGuard(app, sessions);
     registerHealthRoute(app);
@@ -97,6 +106,10 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
       services.disks,
       options.diskEventsHeartbeatMs === undefined ? {} : { heartbeatMs: options.diskEventsHeartbeatMs },
     );
+    registerSyncRoutes(app, services.sync, {
+      diskExists: (diskId) => services.disks.get(diskId) !== null,
+      ...(options.runEventsHeartbeatMs === undefined ? {} : { heartbeatMs: options.runEventsHeartbeatMs }),
+    });
     await registerWebAndNotFound(app, options.webRoot);
     return app;
   } catch (error) {

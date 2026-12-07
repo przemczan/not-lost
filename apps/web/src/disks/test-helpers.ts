@@ -128,6 +128,13 @@ export class MockEventSource {
     for (const listener of this.listeners.get(event.type) ?? []) listener(event);
   }
 
+  /** The newest stream opened to this path (the query string aside), when the app has several open. */
+  static at(path: string): MockEventSource {
+    const source = MockEventSource.instances.findLast((item) => item.url.split("?")[0] === path);
+    if (source === undefined) throw new Error(`No EventSource was opened to ${path}.`);
+    return source;
+  }
+
   static latest(): MockEventSource {
     const source = MockEventSource.instances.at(-1);
     if (source === undefined) throw new Error("No EventSource was opened.");

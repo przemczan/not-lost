@@ -185,7 +185,10 @@ describe("Add disk", () => {
       expect(screen.getByText("Waking the disk").closest("li")?.getAttribute("aria-current")).toBe("step");
 
       act(() =>
-        MockEventSource.latest().emit("disk.addition", { type: "disk.addition", addition: makeAddition({ step: "finding-pool" }) }),
+        MockEventSource.at("/api/disks/events").emit("disk.addition", {
+          type: "disk.addition",
+          addition: makeAddition({ step: "finding-pool" }),
+        }),
       );
       await waitFor(() => expect(screen.getByText("Finding the pool").closest("li")?.getAttribute("aria-current")).toBe("step"));
     });
