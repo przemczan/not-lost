@@ -116,6 +116,23 @@ describe("ZFS argv", () => {
     ]);
   });
 
+  it("lists imported pools with zpool list and one zpool status of them all", async () => {
+    const list = readFixture("zpool/list-hp.txt");
+    const runner = new RecordingRunner().reply({ stdout: list }).reply({ stdout: "" });
+    // A pool missing from the status, such as one exported in between, gets no devices.
+    expect((await new RealZfsPort({ runner }).listImportedPools()).map((pool) => pool.devices)).toEqual([[], []]);
+    expect(runner.argvs).toEqual([
+      ["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health"],
+      ["zpool", "status", "-P", "-L"],
+    ]);
+  });
+
+  it("runs no zpool status when no pool is imported", async () => {
+    const runner = new RecordingRunner().reply({ stdout: "" });
+    expect(await new RealZfsPort({ runner }).listImportedPools()).toEqual([]);
+    expect(runner.argvs).toEqual([["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health"]]);
+  });
+
   it("imports by GUID and forces only when asked", async () => {
     const { runner, port } = setup();
     await port.importPool("123");

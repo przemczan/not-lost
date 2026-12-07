@@ -1,6 +1,8 @@
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fastify";
 import { IN_MEMORY } from "@notlost/core";
 import type { Clock } from "./clock.ts";
+import type { HelperClient } from "./helper/index.ts";
+import type { DiskTimings } from "./modules/disks/index.ts";
 import { createPasswordHasher, createSessionsService, resetAdminPassword } from "./modules/auth/index.ts";
 import { buildServer } from "./server.ts";
 
@@ -40,6 +42,12 @@ export interface TestServerOptions {
   readonly trustProxy?: boolean;
   /** Set a password before starting; true unless `false`. */
   readonly withPassword?: boolean;
+  /** The helper client: `createHelperClient` on a `startTestHelper` socket, or a fake. Default: no helper. */
+  readonly helper?: HelperClient;
+  /** Shortened disk timings, such as `{ presenceIntervalMs: 20, wakePollMs: 10 }`, for tests with real timers. */
+  readonly diskTimings?: Partial<DiskTimings>;
+  /** The disk event stream's heartbeat interval. */
+  readonly diskEventsHeartbeatMs?: number;
 }
 
 export async function startTestServer(options: TestServerOptions = {}): Promise<TestServer> {
@@ -49,6 +57,9 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     clock,
     trustProxy: options.trustProxy ?? false,
     ...(options.webRoot === undefined ? {} : { webRoot: options.webRoot }),
+    ...(options.helper === undefined ? {} : { helper: options.helper }),
+    ...(options.diskTimings === undefined ? {} : { diskTimings: options.diskTimings }),
+    ...(options.diskEventsHeartbeatMs === undefined ? {} : { diskEventsHeartbeatMs: options.diskEventsHeartbeatMs }),
   });
   if (options.withPassword !== false) {
     await resetAdminPassword(app.database, createPasswordHasher(), createSessionsService(app.database, clock), PASSWORD, clock);

@@ -13,12 +13,22 @@ The server keeps one operation queue per disk for wake, import, export and sleep
 ## Decision
 
 - Wake, import, export and sleep of a disk run one at a time through its queue in the server.
-- A run holds a lease while it is queued or running. A browse session holds a lease that ends 10 minutes after its last request. Waking a disk by hand takes a "Woken by hand" lease that ends 10 minutes after the last action on the disk.
-- A disk exports and sleeps only when no lease is held. A manual sleep is refused while a run is active; while someone browses, the UI asks to end browsing first.
+- A lease has a kind: `run`, `browse`, `hand` or `restart`.
+- A `run` lease is held while the run is queued or running and has no expiry. A run may ask to keep the disk awake (`keepAwake`, see [0002](0002-wake-readiness-and-sleep.md)).
+- A `browse` lease ends 10 minutes after the session's last request.
+- A `hand` lease ("Woken by hand") is taken by Wake disk and Import anyway, or extended if held. It ends 10 minutes after the last action on the disk: those two, or a run's or browse's `ensureAwake` while the lease is held (it never takes one).
+- A `restart` lease is described below. `browse`, `hand` and `restart` all use the same 10 minutes.
+- A disk exports and sleeps only when no lease is held. A manual sleep is refused while a run is active; while someone browses, the UI asks to end browsing first. A manual sleep ends the browse, hand and restart leases.
+- The queue and leases are kept in memory. The host and the stored runs are the source of truth, so nothing else is stored.
+- After a restart they are rebuilt:
+  - The first presence pass ([0001](0001-adding-and-recognising-disks.md)) gives every disk found imported a 10-minute `restart` lease, as nobody is known to hold it.
+  - Sync re-acquires `run` leases for its stored queued and running runs at startup, after `services.disks.ready` and before the restart lease can end, so a disk with queued runs never sleeps in between.
+  - An operation the helper still runs from before the restart answers `Busy`; the server's 30 s retry of `Busy` covers it.
+  - Browse sessions are lost ([browse 0002](../../browse/decisions/0002-waking-leases-and-open-streams.md)).
 - The helper refuses a second mutating operation on the same disk, as a second line of defence.
 - Different disks do not block each other.
 
 ## Consequences
 
 - A server bug cannot export a pool during a helper operation, because the helper refuses it.
-- Where leases are kept, and how the queue and leases are rebuilt after a server restart, is not decided here (see the [README](../README.md)).
+- A restart does not put an awake disk to sleep at once, and does not lose queued runs; it costs up to 10 minutes of extra awake time for a disk nobody uses.

@@ -2,6 +2,7 @@ import { migrate, openDatabase, type Database } from "@notlost/core";
 import Fastify, { type FastifyInstance } from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { systemClock, type Clock } from "./clock.ts";
+import { createUnavailableHelperClient, type HelperClient } from "./helper/index.ts";
 import { registerHealthRoute } from "./health-route.ts";
 import { AuditLog } from "./modules/audit/audit-log.ts";
 import { registerAuditRoute } from "./modules/audit/audit-route.ts";
@@ -14,6 +15,8 @@ import {
   type SessionsService,
   type SignInService,
 } from "./modules/auth/index.ts";
+import { registerDiskRoutes } from "./modules/disks/routes.ts";
+import { createDiskDevices, type DiskDevices, type DiskTimings } from "./modules/disks/index.ts";
 import { NoticeRegistry, registerNoticesRoute } from "./modules/notices/notice-registry.ts";
 import { registerWebAndNotFound } from "./static-web.ts";
 
@@ -28,11 +31,18 @@ export interface ServerOptions {
   readonly clock?: Clock;
   /** Fastify's `trustProxy`: set it behind a TLS-terminating proxy, so `request.protocol` follows `X-Forwarded-Proto`. */
   readonly trustProxy?: boolean | string;
+  /** The root helper's client. Without it every helper call fails as unavailable. */
+  readonly helper?: HelperClient;
+  /** Shortens the disk timings (presence poll, wake limit, leases); tests use it. */
+  readonly diskTimings?: Partial<DiskTimings>;
+  /** The disk event stream's heartbeat interval; tests shorten it. */
+  readonly diskEventsHeartbeatMs?: number;
 }
 
 /** What routes and later features use; `audit.record(...)` writes an audit entry. */
 export interface Services {
   readonly audit: AuditLog;
+  readonly disks: DiskDevices;
   readonly notices: NoticeRegistry;
   readonly sessions: SessionsService;
   readonly signIn: SignInService;
@@ -62,13 +72,30 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     const clock = options.clock ?? systemClock;
     const sessions = createSessionsService(database, clock);
     const signIn = createSignInService(database, createPasswordHasher(), clock);
-    const services: Services = { audit: new AuditLog(database, clock, app.log), notices: new NoticeRegistry(), sessions, signIn };
+    const audit = new AuditLog(database, clock, app.log);
+    const disks = createDiskDevices({
+      database,
+      helper: options.helper ?? createUnavailableHelperClient(),
+      audit,
+      clock,
+      ...(options.diskTimings === undefined ? {} : { timings: options.diskTimings }),
+    });
+    // Registered after the database's hook: Fastify runs onClose hooks last-in first-out, so the poll stops first.
+    app.addHook("onClose", () => {
+      disks.close();
+    });
+    const services: Services = { audit, disks, notices: new NoticeRegistry(), sessions, signIn };
     app.decorate("services", services);
     registerApiGuard(app, sessions);
     registerHealthRoute(app);
     registerSessionRoutes(app, signIn, sessions);
     registerAuditRoute(app, services.audit);
     registerNoticesRoute(app, services.notices);
+    registerDiskRoutes(
+      app,
+      services.disks,
+      options.diskEventsHeartbeatMs === undefined ? {} : { heartbeatMs: options.diskEventsHeartbeatMs },
+    );
     await registerWebAndNotFound(app, options.webRoot);
     return app;
   } catch (error) {

@@ -1,0 +1,102 @@
+import { PoolInUseElsewhere, UsbDeviceAbsent, ZfsOperationFailed } from "@notlost/host";
+import type { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
+import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
+
+type Handler = (args: object) => Promise<unknown>;
+
+const text = (args: object, key: string): string => String(Reflect.get(args, key));
+
+const unsupported = (): never => {
+  throw new Error("The fake helper client has no streams.");
+};
+
+const noop = (): void => undefined;
+
+export interface FakeHelperClient extends HelperClient {
+  /** Every call so far, as `operation` plus its arguments as JSON. */
+  readonly calls: string[];
+  /** The next call of the operation fails with this error. */
+  failNext(operation: string, error: Error): void;
+  /** Calls of the operation wait until the returned function is called; each call after it passes. */
+  hold(operation: string): () => void;
+  /** Every call fails as `HelperUnavailable` while true. */
+  setUnavailable(unavailable: boolean): void;
+  callsTo(operation: string): string[];
+}
+
+/**
+ * A helper client straight on the fake host ports: no socket, so tests that use fake timers need no real I/O.
+ * It does not run the helper's own checks (known targets, locks); `startTestHelper` does, and the integration test uses it.
+ */
+export function createFakeHelperClient(ports: { readonly usb: FakeUsbPort; readonly zfs: FakeZfsPort }): FakeHelperClient {
+  const { usb, zfs } = ports;
+  const handlers: Record<string, Handler> = {
+    "usb.list": async () => ({ devices: await usb.listDisks() }),
+    "usb.status": async (args) => ({ status: await usb.status(text(args, "busId")) }),
+    "usb.bind": async (args) => usb.bind(text(args, "busId")).then(() => ({})),
+    "usb.unbind": async (args) => usb.unbind(text(args, "busId")).then(() => ({})),
+    "zpool.listImportable": async () => ({ pools: await zfs.listImportablePools() }),
+    "zpool.listImported": async () => ({ pools: await zfs.listImportedPools() }),
+    "zpool.import": async (args) => zfs.importPool(text(args, "guid")).then(() => ({})),
+    "zpool.importForce": async (args) => zfs.importPool(text(args, "guid"), { force: true }).then(() => ({})),
+    "zpool.export": async (args) => zfs.exportPool(text(args, "pool")).then(() => ({})),
+    "zfs.listDatasets": async (args) => ({ datasets: await zfs.listDatasets(text(args, "pool")) }),
+    "zfs.mount": async (args) => zfs.mountDataset(text(args, "dataset")).then(() => ({})),
+    "zfs.unmount": async (args) => zfs.unmountDataset(text(args, "dataset")).then(() => ({})),
+  };
+  const calls: string[] = [];
+  const failures = new Map<string, Error[]>();
+  const holds = new Map<string, Promise<void>>();
+  let unavailable = false;
+
+  return {
+    calls,
+    callsTo: (operation) => calls.filter((call) => call.startsWith(`${operation} `)),
+    failNext(operation, error) {
+      failures.set(operation, [...(failures.get(operation) ?? []), error]);
+    },
+    hold(operation) {
+      let release: () => void = noop;
+      holds.set(
+        operation,
+        new Promise<void>((resolve) => {
+          release = () => {
+            holds.delete(operation);
+            resolve();
+          };
+        }),
+      );
+      return release;
+    },
+    setUnavailable(value) {
+      unavailable = value;
+    },
+    async call(operation, args) {
+      calls.push(`${operation} ${JSON.stringify(args)}`);
+      if (unavailable) throw new HelperUnavailable("The helper is down.");
+      const failure = failures.get(operation)?.shift();
+      if (failure !== undefined) throw failure;
+      await holds.get(operation);
+      const handler = handlers[operation];
+      if (handler === undefined) throw new HelperError("UnknownOperation", operation);
+      try {
+        // The handlers return what each operation's result schema says; the real client checks it, this one trusts the ports.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+        return (await handler(args)) as never;
+      } catch (error) {
+        throw asHelperError(error);
+      }
+    },
+    startRsync: unsupported,
+    attachRsync: unsupported,
+    listFiles: unsupported,
+    readFile: unsupported,
+  };
+}
+
+function asHelperError(error: unknown): unknown {
+  if (error instanceof PoolInUseElsewhere) return new HelperError("PoolInUseElsewhere", error.message);
+  if (error instanceof UsbDeviceAbsent) return new HelperError("NotFound", error.message);
+  if (error instanceof ZfsOperationFailed) return new HelperError("CommandFailed", error.message);
+  return error;
+}

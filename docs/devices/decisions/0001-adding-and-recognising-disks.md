@@ -18,6 +18,11 @@ A disk is added from a list of USB disks the host sees and is found again by its
 - At every wake the disk is looked up by fingerprint. The stored bus id is never trusted.
 - With no serial, the match is vendor and product plus the last known port, and the pool GUID is checked after import. If more than one candidate fits, the app does nothing and asks the user to confirm which one.
 - There may be several disks, and each has exactly one pool with any number of datasets. A disk with more than one pool is refused when added, with a message.
+- Presence: the server polls every 5 s with `usb.list` and `zpool.listImported`. It never runs `zpool import` in the background, because that can spin disks up.
+- A disk's port is its sysfs bus id, such as `2-1.3`.
+- Adding finds the pool through the picked disk's block devices, the only reliable link, as a plugged-in disk is usually already bound. Add disk leaves the disk in the power state it found it in.
+- A label is unique (case-insensitive, trimmed) and 1-60 characters.
+- Add disk is refused with `no-pool`, `several-pools` or `already-added`.
 
 ## Consequences
 

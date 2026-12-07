@@ -2,9 +2,22 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { UsbDeviceAbsent } from "../errors.ts";
 import type { UsbPort } from "../ports/usb.ts";
 
+export interface UsbHarnessDevice {
+  busId: string;
+  vendor: string;
+  product: string;
+  serial?: string;
+  bound: boolean;
+  /** Kernel names behind the device. The first one carries the model and size. */
+  blockDevices?: readonly string[];
+  model?: string;
+  /** A multiple of 512. */
+  sizeBytes?: number;
+}
+
 export interface UsbHarness {
   readonly port: UsbPort;
-  addDevice(device: { busId: string; vendor: string; product: string; serial?: string; bound: boolean }): Promise<void>;
+  addDevice(device: UsbHarnessDevice): Promise<void>;
   /** False when bind and unbind cannot take effect, such as writes into a temporary sysfs tree. */
   readonly canChangeState: boolean;
   cleanup(): Promise<void>;
@@ -25,11 +38,40 @@ export function describeUsbContract(name: string, makeHarness: () => Promise<Usb
     });
 
     it("lists a disk with its identity, bound state and fingerprint", async () => {
-      await harness.addDevice({ busId: "2-1", vendor: "0bc2", product: "2344", serial: "NAA1234", bound: true });
+      await harness.addDevice({
+        busId: "2-1",
+        vendor: "0bc2",
+        product: "2344",
+        serial: "NAA1234",
+        bound: true,
+        blockDevices: ["sdb"],
+        model: "Elements 25A2",
+        sizeBytes: 4_000_787_030_016,
+      });
       await harness.addDevice({ busId: "2-3", vendor: "152d", product: "0578", bound: false });
       expect(await harness.port.listDisks()).toEqual([
-        { busId: "2-1", vendor: "0bc2", product: "2344", serial: "NAA1234", bound: true, fingerprint: "0bc2:2344:NAA1234" },
-        { busId: "2-3", vendor: "152d", product: "0578", serial: "", bound: false, fingerprint: "152d:0578:" },
+        {
+          busId: "2-1",
+          vendor: "0bc2",
+          product: "2344",
+          serial: "NAA1234",
+          bound: true,
+          fingerprint: "0bc2:2344:NAA1234",
+          blockDevices: ["sdb"],
+          model: "Elements 25A2",
+          sizeBytes: 4_000_787_030_016,
+        },
+        {
+          busId: "2-3",
+          vendor: "152d",
+          product: "0578",
+          serial: "",
+          bound: false,
+          fingerprint: "152d:0578:",
+          blockDevices: [],
+          model: null,
+          sizeBytes: null,
+        },
       ]);
     });
 

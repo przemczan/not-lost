@@ -20,7 +20,8 @@ import {
   parseZfsVersion,
 } from "./parse/zfs.ts";
 import { classifyZfsFailure, zfsFailureMessage } from "./parse/zfsErrors.ts";
-import { ZPOOL_LIST_COLUMNS, parseImportablePools, parseImportedPools } from "./parse/zpool.ts";
+import { ZPOOL_LIST_COLUMNS, parseImportablePools, parseImportedPools, parsePoolStatusVdevs } from "./parse/zpool.ts";
+import { resolveParentDisks, type BlockDeviceLocations } from "./blockDevices.ts";
 import { runChecked, type CommandRunner } from "./runner.ts";
 import { ZFS_POOL_TIMEOUT_MS, ZFS_QUICK_TIMEOUT_MS } from "./timeouts.ts";
 
@@ -28,6 +29,8 @@ export interface RealZfsPortOptions {
   readonly runner: CommandRunner;
   /** Passed to `zpool import` as `-d`. Empty (the default) scans the system's own device directories. File-backed test pools need it. */
   readonly deviceDirectories?: readonly string[];
+  /** Where vdev names are resolved to disks. Tests point it at a temporary tree. */
+  readonly blockDevices?: BlockDeviceLocations;
 }
 
 export function toZfsError(error: unknown): unknown {
@@ -42,8 +45,10 @@ export function toZfsError(error: unknown): unknown {
 export class RealZfsPort implements ZfsPort {
   private readonly runner: CommandRunner;
   private readonly deviceDirectories: readonly string[];
+  private readonly blockDevices: BlockDeviceLocations;
 
-  constructor({ runner, deviceDirectories = [] }: RealZfsPortOptions) {
+  constructor({ runner, deviceDirectories = [], blockDevices = {} }: RealZfsPortOptions) {
+    this.blockDevices = blockDevices;
     this.runner = runner;
     this.deviceDirectories = deviceDirectories;
   }
@@ -65,11 +70,23 @@ export class RealZfsPort implements ZfsPort {
   }
 
   async listImportablePools(): Promise<ImportablePool[]> {
-    return parseImportablePools(await this.execute(["zpool", "import", ...this.searchArgs()], ZFS_POOL_TIMEOUT_MS));
+    const parsed = parseImportablePools(await this.execute(["zpool", "import", ...this.searchArgs()], ZFS_POOL_TIMEOUT_MS));
+    const pools: ImportablePool[] = [];
+    for (const { vdevs, ...pool } of parsed) pools.push({ ...pool, devices: await resolveParentDisks(vdevs, this.blockDevices) });
+    return pools;
   }
 
   async listImportedPools(): Promise<ImportedPool[]> {
-    return parseImportedPools(await this.execute(["zpool", "list", "-Hp", "-o", ZPOOL_LIST_COLUMNS]));
+    const listed = parseImportedPools(await this.execute(["zpool", "list", "-Hp", "-o", ZPOOL_LIST_COLUMNS]));
+    if (listed.length === 0) return [];
+    // One status of every pool: the helper's target checks list the imported pools often, and a pool exported since
+    // the list just has no block, so it gets no devices instead of failing the whole listing.
+    const vdevsByPool = parsePoolStatusVdevs(await this.execute(["zpool", "status", "-P", "-L"]));
+    const pools: ImportedPool[] = [];
+    for (const pool of listed) {
+      pools.push({ ...pool, devices: await resolveParentDisks(vdevsByPool.get(pool.name) ?? [], this.blockDevices) });
+    }
+    return pools;
   }
 
   async importPool(guid: string, { force = false }: { readonly force?: boolean } = {}): Promise<void> {

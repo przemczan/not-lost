@@ -20,6 +20,8 @@ export interface ImportablePool {
   readonly state: string;
   /** Another system holds the pool: importing needs force. */
   readonly heldElsewhere: boolean;
+  /** Kernel names of the disks holding the pool's leaf vdevs, such as `sdb`. Empty for file-backed vdevs. */
+  readonly devices: readonly string[];
 }
 
 export interface ImportedPool {
@@ -29,6 +31,8 @@ export interface ImportedPool {
   readonly allocatedBytes: number;
   readonly freeBytes: number;
   readonly health: string;
+  /** Kernel names of the disks holding the pool's leaf vdevs, such as `sdb`. Empty for file-backed vdevs. */
+  readonly devices: readonly string[];
 }
 
 export type CanMount = "on" | "off" | "noauto";

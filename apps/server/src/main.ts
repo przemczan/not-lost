@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { createHelperClient } from "./helper/index.ts";
 import { loadConfig } from "./config.ts";
 import { buildServer } from "./server.ts";
 
@@ -10,6 +11,7 @@ const app = await buildServer({
   databasePath: config.databasePath,
   ...(hasWebApp ? { webRoot: config.webRoot } : {}),
   logger: { level: config.logLevel },
+  helper: createHelperClient({ socketPath: config.helperSocketPath }),
 });
 if (!hasWebApp) app.log.warn({ webRoot: config.webRoot }, "No built web app found; serving the API only");
 

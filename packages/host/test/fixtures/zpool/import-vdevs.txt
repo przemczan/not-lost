@@ -1,0 +1,28 @@
+# source: `zpool import` with a mirror, a log device and a spare, a pool held by another system, and a pool of a single partition
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+   pool: vault
+     id: 9876543210987654321
+  state: ONLINE
+ action: The pool can be imported using its name or numeric identifier.
+ config:
+
+	vault                                         ONLINE
+	  mirror-0                                    ONLINE
+	    ata-WDC_WD40EFRX-68N32N0_WD-A1-part1      ONLINE
+	    sdc1                                      ONLINE
+	logs
+	  nvme0n1p2                                   ONLINE
+	spares
+	  /dev/sdd1                                   AVAIL
+
+   pool: roaming
+     id: 555
+  state: ONLINE
+status: The pool was last accessed by another system.
+ action: The pool can be imported using its name or numeric identifier and
+	the '-f' flag.
+   see: https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-EY
+ config:
+
+	roaming     ONLINE
+	  sde1      ONLINE

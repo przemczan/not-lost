@@ -1,0 +1,130 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
+import { installEventSource, makeDisk, summaryOf } from "./test-helpers.ts";
+
+const base = { "GET /api/session": signedIn, "GET /api/notices/summary": noUnseen };
+
+const list =
+  (...disks: ReturnType<typeof makeDisk>[]) =>
+  () =>
+    Response.json({ disks: disks.map(summaryOf) });
+
+describe("Disks", () => {
+  beforeEach(installEventSource);
+
+  it("lists the disks with their state, pool and space, and dashes for what Sync fills", async () => {
+    const awake = makeDisk({
+      id: "d1",
+      label: "Backup A",
+      state: {
+        power: "awake",
+        poolImported: true,
+        space: { sizeBytes: 2_000_000_000_000, allocatedBytes: 500_000_000_000, at: "2026-12-07T10:00:00.000Z" },
+      },
+    });
+    const problem = makeDisk({
+      id: "d2",
+      label: "Backup B",
+      poolName: "vault",
+      state: { power: "awake", problem: { code: "pool-in-use-elsewhere", message: "In use.", at: "2026-12-07T10:00:00.000Z" } },
+    });
+    const notImported = makeDisk({ id: "d3", label: "Backup C", state: { power: "awake", poolImported: false } });
+    mockApi({ ...base, "GET /api/disks": list(awake, problem, notImported) });
+    renderApp("/disks");
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getByRole("link", { name: "Backup A" }).getAttribute("href")).toBe("/disks/d1");
+    expect(within(table).getAllByText("WD Elements 2TB")).toHaveLength(3);
+    expect(within(table).getAllByText("Awake")).toHaveLength(2);
+    expect(within(table).getByText("Pool in use by another system")).toBeTruthy();
+    expect(within(table).getByText("Pool not imported")).toBeTruthy();
+    expect(within(table).getByText("vault")).toBeTruthy();
+    expect(within(table).getByRole("progressbar")).toBeTruthy();
+    expect(within(table).getAllByText("—").length).toBeGreaterThanOrEqual(9);
+  });
+
+  it("shows each power state", async () => {
+    mockApi({
+      ...base,
+      "GET /api/disks": list(
+        makeDisk({ id: "a", label: "A", state: { power: "asleep" } }),
+        makeDisk({ id: "b", label: "B", state: { power: "waking" } }),
+        makeDisk({ id: "c", label: "C", state: { power: "going-to-sleep" } }),
+        makeDisk({ id: "d", label: "D", state: { power: "not-found" } }),
+      ),
+    });
+    renderApp("/disks");
+    await screen.findByRole("table");
+    for (const text of ["Asleep", "Waking", "Going to sleep", "Not found"]) expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  it("opens a disk's tabs from the row menu", async () => {
+    mockApi({ ...base, "GET /api/disks": list(makeDisk()) });
+    const router = renderApp("/disks");
+    await screen.findByRole("table");
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Backup A" }));
+    for (const name of ["Browse files", "View snapshots", "Settings"]) expect(screen.getByRole("menuitem", { name })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "View snapshots" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/d1/snapshots"));
+  });
+
+  it("offers Add disk when there are no disks", async () => {
+    mockApi({ ...base, "GET /api/disks": () => Response.json({ disks: [] }) });
+    const router = renderApp("/disks");
+
+    expect(await screen.findByText("No disks yet")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(
+      within(screen.getByText("No disks yet").parentElement?.parentElement ?? document.body).getByRole("button", { name: "Add disk" }),
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/new"));
+  });
+
+  it("keeps the header while loading", async () => {
+    mockApi({ ...base, "GET /api/disks": () => new Promise<Response>(() => undefined) });
+    renderApp("/disks");
+
+    expect(await screen.findByText("Loading disks…")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Disks" })).toBeTruthy();
+  });
+
+  it("keeps showing the disks when a later load fails", async () => {
+    let answers = 0;
+    const calls = mockApi({
+      ...base,
+      "GET /api/disks": () =>
+        ++answers === 1
+          ? Response.json({ disks: [summaryOf(makeDisk())] })
+          : Response.json({ code: "internal", message: "The database is busy." }, { status: 500 }),
+    });
+    const router = renderApp("/disks");
+
+    await screen.findByRole("table");
+    // Coming back to Disks loads the list again; this time it fails.
+    await act(() => router.navigate("/disks/d1/settings"));
+    await act(() => router.navigate("/disks"));
+    await waitFor(() => expect(calls.filter((call) => call.url === "/api/disks").length).toBe(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(screen.queryByText("The database is busy.")).toBeNull();
+  });
+
+  it("shows an error and loads again on Try again", async () => {
+    let answers = 0;
+    mockApi({
+      ...base,
+      "GET /api/disks": () =>
+        ++answers === 1
+          ? Response.json({ code: "internal", message: "The database is busy." }, { status: 500 })
+          : Response.json({ disks: [summaryOf(makeDisk())] }),
+    });
+    renderApp("/disks");
+
+    expect(await screen.findByText("The database is busy.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("table")).toBeTruthy();
+  });
+});

@@ -18,8 +18,28 @@ describe("real USB adapter on a recorded sysfs tree", () => {
 
   it("lists only disks: no root hubs, interfaces, nested ports or devices without an identity", async () => {
     expect(await port.listDisks()).toEqual([
-      { busId: "2-1", vendor: "0bc2", product: "2344", serial: "NAA1234", bound: true, fingerprint: "0bc2:2344:NAA1234" },
-      { busId: "2-3", vendor: "152d", product: "0578", serial: "", bound: false, fingerprint: "152d:0578:" },
+      {
+        busId: "2-1",
+        vendor: "0bc2",
+        product: "2344",
+        serial: "NAA1234",
+        bound: true,
+        fingerprint: "0bc2:2344:NAA1234",
+        blockDevices: ["sdb"],
+        model: "Elements 25A2",
+        sizeBytes: 7814037168 * 512,
+      },
+      {
+        busId: "2-3",
+        vendor: "152d",
+        product: "0578",
+        serial: "",
+        bound: false,
+        fingerprint: "152d:0578:",
+        blockDevices: [],
+        model: null,
+        sizeBytes: null,
+      },
     ]);
   });
 

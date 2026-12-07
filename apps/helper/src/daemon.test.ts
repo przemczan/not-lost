@@ -97,3 +97,35 @@ describe("shutdown through the daemon", () => {
     expect(helper.host.context.runs.list().every((run) => run.state !== "running")).toBe(true);
   });
 });
+
+describe("disk identity fields through the daemon", () => {
+  it("passes block devices, model, size and pool devices through usb.list and the pool listings", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "d-"));
+    directories.push(tmpDir);
+    const helper = await startTestHelper({ tmpDir });
+    helpers.push(helper);
+    helper.fakes.usb.addDevice({
+      busId: "2-1",
+      vendor: "0781",
+      product: "5583",
+      serial: "S1",
+      bound: true,
+      blockDevices: ["sdb"],
+      model: "Elements",
+      sizeBytes: 1024,
+    });
+    helper.fakes.usb.addDevice({ busId: "2-2", vendor: "0781", product: "5584" });
+    helper.fakes.zfs.addPool({ name: "other", guid: "222", devices: ["sdc"] });
+    helper.fakes.zfs.addPool({ name: "live", guid: "333", imported: true, devices: ["sdb", "sdd"] });
+
+    const result = async (operation: string) => (await request(helper.socketPath, operation))[0]?.["result"];
+    expect(await result("usb.list")).toMatchObject({
+      devices: [
+        { busId: "2-1", blockDevices: ["sdb"], model: "Elements", sizeBytes: 1024 },
+        { busId: "2-2", blockDevices: [], model: null, sizeBytes: null },
+      ],
+    });
+    expect(await result("zpool.listImportable")).toMatchObject({ pools: [{ name: "other", devices: ["sdc"] }] });
+    expect(await result("zpool.listImported")).toMatchObject({ pools: [{ name: "live", devices: ["sdb", "sdd"] }] });
+  });
+});

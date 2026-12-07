@@ -62,6 +62,28 @@ describe("failure injection", () => {
   });
 });
 
+describe("FakeUsbPort and FakeZfsPort block devices", () => {
+  it("shows block devices, model and size only while a USB disk is bound", async () => {
+    const usb = new FakeUsbPort();
+    usb.addDevice({ busId: "2-1", vendor: "a", product: "b", bound: true, model: "M", sizeBytes: 512 });
+    usb.addDevice({ busId: "2-2", vendor: "a", product: "c", blockDevices: ["sdx", "sdy"] });
+    expect(await usb.listDisks()).toMatchObject([
+      { busId: "2-1", blockDevices: ["sdb"], model: "M", sizeBytes: 512 },
+      { busId: "2-2", blockDevices: [], model: null, sizeBytes: null },
+    ]);
+    await usb.bind("2-2");
+    expect((await usb.listDisks())[1]).toMatchObject({ blockDevices: ["sdx", "sdy"], model: "Fake Disk" });
+  });
+
+  it("lists the devices a pool was seeded with, imported or not", async () => {
+    const zfs = new FakeZfsPort();
+    zfs.addPool({ name: "a", devices: ["sdb"] });
+    zfs.addPool({ name: "b", imported: true, devices: ["sdc", "sdd"] });
+    expect(await zfs.listImportablePools()).toEqual([expect.objectContaining({ name: "a", devices: ["sdb"] })]);
+    expect(await zfs.listImportedPools()).toEqual([expect.objectContaining({ name: "b", devices: ["sdc", "sdd"] })]);
+  });
+});
+
 describe("FakeZfsPort", () => {
   it("mirrors ZFS: a held snapshot is busy, and clones are named in the failure", async () => {
     const zfs = new FakeZfsPort();

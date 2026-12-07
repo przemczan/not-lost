@@ -33,11 +33,41 @@ async function entryExists(directory: string, name: string): Promise<boolean> {
   }
 }
 
+const SECTOR_BYTES = 512;
+
+async function listDirectory(directory: string): Promise<string[]> {
+  try {
+    return await readdir(directory);
+  } catch (error) {
+    if (isNotFound(error) || (error instanceof Error && "code" in error && error.code === "ENOTDIR")) return [];
+    throw error;
+  }
+}
+
+/** Walks `<busId>:*` (interface) / `host*` / `target*` / `<h:b:t:l>` / `block` / `<name>`, as the kernel lays out a SCSI disk behind USB storage. */
+async function findBlockDevices(deviceDirectory: string, busId: string): Promise<string[]> {
+  const found = new Set<string>();
+  for (const iface of (await listDirectory(deviceDirectory)).filter((entry) => entry.startsWith(`${busId}:`))) {
+    for (const host of (await listDirectory(path.join(deviceDirectory, iface))).filter((entry) => entry.startsWith("host"))) {
+      const hostDirectory = path.join(deviceDirectory, iface, host);
+      for (const target of (await listDirectory(hostDirectory)).filter((entry) => entry.startsWith("target"))) {
+        const targetDirectory = path.join(hostDirectory, target);
+        for (const lun of (await listDirectory(targetDirectory)).filter((entry) => /^\d+:\d+:\d+:\d+$/.test(entry))) {
+          for (const name of await listDirectory(path.join(targetDirectory, lun, "block"))) found.add(name);
+        }
+      }
+    }
+  }
+  return [...found].toSorted();
+}
+
 export class RealUsbPort implements UsbPort {
   private readonly devicesDirectory: string;
   private readonly driverDirectory: string;
+  private readonly blockDirectory: string;
 
   constructor({ sysfsRoot = "/sys" }: RealUsbPortOptions = {}) {
+    this.blockDirectory = path.join(sysfsRoot, "block");
     this.devicesDirectory = path.join(sysfsRoot, "bus/usb/devices");
     this.driverDirectory = path.join(sysfsRoot, "bus/usb/drivers/usb");
   }
@@ -54,12 +84,20 @@ export class RealUsbPort implements UsbPort {
         ["idVendor", "idProduct", "serial"].map((file) => readTrimmed(path.join(base, file))),
       );
       if (!vendor || !product) continue;
+      const blockDevices = await findBlockDevices(base, busId);
+      const first = blockDevices[0];
+      const model = first === undefined ? null : await readTrimmed(path.join(this.blockDirectory, first, "device/model"));
+      const sectors = first === undefined ? null : await readTrimmed(path.join(this.blockDirectory, first, "size"));
+      const sectorCount = sectors === null ? Number.NaN : Number(sectors);
       disks.push({
         busId,
         vendor,
         product,
         serial: serial ?? "",
         bound: await entryExists(this.driverDirectory, busId),
+        blockDevices,
+        model,
+        sizeBytes: Number.isSafeInteger(sectorCount) ? sectorCount * SECTOR_BYTES : null,
         fingerprint: usbFingerprint(vendor, product, serial ?? ""),
       });
     }

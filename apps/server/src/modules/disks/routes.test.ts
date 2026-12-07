@@ -1,0 +1,223 @@
+import { diskDetailSchema, diskStateEventSchema, diskListSchema } from "@notlost/contracts";
+import { insertDisk } from "@notlost/core";
+import { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
+import { afterEach, describe, expect, it } from "vitest";
+import { startTestServer, type TestServer } from "../../test-support.ts";
+import { createFakeHelperClient, type FakeHelperClient } from "./testing.ts";
+
+let server: TestServer;
+let usb: FakeUsbPort;
+let zfs: FakeZfsPort;
+let helper: FakeHelperClient;
+
+afterEach(async () => {
+  await server.app.close();
+});
+
+async function start(options: { heartbeatMs?: number; signedIn?: boolean } = {}): Promise<void> {
+  usb = new FakeUsbPort();
+  zfs = new FakeZfsPort();
+  helper = createFakeHelperClient({ usb, zfs });
+  server = await startTestServer({
+    helper,
+    diskTimings: { presenceIntervalMs: 20, wakePollMs: 5 },
+    ...(options.heartbeatMs === undefined ? {} : { diskEventsHeartbeatMs: options.heartbeatMs }),
+  });
+  if (options.signedIn !== false) await server.signIn();
+}
+
+function seed(id: string, label: string): void {
+  insertDisk(
+    server.app.database.db,
+    {
+      id,
+      label,
+      usbVendor: "0781",
+      usbProduct: "5583",
+      usbSerial: `S-${id}`,
+      usbPort: `2-${id}`,
+      usbModel: null,
+      sizeBytes: null,
+      poolName: `pool-${id}`,
+      poolGuid: `guid-${id}`,
+    },
+    new Date().toISOString(),
+  );
+}
+
+const post = (url: string, payload?: object) => server.request({ method: "POST", url, payload: payload ?? {} });
+
+describe("the disks routes", () => {
+  it("need a session", async () => {
+    await start({ signedIn: false });
+
+    expect((await server.request({ method: "GET", url: "/api/disks" })).statusCode).toBe(401);
+    expect((await server.request({ method: "GET", url: "/api/disks/events" })).statusCode).toBe(401);
+    expect((await server.request({ method: "POST", url: "/api/disks/d1/wake", headers: { origin: "http://evil.test" } })).statusCode).toBe(
+      403,
+    );
+  });
+
+  it("list and show disks, and answer 404 for an unknown one", async () => {
+    await start();
+    seed("d1", "Photos");
+
+    const list = diskListSchema.parse((await server.request({ method: "GET", url: "/api/disks" })).json());
+    expect(list.disks.map((disk) => disk.label)).toEqual(["Photos"]);
+    const detail = await server.request({ method: "GET", url: "/api/disks/d1" });
+    expect(diskDetailSchema.parse(detail.json())).toMatchObject({ id: "d1", usbSerial: "S-d1" });
+    const missing = await server.request({ method: "GET", url: "/api/disks/nope" });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toMatchObject({ code: "not-found" });
+  });
+
+  it("changes the label and the sleep setting, and refuses an empty or used label", async () => {
+    await start();
+    seed("d1", "Photos");
+    seed("d2", "Music");
+
+    const ok = await server.request({ method: "PATCH", url: "/api/disks/d1", payload: { label: "Pics", sleepWhenIdle: false } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ label: "Pics", sleepWhenIdle: false });
+    const empty = await server.request({ method: "PATCH", url: "/api/disks/d1", payload: { label: "  " } });
+    expect(empty.statusCode).toBe(400);
+    expect(empty.json()).toMatchObject({ code: "label-missing" });
+    const used = await server.request({ method: "PATCH", url: "/api/disks/d1", payload: { label: "Music" } });
+    expect(used.statusCode).toBe(409);
+    expect(used.json()).toMatchObject({ code: "label-in-use" });
+    const unknown = await server.request({ method: "PATCH", url: "/api/disks/nope", payload: { label: "X" } });
+    expect(unknown.statusCode).toBe(404);
+    expect((await server.request({ method: "PATCH", url: "/api/disks/d1", payload: { colour: "red" } })).statusCode).toBe(400);
+  });
+
+  it("lists the USB disks", async () => {
+    await start();
+    usb.addDevice({ busId: "2-9", vendor: "0781", product: "5583", serial: "NEW", blockDevices: ["sdz"] });
+
+    const response = await server.request({ method: "GET", url: "/api/usb-disks" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ devices: [{ busId: "2-9", serial: "NEW", bound: false, addedAs: null }] });
+  });
+
+  it("starts an addition and shows it, with its refusals", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-9", vendor: "0781", product: "5583", serial: "NEW", blockDevices: ["sdz"] });
+    await server.app.services.disks.ready;
+
+    const started = await post("/api/disk-additions", { busId: "2-9", label: "Backup" });
+    expect(started.statusCode).toBe(202);
+    const { additionId } = started.json<{ additionId: string }>();
+    const shown = await server.request({ method: "GET", url: `/api/disk-additions/${additionId}` });
+    expect(shown.json()).toMatchObject({ additionId, busId: "2-9", label: "Backup" });
+    expect((await server.request({ method: "GET", url: "/api/disk-additions/nope" })).statusCode).toBe(404);
+
+    const noLabel = await post("/api/disk-additions", { busId: "2-9", label: " " });
+    expect(noLabel.statusCode).toBe(400);
+    expect(noLabel.json()).toMatchObject({ code: "label-missing" });
+    const used = await post("/api/disk-additions", { busId: "2-9", label: "Photos" });
+    expect(used.statusCode).toBe(409);
+    expect(used.json()).toMatchObject({ code: "label-in-use" });
+    const unlisted = await post("/api/disk-additions", { busId: "9-9", label: "Other" });
+    expect(unlisted.statusCode).toBe(409);
+    expect(unlisted.json()).toMatchObject({ code: "not-listed" });
+    expect((await post("/api/disk-additions", { label: "x" })).statusCode).toBe(400);
+  });
+
+  it("wakes a disk with a 202 and reports an unknown disk", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfs.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+
+    expect((await post("/api/disks/d1/wake")).statusCode).toBe(202);
+    expect((await post("/api/disks/nope/wake")).statusCode).toBe(404);
+    await expect.poll(() => server.app.services.disks.state("d1").power).toBe("awake");
+  });
+
+  it("puts a disk to sleep, and refuses while a run or a browse holds it", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfs.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+    const { disks } = server.app.services;
+    await disks.ensureAwake("d1");
+
+    const run = disks.leases.acquireRun("d1", { runId: "r1", keepAwake: false });
+    const busy = await post("/api/disks/d1/sleep");
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json()).toMatchObject({ code: "run-active" });
+    disks.leases.release(run);
+    disks.leases.acquireBrowse("d1", { sessionId: "b1", onEnd: () => undefined });
+    const browsing = await post("/api/disks/d1/sleep", {});
+    expect(browsing.statusCode).toBe(409);
+    expect(browsing.json()).toMatchObject({ code: "browse-open" });
+
+    expect((await post("/api/disks/d1/sleep", { endBrowsing: true })).statusCode).toBe(202);
+    await expect.poll(() => disks.state("d1").power).toBe("asleep");
+    expect((await post("/api/disks/nope/sleep")).statusCode).toBe(404);
+  });
+
+  it("imports anyway only with the confirmation, and only where it applies", async () => {
+    await start();
+    seed("d1", "Photos");
+
+    expect((await post("/api/disks/d1/import-anyway", {})).statusCode).toBe(400);
+    expect((await post("/api/disks/d1/import-anyway", { confirmed: false })).statusCode).toBe(400);
+    const refused = await post("/api/disks/d1/import-anyway", { confirmed: true });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: "not-applicable" });
+    expect((await post("/api/disks/nope/import-anyway", { confirmed: true })).statusCode).toBe(404);
+  });
+
+  it("confirms a port only for a candidate", async () => {
+    await start();
+    seed("d1", "Photos");
+
+    expect((await post("/api/disks/d1/confirm-port", {})).statusCode).toBe(400);
+    const refused = await post("/api/disks/d1/confirm-port", { busId: "7-7" });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: "not-applicable" });
+    expect((await post("/api/disks/nope/confirm-port", { busId: "7-7" })).statusCode).toBe(404);
+  });
+});
+
+describe("GET /api/disks/events", () => {
+  it("sends a snapshot per disk, then each change and addition, with heartbeats and no ids", async () => {
+    await start({ heartbeatMs: 15 });
+    seed("d1", "Photos");
+    seed("d2", "Music");
+    const streaming = server.request({ method: "GET", url: "/api/disks/events" });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    server.app.services.disks.updateSettings("d1", { label: "Pics" });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    await server.app.close();
+    const response = await streaming;
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toBe("text/event-stream");
+    expect(response.headers["cache-control"]).toBe("no-cache");
+    expect(response.headers["x-accel-buffering"]).toBe("no");
+    const body = response.payload;
+    expect(body).not.toMatch(/^id:/m);
+    expect(body).toContain(": heartbeat");
+    const events = body
+      .split("\n\n")
+      .map((block) => block.split("\n").filter((line) => line.startsWith("event:") || line.startsWith("data:")))
+      .filter((lines) => lines.length === 2)
+      .map(([name, data]) => ({
+        name: name?.slice(7),
+        data: diskStateEventSchema.parse(JSON.parse(data?.slice(6) ?? "null")),
+      }));
+    expect(events.every((event) => event.name === "disk.state" && event.data.type === "disk.state")).toBe(true);
+    expect(
+      events
+        .slice(0, 2)
+        .map((event) => event.data.disk.label)
+        .toSorted(),
+    ).toEqual(["Music", "Photos"]);
+    expect(events.slice(2).some((event) => event.data.disk.label === "Pics")).toBe(true);
+  });
+});

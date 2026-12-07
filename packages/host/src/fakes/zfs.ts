@@ -26,6 +26,8 @@ export interface FakePoolSeed {
   /** Imported pools have their datasets mounted. Default: not imported. */
   readonly imported?: boolean;
   readonly heldElsewhere?: boolean;
+  /** Kernel names of the disks under the pool, such as `sdb`. Default none. */
+  readonly devices?: readonly string[];
   readonly datasets?: readonly FakeDatasetSeed[];
 }
 
@@ -52,6 +54,7 @@ interface FakePool {
   readonly guid: string;
   imported: boolean;
   heldElsewhere: boolean;
+  readonly devices: readonly string[];
   readonly datasets: Map<string, FakeDataset>;
 }
 
@@ -90,8 +93,15 @@ export class FakeZfsPort implements ZfsPort {
     this.zfsVersion = version;
   }
 
-  addPool({ name, guid = String(++this.guidCounter), imported = false, heldElsewhere = false, datasets = [] }: FakePoolSeed): string {
-    const pool: FakePool = { name, guid, imported, heldElsewhere, datasets: new Map() };
+  addPool({
+    name,
+    guid = String(++this.guidCounter),
+    imported = false,
+    heldElsewhere = false,
+    devices = [],
+    datasets = [],
+  }: FakePoolSeed): string {
+    const pool: FakePool = { name, guid, imported, heldElsewhere, devices, datasets: new Map() };
     for (const seed of [{ name: "" }, ...datasets] as FakeDatasetSeed[]) {
       const dataset = seed.name === "" ? name : `${name}/${seed.name}`;
       pool.datasets.set(dataset, {
@@ -130,16 +140,17 @@ export class FakeZfsPort implements ZfsPort {
     this.failures.check("listImportablePools");
     return [...this.pools.values()]
       .filter((pool) => !pool.imported)
-      .map(({ name, guid, heldElsewhere }) => ({ name, guid, state: "ONLINE", heldElsewhere }));
+      .map(({ name, guid, heldElsewhere, devices }) => ({ name, guid, state: "ONLINE", heldElsewhere, devices }));
   }
 
   async listImportedPools(): Promise<ImportedPool[]> {
     this.failures.check("listImportedPools");
     return [...this.pools.values()]
       .filter((pool) => pool.imported)
-      .map(({ name, guid }) => ({
+      .map(({ name, guid, devices }) => ({
         name,
         guid,
+        devices,
         sizeBytes: 1 << 30,
         allocatedBytes: 1 << 20,
         freeBytes: (1 << 30) - (1 << 20),

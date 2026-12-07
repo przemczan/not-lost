@@ -63,6 +63,9 @@ const usbDeviceSchema = z.strictObject({
   serial: z.string(),
   bound: z.boolean(),
   fingerprint: z.string(),
+  blockDevices: z.array(z.string()).readonly(),
+  model: z.string().nullable(),
+  sizeBytes: z.number().nullable(),
 });
 
 const importablePoolSchema = z.strictObject({
@@ -70,6 +73,7 @@ const importablePoolSchema = z.strictObject({
   guid: z.string(),
   state: z.string(),
   heldElsewhere: z.boolean(),
+  devices: z.array(z.string()).readonly(),
 });
 
 const importedPoolSchema = z.strictObject({
@@ -79,6 +83,7 @@ const importedPoolSchema = z.strictObject({
   allocatedBytes: z.number(),
   freeBytes: z.number(),
   health: z.string(),
+  devices: z.array(z.string()).readonly(),
 });
 
 const datasetSchema = z.strictObject({

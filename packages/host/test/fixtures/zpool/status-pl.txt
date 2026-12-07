@@ -1,0 +1,28 @@
+# source: `zpool status -P -L`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+  pool: vault
+ state: ONLINE
+  scan: scrub repaired 0B in 03:12:44 with 0 errors on Sun Oct 12 03:36:45 2025
+config:
+
+	NAME            STATE     READ WRITE CKSUM
+	vault           ONLINE       0     0     0
+	  mirror-0      ONLINE       0     0     0
+	    /dev/sdb1   ONLINE       0     0     0
+	    /dev/sdc1   ONLINE       0     0     0
+	logs
+	  /dev/nvme0n1p2  ONLINE     0     0     0
+	spares
+	  /dev/sdd1     AVAIL
+
+errors: No known data errors
+
+  pool: tank
+ state: ONLINE
+config:
+
+	NAME          STATE     READ WRITE CKSUM
+	tank          ONLINE       0     0     0
+	  /dev/sde1   ONLINE       0     0     0
+
+errors: No known data errors

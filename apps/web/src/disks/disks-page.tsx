@@ -1,0 +1,104 @@
+import type { DiskSummary } from "@notlost/contracts";
+import {
+  Button,
+  Card,
+  DataTable,
+  EmptyState,
+  Icon,
+  IconButton,
+  Menu,
+  PageHeader,
+  QuotaMeter,
+  type DataTableColumn,
+} from "@notlost/design-system";
+import { Link, useNavigate } from "react-router";
+import { MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
+import { AddDiskDialog } from "./add-disk-dialog.tsx";
+import { useDisksQuery } from "./disk-queries.ts";
+import { DiskStateBadge } from "./disk-state-badge.tsx";
+import { formatSize } from "./format-bytes.ts";
+
+function DiskRowMenu({ disk }: { readonly disk: DiskSummary }) {
+  const navigate = useNavigate();
+  const go = (tab: string) => () => void navigate(`/disks/${encodeURIComponent(disk.id)}/${tab}`);
+  return (
+    <Menu
+      trigger={<IconButton icon={<Icon name="more-horizontal" />} label={`Actions for ${disk.label}`} size="sm" />}
+      items={[
+        { label: "Browse files", onSelect: go("files") },
+        { label: "View snapshots", onSelect: go("snapshots") },
+        { label: "Settings", onSelect: go("settings") },
+      ]}
+    />
+  );
+}
+
+function Space({ disk }: { readonly disk: DiskSummary }) {
+  const space = disk.state.space;
+  if (space === null) return MISSING_VALUE;
+  if (space.sizeBytes <= 0) return `${formatSize(space.allocatedBytes)} used`;
+  return <QuotaMeter label="Space" usedBytes={space.allocatedBytes} limitBytes={space.sizeBytes} />;
+}
+
+const columns: DataTableColumn<DiskSummary>[] = [
+  {
+    key: "disk",
+    header: "Disk",
+    render: (disk) => (
+      <span className="flex flex-col">
+        <Link to={`/disks/${encodeURIComponent(disk.id)}`} className="type-label text-fg-1 hover:underline">
+          {disk.label}
+        </Link>
+        <span className="type-caption text-fg-3">{disk.model ?? MISSING_VALUE}</span>
+      </span>
+    ),
+  },
+  { key: "state", header: "State", render: (disk) => <DiskStateBadge state={disk.state} /> },
+  { key: "pool", header: "Pool", mono: true, render: (disk) => disk.poolName ?? MISSING_VALUE },
+  { key: "space", header: "Space", render: (disk) => <Space disk={disk} /> },
+  // Sync fills these three.
+  { key: "queue", header: "Queue", render: () => MISSING_VALUE },
+  { key: "lastRun", header: "Last run", render: () => MISSING_VALUE },
+  { key: "nextRun", header: "Next run", render: () => MISSING_VALUE },
+  { key: "actions", header: <span className="sr-only">Actions</span>, align: "right", render: (disk) => <DiskRowMenu disk={disk} /> },
+];
+
+export interface DisksPageProps {
+  /** Shows the Add disk dialog over the list (`/disks/new`). */
+  addingDisk?: boolean;
+}
+
+/** `/disks`: every USB backup disk, live from the event stream. */
+export function DisksPage({ addingDisk = false }: DisksPageProps) {
+  const navigate = useNavigate();
+  const disks = useDisksQuery();
+  const data = disks.data;
+  const openAdd = () => void navigate("/disks/new");
+
+  return (
+    <>
+      <PageHeader title="Disks" description="The disks NotLost keeps safe." actions={<Button onClick={openAdd}>Add disk</Button>} />
+      {disks.isPending && <PageLoading label="Loading disks…" />}
+      {/* A failed refetch keeps the list it has: the event stream or the polling brings it up to date again. */}
+      {disks.isError && data === undefined && (
+        <PageError title="Couldn't load the disks" error={disks.error} onRetry={() => void disks.refetch()} />
+      )}
+      {data !== undefined &&
+        (data.disks.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon="hard-drive"
+              title="No disks yet"
+              description="Add a USB disk to keep your copies on it."
+              action={<Button onClick={openAdd}>Add disk</Button>}
+            />
+          </Card>
+        ) : (
+          <Card padding="none">
+            <DataTable columns={columns} rows={data.disks} rowKey="id" caption="Disks" />
+          </Card>
+        ))}
+      {addingDisk && <AddDiskDialog />}
+    </>
+  );
+}

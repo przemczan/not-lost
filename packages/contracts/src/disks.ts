@@ -1,0 +1,283 @@
+import { z } from "zod";
+
+/**
+ * How a stream behaves (platform 0011):
+ * - `full-state`: one snapshot per entity when a client connects, then a change event each; no event ids, no replay.
+ * - `progress`: ids that map to a stored log position; a reconnecting client resumes from `Last-Event-ID`.
+ */
+export const streamKindSchema = z.enum(["full-state", "progress"]);
+
+export type StreamKind = z.infer<typeof streamKindSchema>;
+
+/** The longest a wake waits for the pool (devices 0002). */
+export const WAKE_LIMIT_MS = 90_000;
+
+export const diskLabelSchema = z.string().trim().min(1).max(60);
+
+export const powerStateSchema = z.enum(["asleep", "waking", "awake", "going-to-sleep", "not-found"]);
+
+export type PowerState = z.infer<typeof powerStateSchema>;
+
+export const wakeStepSchema = z.enum(["finding", "powering-on", "waiting-for-pool", "importing", "mounting"]);
+
+export type WakeStep = z.infer<typeof wakeStepSchema>;
+
+export const sleepStepSchema = z.enum(["unmounting", "exporting", "powering-down"]);
+
+export type SleepStep = z.infer<typeof sleepStepSchema>;
+
+export const diskProgressSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("waking"),
+    step: wakeStepSchema,
+    /** ISO UTC. */
+    startedAt: z.iso.datetime(),
+    limitMs: z.number().int().positive(),
+  }),
+  z.strictObject({ kind: z.literal("going-to-sleep"), step: sleepStepSchema }),
+]);
+
+export type DiskProgress = z.infer<typeof diskProgressSchema>;
+
+export const diskProblemCodes = [
+  "not-ready",
+  "pool-in-use-elsewhere",
+  "export-failed",
+  "which-disk",
+  "not-found",
+  "locked",
+  "helper-unavailable",
+  "failed",
+] as const;
+
+export const diskProblemCodeSchema = z.enum(diskProblemCodes);
+
+export type DiskProblemCode = z.infer<typeof diskProblemCodeSchema>;
+
+export const diskProblemSchema = z.strictObject({
+  code: diskProblemCodeSchema,
+  message: z.string(),
+  /** ISO UTC; when it was found. */
+  at: z.iso.datetime(),
+});
+
+export type DiskProblem = z.infer<typeof diskProblemSchema>;
+
+/** `hand` is "Woken by hand"; `restart` is what the server takes for a disk it finds awake after a restart. */
+export const leaseKindSchema = z.enum(["run", "browse", "hand", "restart"]);
+
+export type LeaseKind = z.infer<typeof leaseKindSchema>;
+
+export const diskLeaseSchema = z.strictObject({
+  id: z.string(),
+  kind: leaseKindSchema,
+  /** The run id, browse session id, or a fixed word for `hand` and `restart`. */
+  holderId: z.string(),
+  /** ISO UTC; null while the holder keeps it (a run). */
+  expiresAt: z.iso.datetime().nullable(),
+  keepAwake: z.boolean(),
+});
+
+export type DiskLease = z.infer<typeof diskLeaseSchema>;
+
+/** A USB disk that fits a disk with no serial; the user confirms one (devices 0001). */
+export const diskCandidateSchema = z.strictObject({
+  busId: z.string(),
+  model: z.string().nullable(),
+  sizeBytes: z.number().nullable(),
+  serial: z.string(),
+});
+
+export type DiskCandidate = z.infer<typeof diskCandidateSchema>;
+
+export const diskSpaceSchema = z.strictObject({
+  sizeBytes: z.number(),
+  allocatedBytes: z.number(),
+  /** ISO UTC; when the pool was last seen imported. */
+  at: z.iso.datetime(),
+});
+
+export type DiskSpace = z.infer<typeof diskSpaceSchema>;
+
+export const diskStateSchema = z.strictObject({
+  diskId: z.string(),
+  power: powerStateSchema,
+  /** False for a disk that is bound but whose pool is not imported (devices 0002). */
+  poolImported: z.boolean(),
+  /** Set while an operation runs. */
+  progress: diskProgressSchema.nullable(),
+  problem: diskProblemSchema.nullable(),
+  leases: z.array(diskLeaseSchema),
+  /** Filled with the problem `which-disk`. */
+  candidates: z.array(diskCandidateSchema),
+  space: diskSpaceSchema.nullable(),
+});
+
+export type DiskState = z.infer<typeof diskStateSchema>;
+
+export const diskSummarySchema = z.strictObject({
+  id: z.string(),
+  label: z.string(),
+  model: z.string().nullable(),
+  poolName: z.string().nullable(),
+  state: diskStateSchema,
+});
+
+export type DiskSummary = z.infer<typeof diskSummarySchema>;
+
+export const diskDetailSchema = diskSummarySchema.extend({
+  poolGuid: z.string().nullable(),
+  usbVendor: z.string(),
+  usbProduct: z.string(),
+  usbSerial: z.string(),
+  /** `vendor:product:serial` (devices 0001). */
+  fingerprint: z.string(),
+  usbPort: z.string(),
+  sizeBytes: z.number().nullable(),
+  sleepWhenIdle: z.boolean(),
+  /** ISO UTC. */
+  lastWokenAt: z.iso.datetime().nullable(),
+});
+
+export type DiskDetail = z.infer<typeof diskDetailSchema>;
+
+export const diskIdParamsSchema = z.strictObject({ diskId: z.string().min(1) });
+
+export const diskListSchema = z.strictObject({ disks: z.array(diskSummarySchema) });
+
+export type DiskList = z.infer<typeof diskListSchema>;
+
+/** `GET /api/disks` */
+export const listDisksRoute = { method: "GET", path: "/api/disks", response: diskListSchema } as const;
+
+/** `GET /api/disks/:diskId`; 404 `not-found`. */
+export const getDiskRoute = { method: "GET", path: "/api/disks/:diskId", response: diskDetailSchema } as const;
+
+export const updateDiskBodySchema = z.strictObject({
+  label: z.string().optional(),
+  sleepWhenIdle: z.boolean().optional(),
+});
+
+export type UpdateDiskBody = z.infer<typeof updateDiskBodySchema>;
+
+/** `PATCH /api/disks/:diskId`; 400 `label-missing`, 409 `label-in-use`. */
+export const updateDiskRoute = {
+  method: "PATCH",
+  path: "/api/disks/:diskId",
+  body: updateDiskBodySchema,
+  response: diskDetailSchema,
+} as const;
+
+export const usbDiskSchema = z.strictObject({
+  busId: z.string(),
+  vendor: z.string(),
+  product: z.string(),
+  serial: z.string(),
+  model: z.string().nullable(),
+  sizeBytes: z.number().nullable(),
+  bound: z.boolean(),
+  /** The label of the disk it is already added as. */
+  addedAs: z.string().nullable(),
+});
+
+export type UsbDiskListing = z.infer<typeof usbDiskSchema>;
+
+/** `GET /api/usb-disks`: the USB disks the host sees. */
+export const listUsbDisksRoute = {
+  method: "GET",
+  path: "/api/usb-disks",
+  response: z.strictObject({ devices: z.array(usbDiskSchema) }),
+} as const;
+
+export const additionStepSchema = z.enum(["powering-on", "waiting-for-pool", "finding-pool"]);
+
+export type AdditionStep = z.infer<typeof additionStepSchema>;
+
+export const additionRefusalCodes = ["no-pool", "several-pools", "already-added", "not-listed", "helper-unavailable", "failed"] as const;
+
+export const additionRefusalCodeSchema = z.enum(additionRefusalCodes);
+
+export type AdditionRefusalCode = z.infer<typeof additionRefusalCodeSchema>;
+
+export const diskAdditionSchema = z.strictObject({
+  additionId: z.string(),
+  busId: z.string(),
+  label: z.string(),
+  status: z.enum(["running", "found", "refused"]),
+  step: additionStepSchema.nullable(),
+  /** Set when `status` is `found`. */
+  diskId: z.string().nullable(),
+  poolName: z.string().nullable(),
+  poolGuid: z.string().nullable(),
+  /** Set when `status` is `refused`. */
+  refusal: z.strictObject({ code: additionRefusalCodeSchema, message: z.string() }).nullable(),
+});
+
+export type DiskAddition = z.infer<typeof diskAdditionSchema>;
+
+export const startAdditionBodySchema = z.strictObject({ busId: z.string().min(1), label: z.string() });
+
+export type StartAdditionBody = z.infer<typeof startAdditionBodySchema>;
+
+/** `POST /api/disk-additions`: 202; 400 `label-missing`; 409 `label-in-use`, `already-added` or `not-listed`. */
+export const startAdditionRoute = {
+  method: "POST",
+  path: "/api/disk-additions",
+  body: startAdditionBodySchema,
+  response: z.strictObject({ additionId: z.string() }),
+} as const;
+
+/** `GET /api/disk-additions/:additionId`; 404 `not-found`. */
+export const getAdditionRoute = {
+  method: "GET",
+  path: "/api/disk-additions/:additionId",
+  response: diskAdditionSchema,
+} as const;
+
+/** `POST /api/disks/:diskId/wake`: 202. */
+export const wakeDiskRoute = { method: "POST", path: "/api/disks/:diskId/wake" } as const;
+
+export const sleepDiskBodySchema = z.strictObject({ endBrowsing: z.boolean().optional() });
+
+/** `POST /api/disks/:diskId/sleep`: 202; 409 `run-active` or `browse-open`. */
+export const sleepDiskRoute = { method: "POST", path: "/api/disks/:diskId/sleep", body: sleepDiskBodySchema } as const;
+
+export const importAnywayBodySchema = z.strictObject({ confirmed: z.literal(true) });
+
+/** `POST /api/disks/:diskId/import-anyway`: 202; 409 `not-applicable`. */
+export const importAnywayRoute = {
+  method: "POST",
+  path: "/api/disks/:diskId/import-anyway",
+  body: importAnywayBodySchema,
+} as const;
+
+export const confirmPortBodySchema = z.strictObject({ busId: z.string().min(1) });
+
+/** `POST /api/disks/:diskId/confirm-port`: 202; 409 `not-applicable` when the bus id is not a candidate. */
+export const confirmPortRoute = {
+  method: "POST",
+  path: "/api/disks/:diskId/confirm-port",
+  body: confirmPortBodySchema,
+} as const;
+
+export const diskStateEventSchema = z.strictObject({ type: z.literal("disk.state"), disk: diskDetailSchema });
+
+export const diskAdditionEventSchema = z.strictObject({ type: z.literal("disk.addition"), addition: diskAdditionSchema });
+
+export const diskEventSchema = z.discriminatedUnion("type", [diskStateEventSchema, diskAdditionEventSchema]);
+
+export type DiskEvent = z.infer<typeof diskEventSchema>;
+
+/**
+ * `GET /api/disks/events`: a full-state stream. On connect one `disk.state` per disk, then `disk.state` on each
+ * change and `disk.addition` for each step of an addition. The SSE `event:` name is the event's `type`, and
+ * `data:` is the event's JSON. No ids; a heartbeat comment goes out every 25 s.
+ */
+export const diskEventsRoute = {
+  method: "GET",
+  path: "/api/disks/events",
+  stream: "full-state" satisfies StreamKind,
+  events: diskEventSchema,
+} as const;
+
+export const DISK_EVENTS_HEARTBEAT_MS = 25_000;

@@ -70,6 +70,44 @@ Mutating operations take a per-target lock (see [Locks](#locks-and-busy-checks))
 | `files.read`                                                | same + range? → file                                                                                                | same                                                                                                                                                                                      |
 | `secrets.encrypt`                                           | shareId, address, username, plaintext ≤1 KiB → ciphertext                                                           | see [Secrets](#secrets)                                                                                                                                                                   |
 
+## Result fields of the listings
+
+- `usb.list` → `devices[]`: `busId`, `vendor`, `product`, `serial`, `bound`, `fingerprint`, and
+  - `blockDevices`: the kernel names of the disks behind the device (`["sdb"]`); `[]` while unbound.
+  - `model`: the first block device's model, trimmed; `null` when there is none.
+  - `sizeBytes`: the first block device's size in bytes; `null` when there is none.
+- `zpool.listImportable` → `pools[]`: `name`, `guid`, `state`, `heldElsewhere`, `devices`.
+- `zpool.listImported` → `pools[]`: `name`, `guid`, `sizeBytes`, `allocatedBytes`, `freeBytes`, `health`, `devices`.
+- `devices` (both pool listings) is the kernel names of the parent disks of the pool's leaf vdevs (`sdb1` is reported as `sdb`), without duplicates. A vdev that does not resolve to a block device under `/dev`, such as a file-backed test vdev, is left out.
+
+These fields are read-only and additive: no operation or argument was added for them.
+
+## Host commands
+
+What each operation runs on the host. Argument values are always separate argv entries ([Names and paths](#names-and-paths)); `PATH` is fixed to `/usr/sbin:/usr/bin:/sbin:/bin`.
+
+| Operation                               | Host work                                                                                                                                                                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `helper.status`, `secrets.*`, `files.*` | none (the key file, the database and the pool's mountpoint only)                                                                                                                                                              |
+| `usb.list`                              | reads sysfs, no command: `/sys/bus/usb/devices` (`idVendor`, `idProduct`, `serial`), `/sys/bus/usb/drivers/usb` (bound), `<busId>:*/host*/target*/<h:b:t:l>/block/*` (block devices), `/sys/block/<name>/{size,device/model}` |
+| `usb.status`                            | reads `/sys/bus/usb/devices` and `/sys/bus/usb/drivers/usb`, no command                                                                                                                                                       |
+| `usb.bind`, `usb.unbind`                | writes the bus id to `/sys/bus/usb/drivers/usb/bind` or `unbind`, then reads the state back                                                                                                                                   |
+| `zfs.version`                           | `zfs version`                                                                                                                                                                                                                 |
+| `zpool.listImportable`                  | `zpool import [-d <dir>]…` with no pool argument (its config tree gives the vdevs), then resolves vdevs through `/dev` and `/sys/class/block`                                                                                 |
+| `zpool.listImported`                    | `zpool list -Hp -o name,guid,size,allocated,free,health` (the sizes), then one `zpool status -P -L` of all pools when any is imported (the vdevs), then the same resolution                                                   |
+| `zpool.import`, `zpool.importForce`     | `zpool import [-f] [-d <dir>]… <guid>`                                                                                                                                                                                        |
+| `zpool.export`                          | `zpool export <pool>`                                                                                                                                                                                                         |
+| `zfs.listDatasets`                      | `zfs list -Hp -r -t filesystem -o name,mounted,mountpoint,canmount,encryption <pool>`                                                                                                                                         |
+| `zfs.listSnapshots`                     | `zfs list -Hp -t snapshot -r -s creation <pool>`                                                                                                                                                                              |
+| `zfs.listHolds`                         | `zfs holds -H -r <pool>@<name>`                                                                                                                                                                                               |
+| `zfs.mount`, `zfs.unmount`              | `zfs mount <dataset>`, `zfs unmount <dataset>`                                                                                                                                                                                |
+| `zfs.snapshot`                          | `zfs snapshot -r [-o notlost:label=<label>] <pool>@<name>`                                                                                                                                                                    |
+| `zfs.hold`, `zfs.release`               | `zfs hold -r notlost <pool>@<name>`, `zfs release -r notlost <pool>@<name>`                                                                                                                                                   |
+| `zfs.destroySnapshots`                  | one `zfs destroy [-nvp] -r <pool>@<name>` per name (`-nvp` for a dry run)                                                                                                                                                     |
+| `smb.mount`, `smb.unmount`              | `mount.cifs <unc> <mountPoint> -o ro[,domain=<domain>]` (credentials in the environment, never argv), `umount <mountPoint>`                                                                                                   |
+| `smb.isMounted`                         | reads mountinfo, no command                                                                                                                                                                                                   |
+| `rsync.start`                           | `rsync -a --partial --stats --info=progress2 --out-format=%i %n [--delete] [--dry-run] [--exclude=<p>]… -- <source>/ <destination>`; `rsync.attach`, `rsync.cancel` and `rsync.list` run none of their own                    |
+
 ## Locks and busy checks
 
 These are the second line of defence behind [devices 0004](../devices/decisions/0004-operation-queue-and-leases.md).

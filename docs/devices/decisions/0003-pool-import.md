@@ -15,6 +15,8 @@ The pool is imported without force. If another system holds it, the run fails, a
 - Import is a normal `zpool import` of the disk's pool, checked against its GUID ([0001](0001-adding-and-recognising-disks.md)).
 - If ZFS reports the pool in use by another system, the wake fails with that message and the runs fail with it.
 - The disk shows "Import anyway". It asks for confirmation, writes an audit-log entry, and imports with force once. Later scheduled runs then work without it.
+- Import anyway takes or touches the `hand` lease ([0004](0004-operation-queue-and-leases.md)). It is allowed only while the disk's problem is "pool in use elsewhere", and only with `confirmed: true`.
+- The audit entry `pool-import-anyway` is written on success and on failure. It holds the pool name, the GUID and ZFS's message.
 
 ## Consequences
 

@@ -35,12 +35,19 @@ export async function sysfsUsbHarness(): Promise<UsbHarness & { readonly sysfsRo
     sysfsRoot,
     port: new RealUsbPort({ sysfsRoot }),
     canChangeState: false,
-    async addDevice({ busId, vendor, product, serial, bound }) {
+    async addDevice({ busId, vendor, product, serial, bound, blockDevices = [], model = "Disk", sizeBytes = 0 }) {
       await mkdir(path.join(devices, busId));
       await writeFile(path.join(devices, busId, "idVendor"), `${vendor}\n`);
       await writeFile(path.join(devices, busId, "idProduct"), `${product}\n`);
       if (serial !== undefined) await writeFile(path.join(devices, busId, "serial"), `${serial}\n`);
       if (bound) await writeFile(path.join(driver, busId), "");
+      for (const [index, name] of blockDevices.entries()) {
+        await mkdir(path.join(devices, busId, `${busId}:1.0/host6/target6:0:0/6:0:0:${index}/block`, name), { recursive: true });
+        if (index > 0) continue;
+        await mkdir(path.join(sysfsRoot, "block", name, "device"), { recursive: true });
+        await writeFile(path.join(sysfsRoot, "block", name, "device/model"), `${model}   \n`);
+        await writeFile(path.join(sysfsRoot, "block", name, "size"), `${sizeBytes / 512}\n`);
+      }
     },
     cleanup: () => rm(sysfsRoot, { recursive: true, force: true }),
   };

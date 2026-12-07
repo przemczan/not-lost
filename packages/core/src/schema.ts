@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 /** Facts about the database itself, as key and value. The feature tables are added by the Tasks that need them. */
 export const schemaInfo = sqliteTable("schema_info", {
@@ -46,21 +46,42 @@ export const auditEntries = sqliteTable(
 );
 
 /**
- * What the helper needs to recognise a disk it may touch: identity only. The Disks Task adds the rest.
- * The USB columns are the device's fingerprint parts (devices 0001); the pool columns are filled once it is imported.
+ * A backup disk. The USB columns are the device's fingerprint parts (devices 0001); `usb_port` is the sysfs bus
+ * id it was last seen on, such as `2-1.3`. The pool columns are filled when the disk is added. The problem and
+ * space columns are the last known facts; the live power state is never stored (devices 0002).
  */
-export const disks = sqliteTable("disks", {
-  id: text("id").primaryKey(),
-  label: text("label").notNull(),
-  usbVendor: text("usb_vendor").notNull(),
-  usbProduct: text("usb_product").notNull(),
-  usbSerial: text("usb_serial").notNull(),
-  usbPort: text("usb_port").notNull(),
-  poolName: text("pool_name"),
-  poolGuid: text("pool_guid"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
+export const disks = sqliteTable(
+  "disks",
+  {
+    id: text("id").primaryKey(),
+    label: text("label").notNull(),
+    usbVendor: text("usb_vendor").notNull(),
+    usbProduct: text("usb_product").notNull(),
+    usbSerial: text("usb_serial").notNull(),
+    usbPort: text("usb_port").notNull(),
+    usbModel: text("usb_model"),
+    sizeBytes: integer("size_bytes"),
+    poolName: text("pool_name"),
+    poolGuid: text("pool_guid"),
+    sleepWhenIdle: integer("sleep_when_idle", { mode: "boolean" }).notNull().default(true),
+    lastWokenAt: text("last_woken_at"),
+    problemCode: text("problem_code"),
+    problemMessage: text("problem_message"),
+    problemAt: text("problem_at"),
+    poolSizeBytes: integer("pool_size_bytes"),
+    poolAllocatedBytes: integer("pool_allocated_bytes"),
+    spaceAt: text("space_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("disks_pool_guid_index").on(table.poolGuid),
+    uniqueIndex("disks_fingerprint_index")
+      .on(table.usbVendor, table.usbProduct, table.usbSerial)
+      .where(sql`${table.usbSerial} <> ''`),
+    uniqueIndex("disks_label_index").on(sql`lower(${table.label})`),
+  ],
+);
 
 /**
  * An SMB share. `address` is the UNC path `//server/share`. The password is stored as a secret blob bound to

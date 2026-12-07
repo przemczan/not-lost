@@ -8,6 +8,12 @@ export interface UsbDisk {
   /** Empty when the device reports none. */
   readonly serial: string;
   readonly bound: boolean;
+  /** Kernel names of the disks behind the device, such as `sdb`. Empty when unbound. */
+  readonly blockDevices: readonly string[];
+  /** Of the first block device. `null` when there is none. */
+  readonly model: string | null;
+  /** Of the first block device, in bytes. `null` when there is none. */
+  readonly sizeBytes: number | null;
   /** `vendor:product:serial` (devices 0001). */
   readonly fingerprint: string;
 }

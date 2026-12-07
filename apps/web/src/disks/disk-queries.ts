@@ -1,0 +1,85 @@
+import {
+  diskDetailSchema,
+  diskAdditionSchema,
+  diskListSchema,
+  listUsbDisksRoute,
+  type DiskAddition,
+  type DiskDetail,
+  type DiskList,
+} from "@notlost/contracts";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { createContext, use } from "react";
+import { fetchJson } from "../fetch-json.ts";
+
+export const disksQueryKey = ["disks"] as const;
+export const diskQueryKey = (diskId: string) => ["disks", diskId] as const;
+export const additionQueryKey = (additionId: string) => ["disk-additions", additionId] as const;
+export const usbDisksQueryKey = ["usb-disks"] as const;
+
+export const diskUrl = (diskId: string, action = "") => `/api/disks/${encodeURIComponent(diskId)}${action}`;
+
+/** How often a query asks again while the live connection is down. */
+export const POLL_MS = 5000;
+
+export type DiskConnection = "connecting" | "open" | "down";
+
+export const DiskConnectionContext = createContext<DiskConnection>("down");
+
+/** The refetch interval of the disk queries: they poll only while the live connection is down. */
+export function usePollInterval(): number | false {
+  return use(DiskConnectionContext) === "down" ? POLL_MS : false;
+}
+
+export function useDisksQuery() {
+  const refetchInterval = usePollInterval();
+  return useQuery({
+    queryKey: disksQueryKey,
+    queryFn: () => fetchJson(diskListSchema, "/api/disks"),
+    refetchInterval,
+  });
+}
+
+export function useDiskQuery(diskId: string) {
+  const refetchInterval = usePollInterval();
+  return useQuery({
+    queryKey: diskQueryKey(diskId),
+    queryFn: () => fetchJson(diskDetailSchema, diskUrl(diskId)),
+    refetchInterval,
+  });
+}
+
+export function useAdditionQuery(additionId: string) {
+  const refetchInterval = usePollInterval();
+  return useQuery({
+    queryKey: additionQueryKey(additionId),
+    queryFn: () => fetchJson(diskAdditionSchema, `/api/disk-additions/${encodeURIComponent(additionId)}`),
+    refetchInterval: (query) => (query.state.data?.status === "running" ? refetchInterval : false),
+  });
+}
+
+export function useUsbDisksQuery() {
+  return useQuery({
+    queryKey: usbDisksQueryKey,
+    queryFn: () => fetchJson(listUsbDisksRoute.response, listUsbDisksRoute.path),
+  });
+}
+
+/** Writes a disk the server pushed into the list and the detail the screens read. */
+export function writeDisk(queryClient: QueryClient, disk: DiskDetail): void {
+  queryClient.setQueryData<DiskDetail>(diskQueryKey(disk.id), disk);
+  queryClient.setQueryData<DiskList>(disksQueryKey, (list) => {
+    if (list === undefined) return list;
+    const summary = { id: disk.id, label: disk.label, model: disk.model, poolName: disk.poolName, state: disk.state };
+    const known = list.disks.some((item) => item.id === disk.id);
+    return { disks: known ? list.disks.map((item) => (item.id === disk.id ? summary : item)) : [...list.disks, summary] };
+  });
+}
+
+export function writeAddition(queryClient: QueryClient, addition: DiskAddition): void {
+  queryClient.setQueryData<DiskAddition>(additionQueryKey(addition.additionId), addition);
+}
+
+export function useInvalidateDisks(): () => Promise<void> {
+  const queryClient = useQueryClient();
+  return () => queryClient.invalidateQueries({ queryKey: disksQueryKey });
+}

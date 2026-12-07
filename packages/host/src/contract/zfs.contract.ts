@@ -38,14 +38,20 @@ export function describeZfsContract(name: string, makeHarness: () => Promise<Zfs
     it("lists an exported pool as importable, and an imported one as imported", async () => {
       const pool = await harness.createExportedPool();
       expect(await port.listImportablePools()).toContainEqual(
-        expect.objectContaining({ name: pool.name, guid: pool.guid, heldElsewhere: false }),
+        expect.objectContaining({ name: pool.name, guid: pool.guid, heldElsewhere: false, devices: expect.any(Array) }),
       );
       expect((await port.listImportedPools()).map((imported) => imported.name)).not.toContain(pool.name);
 
       await port.importPool(pool.guid);
       expect((await port.listImportablePools()).map((importable) => importable.name)).not.toContain(pool.name);
       expect(await port.listImportedPools()).toContainEqual(
-        expect.objectContaining({ name: pool.name, guid: pool.guid, health: "ONLINE" }),
+        expect.objectContaining({
+          name: pool.name,
+          guid: pool.guid,
+          health: "ONLINE",
+          sizeBytes: expect.any(Number),
+          devices: expect.any(Array),
+        }),
       );
 
       await port.exportPool(pool.name);

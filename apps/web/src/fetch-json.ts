@@ -74,3 +74,19 @@ export async function sendJson(method: WriteMethod, url: string, body?: unknown)
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 }
+
+/** Like `sendJson`, for a write whose answer has a body: parses it with `schema`. */
+export async function sendJsonFor<Schema extends z.ZodType>(
+  schema: Schema,
+  method: WriteMethod,
+  url: string,
+  body?: unknown,
+): Promise<z.output<Schema>> {
+  return schema.parse(
+    await request(url, {
+      method,
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-NotLost-Request": "1" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+  );
+}

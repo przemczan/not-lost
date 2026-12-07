@@ -1,0 +1,298 @@
+import {
+  confirmPortRoute,
+  DISK_EVENTS_HEARTBEAT_MS,
+  diskDetailSchema,
+  diskIdParamsSchema,
+  diskAdditionSchema,
+  diskEventsRoute,
+  errorBodySchema,
+  diskListSchema,
+  getAdditionRoute,
+  getDiskRoute,
+  importAnywayRoute,
+  listDisksRoute,
+  listUsbDisksRoute,
+  sleepDiskRoute,
+  startAdditionRoute,
+  updateDiskRoute,
+  wakeDiskRoute,
+  type DiskEvent,
+  type ErrorBody,
+} from "@notlost/contracts";
+import type { FastifyInstance, FastifyError, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { DiskError, type DiskDevices, type DiskErrorCode } from "./types.ts";
+
+export interface DiskRoutesOptions {
+  /** Milliseconds between the stream's heartbeat comments. */
+  readonly heartbeatMs?: number;
+}
+
+const additionParamsSchema = z.strictObject({ additionId: z.string().min(1) });
+
+const refusalStatus: Partial<Record<DiskErrorCode, 400 | 404 | 409>> = {
+  "label-missing": 400,
+  "label-in-use": 409,
+  "already-added": 409,
+  "not-listed": 409,
+  "run-active": 409,
+  "browse-open": 409,
+  "not-applicable": 409,
+  "unknown-disk": 404,
+};
+
+const errorSchemas = { 400: errorBodySchema, 404: errorBodySchema, 409: errorBodySchema } as const;
+
+/** For the 202 of an operation that continues in the background; it has no body. */
+const acceptedSchemas = { 202: z.undefined(), ...errorSchemas } as const;
+
+/** A request that fails validation is a 400 in the shape of every other error here; anything else keeps Fastify's own answer. */
+function answerValidation(error: FastifyError, _request: FastifyRequest, reply: FastifyReply): void {
+  if (error.validation === undefined) void reply.send(error);
+  else void reply.code(400).send({ code: "invalid-request", message: error.message });
+}
+
+const notFoundBody: ErrorBody = { code: "not-found", message: "Not found." };
+
+/** Sends a refusal the service threw as its status and `{code, message}`; anything else is rethrown (500). */
+function refuse(reply: FastifyReply, error: unknown): void {
+  if (error instanceof DiskError) {
+    const status = refusalStatus[error.code];
+    if (status !== undefined) {
+      const code = error.code === "unknown-disk" ? "not-found" : error.code;
+      void reply.code(status).send({ code, message: error.message });
+      return;
+    }
+  }
+  throw error;
+}
+
+/**
+ * Starts an operation that outlives the request. The service checks its preconditions before its first await, so a
+ * refusal has already rejected the promise by the next macrotask; that is reported, later failures only logged.
+ */
+async function startInBackground(app: FastifyInstance, operation: Promise<void>): Promise<void> {
+  const failure = operation.then(
+    () => undefined,
+    (error: unknown) => ({ error }),
+  );
+  const early = await Promise.race([
+    failure,
+    new Promise<undefined>((resolve) => {
+      setImmediate(() => {
+        resolve(undefined);
+      });
+    }),
+  ]);
+  if (early !== undefined) throw early.error;
+  void failure.then((late) => {
+    if (late !== undefined) app.log.error({ err: late.error }, "A background disk operation failed.");
+  });
+}
+
+function frame(event: DiskEvent): string {
+  return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
+/** The disks routes, from their contracts. All sit under `/api`, so the session guard and the CSRF check cover them. */
+export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, options: DiskRoutesOptions = {}): void {
+  const typed = app.withTypeProvider<ZodTypeProvider>();
+  const heartbeatMs = options.heartbeatMs ?? DISK_EVENTS_HEARTBEAT_MS;
+  const closers = new Set<() => void>();
+  // Runs before the server stops listening, so open streams do not hold the shutdown.
+  app.addHook("onClose", () => {
+    for (const close of closers) close();
+  });
+
+  typed.route({
+    method: diskEventsRoute.method,
+    url: diskEventsRoute.path,
+    handler: (request, reply) => {
+      reply.hijack();
+      const { raw } = reply;
+      raw.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+        "x-accel-buffering": "no",
+      });
+      const send = (event: DiskEvent): void => {
+        if (!raw.writableEnded) raw.write(frame(event));
+      };
+      const sendDisk = (diskId: string): void => {
+        const disk = disks.get(diskId);
+        if (disk !== null) send({ type: "disk.state", disk });
+      };
+      // Subscribe first, so a change while the snapshot is written is not lost.
+      const stops = [
+        disks.onStateChange((state) => {
+          sendDisk(state.diskId);
+        }),
+        disks.onAdditionChange((addition) => {
+          send({ type: "disk.addition", addition });
+        }),
+      ];
+      raw.write(": connected\n\n");
+      for (const summary of disks.list()) sendDisk(summary.id);
+      const timer = setInterval(() => {
+        if (!raw.writableEnded) raw.write(": heartbeat\n\n");
+      }, heartbeatMs);
+      const cleanup = (): void => {
+        clearInterval(timer);
+        for (const stop of stops) stop();
+        closers.delete(close);
+      };
+      const close = (): void => {
+        cleanup();
+        if (!raw.writableEnded) raw.end();
+      };
+      closers.add(close);
+      raw.on("close", cleanup);
+      request.raw.on("close", cleanup);
+    },
+  });
+
+  typed.route({
+    method: listDisksRoute.method,
+    url: listDisksRoute.path,
+    schema: { response: { 200: diskListSchema } },
+    handler: () => ({ disks: disks.list() }),
+  });
+
+  typed.route({
+    method: getDiskRoute.method,
+    url: getDiskRoute.path,
+    schema: { params: diskIdParamsSchema, response: { 200: diskDetailSchema, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: (request, reply) => {
+      const disk = disks.get(request.params.diskId);
+      if (disk !== null) return disk;
+      void reply.code(404).send(notFoundBody);
+      return undefined;
+    },
+  });
+
+  typed.route({
+    method: updateDiskRoute.method,
+    url: updateDiskRoute.path,
+    schema: { params: diskIdParamsSchema, body: updateDiskRoute.body, response: { 200: diskDetailSchema, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: (request, reply) => {
+      try {
+        return disks.updateSettings(request.params.diskId, request.body);
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: listUsbDisksRoute.method,
+    url: listUsbDisksRoute.path,
+    schema: { response: { 200: listUsbDisksRoute.response } },
+    handler: async () => ({ devices: await disks.listUsbDisks() }),
+  });
+
+  typed.route({
+    method: startAdditionRoute.method,
+    url: startAdditionRoute.path,
+    schema: { body: startAdditionRoute.body, response: { 202: startAdditionRoute.response, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        const additionId = await disks.startAddition(request.body);
+        void reply.code(202).send({ additionId });
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: getAdditionRoute.method,
+    url: getAdditionRoute.path,
+    schema: { params: additionParamsSchema, response: { 200: diskAdditionSchema, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: (request, reply) => {
+      const addition = disks.getAddition(request.params.additionId);
+      if (addition !== null) return addition;
+      void reply.code(404).send(notFoundBody);
+      return undefined;
+    },
+  });
+
+  typed.route({
+    method: wakeDiskRoute.method,
+    url: wakeDiskRoute.path,
+    schema: { params: diskIdParamsSchema, response: acceptedSchemas },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        await startInBackground(app, disks.wake(request.params.diskId));
+        void reply.code(202).send(undefined);
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: sleepDiskRoute.method,
+    url: sleepDiskRoute.path,
+    schema: { params: diskIdParamsSchema, body: sleepDiskRoute.body, response: acceptedSchemas },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        await startInBackground(
+          app,
+          disks.sleep(request.params.diskId, request.body.endBrowsing === undefined ? {} : { endBrowsing: request.body.endBrowsing }),
+        );
+        void reply.code(202).send(undefined);
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: importAnywayRoute.method,
+    url: importAnywayRoute.path,
+    schema: { params: diskIdParamsSchema, body: importAnywayRoute.body, response: acceptedSchemas },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        await startInBackground(app, disks.importAnyway(request.params.diskId, request.body));
+        void reply.code(202).send(undefined);
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: confirmPortRoute.method,
+    url: confirmPortRoute.path,
+    schema: { params: diskIdParamsSchema, body: confirmPortRoute.body, response: acceptedSchemas },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        await startInBackground(app, disks.confirmPort(request.params.diskId, request.body.busId));
+        void reply.code(202).send(undefined);
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+}
