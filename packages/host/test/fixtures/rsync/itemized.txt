@@ -1,0 +1,11 @@
+# source: stdout of `rsync -a --out-format='%i %n' --delete`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+sending incremental file list
+.d..t...... ./
+cd+++++++++ photos/
+>f+++++++++ photos/IMG 0001.jpg
+>f.st...... notes.txt
+.f...p..... mode-only.txt
+cL+++++++++ link -> notes.txt
+*deleting   old/gone.txt
+*deleting   old/

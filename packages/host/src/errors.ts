@@ -1,0 +1,110 @@
+/** Base of every error the host ports raise, so callers can tell them from bugs. */
+export class HostError extends Error {
+  override name = "HostError";
+}
+
+/** The command runner could not start the program (no such binary on the fixed PATH). */
+export class CommandNotFound extends HostError {
+  override name = "CommandNotFound";
+  readonly command: string;
+
+  constructor(command: string, options?: ErrorOptions) {
+    super(`Command not found: ${command}`, options);
+    this.command = command;
+  }
+}
+
+/** A command ended with a non-zero exit code. The argv never holds a secret, so it is safe in the message. */
+export class CommandFailed extends HostError {
+  override name = "CommandFailed";
+  readonly argv: readonly string[];
+  readonly exitCode: number;
+  readonly stderr: string;
+
+  constructor(argv: readonly string[], exitCode: number, stderr: string) {
+    super(`${argv.join(" ")} exited with ${exitCode}: ${stderr.trim()}`);
+    this.argv = argv;
+    this.exitCode = exitCode;
+    this.stderr = stderr;
+  }
+}
+
+export class CommandTimedOut extends HostError {
+  override name = "CommandTimedOut";
+  readonly argv: readonly string[];
+  readonly timeoutMs: number;
+
+  constructor(argv: readonly string[], timeoutMs: number) {
+    super(`${argv.join(" ")} did not finish within ${timeoutMs} ms`);
+    this.argv = argv;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+export class CommandCancelled extends HostError {
+  override name = "CommandCancelled";
+  readonly argv: readonly string[];
+
+  constructor(argv: readonly string[]) {
+    super(`${argv.join(" ")} was cancelled`);
+    this.argv = argv;
+  }
+}
+
+export class UsbDeviceAbsent extends HostError {
+  override name = "UsbDeviceAbsent";
+  readonly busId: string;
+
+  constructor(busId: string) {
+    super(`USB device ${busId} is not present`);
+    this.busId = busId;
+  }
+}
+
+/** A bind or unbind was written but the device did not reach the state asked for. */
+export class UsbStateNotReached extends HostError {
+  override name = "UsbStateNotReached";
+  readonly busId: string;
+  readonly expected: "bound" | "unbound";
+
+  constructor(busId: string, expected: "bound" | "unbound") {
+    super(`USB device ${busId} is not ${expected} after the change`);
+    this.busId = busId;
+    this.expected = expected;
+  }
+}
+
+export type ZfsFailureReason =
+  "busy" | "dependent-clones" | "exists" | "held" | "no-such-hold" | "not-found" | "in-use-elsewhere" | "unknown";
+
+/** A `zpool` or `zfs` command failed. `message` is ZFS's own text, shown to the user per snapshot. */
+export class ZfsOperationFailed extends HostError {
+  override name = "ZfsOperationFailed";
+  readonly reason: ZfsFailureReason;
+
+  constructor(reason: ZfsFailureReason, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.reason = reason;
+  }
+}
+
+/** The pool was last used by another system; importing needs an explicit, confirmed force (devices 0003). */
+export class PoolInUseElsewhere extends ZfsOperationFailed {
+  override name = "PoolInUseElsewhere";
+
+  constructor(message: string, options?: ErrorOptions) {
+    super("in-use-elsewhere", message, options);
+  }
+}
+
+export type SmbFailureReason = "authentication-failed" | "unreachable" | "not-mounted" | "already-mounted" | "mount-failed";
+
+export class SmbOperationFailed extends HostError {
+  override name = "SmbOperationFailed";
+  readonly reason: SmbFailureReason;
+
+  constructor(reason: SmbFailureReason, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.reason = reason;
+  }
+}

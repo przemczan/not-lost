@@ -1,0 +1,3 @@
+# source: stderr of `zfs release` when the tag is missing
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+cannot release hold from snapshot 'tank@keep': no such tag on this dataset

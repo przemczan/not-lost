@@ -1,0 +1,5 @@
+# source: `zfs list -Hp -t snapshot -r -o name,creation,used,referenced,userrefs,notlost:label -s creation tank`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+tank@notlost-auto-20260101T000000Z	1767225600	0	98304	0	-
+tank/data@notlost-auto-20260101T000000Z	1767225600	12288	5368709120	0	-
+tank/data@notlost-manual-20260102T000000Z	1767312000	4096	5368709120	1	before the move

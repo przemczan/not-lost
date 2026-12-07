@@ -8,13 +8,24 @@
       "@notlost/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./real": {
+      "@notlost/source": "./src/real/index.ts",
+      "types": "./dist/real/index.d.ts",
+      "default": "./dist/real/index.js"
+    },
+    "./fakes": {
+      "@notlost/source": "./src/fakes/index.ts",
+      "types": "./dist/fakes/index.d.ts",
+      "default": "./dist/fakes/index.js"
     }
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json"
+    "build": "tsc -p tsconfig.build.json",
+    "test:zfs": "vitest run --config vitest.zfs.config.ts"
   },
   "devDependencies": {
     "@notlost/tsconfig": "workspace:*"

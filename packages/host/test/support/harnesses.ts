@@ -1,0 +1,143 @@
+import { spawnSync } from "node:child_process";
+import { appendFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { RsyncHarness } from "../../src/contract/rsync.contract.ts";
+import type { SmbHarness } from "../../src/contract/smb.contract.ts";
+import type { UsbHarness } from "../../src/contract/usb.contract.ts";
+import type { ZfsHarness } from "../../src/contract/zfs.contract.ts";
+import { FakeRsyncPort } from "../../src/fakes/rsync.ts";
+import { FakeSmbPort } from "../../src/fakes/smb.ts";
+import { FakeUsbPort } from "../../src/fakes/usb.ts";
+import { FakeZfsPort } from "../../src/fakes/zfs.ts";
+import { RealRsyncPort } from "../../src/real/rsync.ts";
+import { RealSmbPort } from "../../src/real/smb.ts";
+import { RealUsbPort } from "../../src/real/usb.ts";
+import { createCommandRunner } from "../../src/real/runner.ts";
+
+export const hasRsync = spawnSync("rsync", ["--version"], { stdio: "ignore" }).status === 0;
+
+const makeTempDirectory = () => mkdtemp(path.join(tmpdir(), "notlost-host-"));
+
+export async function fakeUsbHarness(): Promise<UsbHarness> {
+  const port = new FakeUsbPort();
+  return { port, canChangeState: true, addDevice: (device) => Promise.resolve(port.addDevice(device)), cleanup: () => Promise.resolve() };
+}
+
+/** A sysfs tree in a temporary directory. Writes to its `bind` and `unbind` files change nothing, so state cannot change. */
+export async function sysfsUsbHarness(): Promise<UsbHarness & { readonly sysfsRoot: string }> {
+  const sysfsRoot = await makeTempDirectory();
+  const devices = path.join(sysfsRoot, "bus/usb/devices");
+  const driver = path.join(sysfsRoot, "bus/usb/drivers/usb");
+  await mkdir(devices, { recursive: true });
+  await mkdir(driver, { recursive: true });
+  return {
+    sysfsRoot,
+    port: new RealUsbPort({ sysfsRoot }),
+    canChangeState: false,
+    async addDevice({ busId, vendor, product, serial, bound }) {
+      await mkdir(path.join(devices, busId));
+      await writeFile(path.join(devices, busId, "idVendor"), `${vendor}\n`);
+      await writeFile(path.join(devices, busId, "idProduct"), `${product}\n`);
+      if (serial !== undefined) await writeFile(path.join(devices, busId, "serial"), `${serial}\n`);
+      if (bound) await writeFile(path.join(driver, busId), "");
+    },
+    cleanup: () => rm(sysfsRoot, { recursive: true, force: true }),
+  };
+}
+
+export async function fakeSmbHarness(): Promise<SmbHarness> {
+  const port = new FakeSmbPort();
+  return {
+    port,
+    canMount: true,
+    addShare: (share) => port.addShare(share),
+    seedMount: (mountPoint) => Promise.resolve(port.seedMount(mountPoint)),
+    cleanup: () => Promise.resolve(),
+  };
+}
+
+/** A mountinfo file in a temporary directory, read by the real adapter. Nothing can be mounted. */
+export async function mountInfoSmbHarness(): Promise<SmbHarness> {
+  const directory = await makeTempDirectory();
+  const mountInfoPath = path.join(directory, "mountinfo");
+  await writeFile(mountInfoPath, "22 1 253:0 / / rw,relatime shared:1 - ext4 /dev/mapper/vg-root rw\n");
+  let id = 100;
+  return {
+    port: new RealSmbPort({ runner: createCommandRunner(), mountInfoPath }),
+    canMount: false,
+    addShare: () => undefined,
+    seedMount: (mountPoint) => {
+      const escaped = mountPoint.replaceAll("\\", "\\134").replaceAll(" ", "\\040").replaceAll("\t", "\\011").replaceAll("\n", "\\012");
+      return appendFile(mountInfoPath, `${id++} 22 0:40 / ${escaped} rw,relatime shared:50 - cifs //nas/share rw\n`);
+    },
+    cleanup: () => rm(directory, { recursive: true, force: true }),
+  };
+}
+
+export async function fakeZfsHarness(): Promise<ZfsHarness> {
+  const port = new FakeZfsPort();
+  let counter = 0;
+  const createPool = (heldElsewhere: boolean) => {
+    const name = `pool${++counter}`;
+    return { name, guid: port.addPool({ name, heldElsewhere, datasets: [{ name: "data" }] }) };
+  };
+  return {
+    port,
+    createExportedPool: () => Promise.resolve(createPool(false)),
+    createPoolHeldElsewhere: () => Promise.resolve(createPool(true)),
+    createClone: (snapshot, cloneName) => Promise.resolve(port.addClone(snapshot, cloneName)),
+    cleanup: () => Promise.resolve(),
+  };
+}
+
+async function readTree(root: string, relative = ""): Promise<Record<string, number>> {
+  const tree: Record<string, number> = {};
+  for (const entry of await readdir(path.join(root, relative), { withFileTypes: true })) {
+    const entryPath = path.join(relative, entry.name);
+    if (entry.isDirectory()) Object.assign(tree, await readTree(root, entryPath));
+    else tree[entryPath] = (await stat(path.join(root, entryPath))).size;
+  }
+  return tree;
+}
+
+function sizes(files: Record<string, string>): Record<string, number> {
+  return Object.fromEntries(Object.entries(files).map(([file, content]) => [file, Buffer.byteLength(content)]));
+}
+
+async function write(directory: string, files: Record<string, string>): Promise<void> {
+  await rm(directory, { recursive: true, force: true });
+  await mkdir(directory, { recursive: true });
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(directory, file)), { recursive: true });
+    await writeFile(path.join(directory, file), content);
+  }
+}
+
+export async function fakeRsyncHarness(): Promise<RsyncHarness> {
+  const port = new FakeRsyncPort();
+  return {
+    port,
+    sourceDirectory: "/src",
+    destinationDirectory: "/dst",
+    writeSource: (files) => Promise.resolve(port.setTree("/src", sizes(files))),
+    writeDestination: (files) => Promise.resolve(port.setTree("/dst", sizes(files))),
+    readDestination: () => Promise.resolve(port.tree("/dst") ?? {}),
+    cleanup: () => Promise.resolve(),
+  };
+}
+
+export async function realRsyncHarness(): Promise<RsyncHarness> {
+  const root = await makeTempDirectory();
+  const sourceDirectory = path.join(root, "src");
+  const destinationDirectory = path.join(root, "dst");
+  return {
+    port: new RealRsyncPort({ runner: createCommandRunner() }),
+    sourceDirectory,
+    destinationDirectory,
+    writeSource: (files) => write(sourceDirectory, files),
+    writeDestination: (files) => write(destinationDirectory, files),
+    readDestination: async () => readTree(destinationDirectory).catch(() => ({})),
+    cleanup: () => rm(root, { recursive: true, force: true }),
+  };
+}

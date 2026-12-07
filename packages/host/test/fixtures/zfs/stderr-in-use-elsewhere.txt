@@ -1,0 +1,5 @@
+# source: stderr of `zpool import` for a pool held by another system
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+cannot import 'tank': pool was previously in use from another system.
+Last accessed by nas-old (hostid=a8c0b2d1) on Fri Jan  2 00:00:00 2026
+The pool can be imported, use 'zpool import -f' to import the pool.

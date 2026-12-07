@@ -1,0 +1,3 @@
+# source: `zpool import` with nothing to import
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+no pools available to import

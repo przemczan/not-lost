@@ -1,0 +1,3 @@
+# source: stderr of `zfs snapshot` for an existing name
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+cannot create snapshot 'tank@same': dataset already exists

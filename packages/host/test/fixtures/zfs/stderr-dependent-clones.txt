@@ -1,0 +1,5 @@
+# source: stderr of `zfs destroy` on a snapshot with a clone
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+cannot destroy 'tank/data@origin': snapshot has dependent clones
+use '-R' to destroy the following datasets:
+tank/clone

@@ -14,7 +14,9 @@ rsync options are fixed except for per-job deletion (default on) and exclude pat
 
 ## Decision
 
-- Fixed base: archive, stats, partial and human-readable output. Compression is not used on a LAN mount.
+- Fixed base: archive, stats, partial, and progress and itemized output. Compression is not used on a LAN mount. There is no `-h`: `--stats` prints exact bytes, which the run summary stores ([0006](0006-run-history-and-logs.md)), and the UI formats sizes.
+- The share is mounted read-only (`mount.cifs <unc> <mount point> -o ro`, plus `domain=` when the job has one). The credentials reach `mount.cifs` through its `USER` and `PASSWD` environment variables, never argv, a file or a log ([platform 0003](../../platform/decisions/0003-runtime-and-root-access.md)).
+- The rsync argv is exactly: `rsync -a --partial --stats --info=progress2 --out-format='%i %n' [--delete] [--dry-run] --exclude=<pattern>… -- <mount point>/ <destination>`. Each exclude is one `--exclude=` element, and `--` ends the options before the paths.
 - A job may set only: **mirror** (delete files on the disk that are gone from the share; on by default) and a list of exclude patterns. Bandwidth limit is not in v1.
 - Guard: the helper refuses to run with deletion when the share mount failed or the source is empty, and the run fails with that reason.
 - A dry run is a manual start option. It changes nothing on the disk, shows counts including the files that would be deleted, and takes no snapshot. It wakes the disk only because the pool must be imported to compare.

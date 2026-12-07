@@ -1,0 +1,3 @@
+# source: stderr of `zpool export` on a busy pool
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+cannot export 'tank': pool is busy

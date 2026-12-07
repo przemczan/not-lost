@@ -1,0 +1,5 @@
+# source: stdout of `rsync --info=progress2`, with the `\r` between updates shown as a newline
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+          32,768   0%    0.00kB/s    0:00:00 (xfr#0, ir-chk=1008/1010)
+     104,857,600   9%  100.00MB/s    0:00:10 (xfr#3, to-chk=12/20)
+   1,234,567,890 100%   55.50MB/s    0:00:21 (xfr#20, to-chk=0/20)

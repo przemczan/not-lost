@@ -1,0 +1,3 @@
+# source: stderr of `zfs list` on a missing pool
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+cannot open 'nope': dataset does not exist

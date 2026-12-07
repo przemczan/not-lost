@@ -1,0 +1,6 @@
+# source: stdout of `rsync -a --stats --delete` (rsync 3.0), no -h
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+Number of files: 3
+Number of files transferred: 2
+Total file size: 100 bytes
+Total transferred file size: 60 bytes

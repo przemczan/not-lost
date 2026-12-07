@@ -1,0 +1,5 @@
+# source: `zfs destroy -nvp -r tank@notlost-auto-20260101T000000Z`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+destroy	tank@notlost-auto-20260101T000000Z
+destroy	tank/data@notlost-auto-20260101T000000Z
+reclaim	12288

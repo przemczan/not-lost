@@ -13,7 +13,8 @@
     "typecheck": "tsc -b",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:zfs": "pnpm --filter @notlost/host test:zfs"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

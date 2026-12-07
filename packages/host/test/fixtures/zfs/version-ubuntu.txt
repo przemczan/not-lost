@@ -1,0 +1,4 @@
+# source: `zfs version` on Ubuntu 22.04
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+zfs-2.1.5-1ubuntu6~22.04.4
+zfs-kmod-2.1.5-1ubuntu6~22.04.4

@@ -1,0 +1,3 @@
+# source: stderr of `zfs hold` when the tag exists
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+cannot hold snapshot 'tank@keep': tag already exists on this dataset

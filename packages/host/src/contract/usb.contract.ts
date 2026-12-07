@@ -1,0 +1,60 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { UsbDeviceAbsent } from "../errors.ts";
+import type { UsbPort } from "../ports/usb.ts";
+
+export interface UsbHarness {
+  readonly port: UsbPort;
+  addDevice(device: { busId: string; vendor: string; product: string; serial?: string; bound: boolean }): Promise<void>;
+  /** False when bind and unbind cannot take effect, such as writes into a temporary sysfs tree. */
+  readonly canChangeState: boolean;
+  cleanup(): Promise<void>;
+}
+
+export function describeUsbContract(name: string, makeHarness: () => Promise<UsbHarness>): void {
+  describe(`UsbPort contract: ${name}`, () => {
+    let harness: UsbHarness;
+    beforeEach(async () => {
+      harness = await makeHarness();
+    });
+    afterEach(async () => {
+      await harness.cleanup();
+    });
+
+    it("lists no disks when none is attached", async () => {
+      expect(await harness.port.listDisks()).toEqual([]);
+    });
+
+    it("lists a disk with its identity, bound state and fingerprint", async () => {
+      await harness.addDevice({ busId: "2-1", vendor: "0bc2", product: "2344", serial: "NAA1234", bound: true });
+      await harness.addDevice({ busId: "2-3", vendor: "152d", product: "0578", bound: false });
+      expect(await harness.port.listDisks()).toEqual([
+        { busId: "2-1", vendor: "0bc2", product: "2344", serial: "NAA1234", bound: true, fingerprint: "0bc2:2344:NAA1234" },
+        { busId: "2-3", vendor: "152d", product: "0578", serial: "", bound: false, fingerprint: "152d:0578:" },
+      ]);
+    });
+
+    it("reports bound, unbound and absent", async () => {
+      await harness.addDevice({ busId: "2-1", vendor: "0bc2", product: "2344", bound: true });
+      await harness.addDevice({ busId: "2-2", vendor: "0bc2", product: "2344", bound: false });
+      expect(await harness.port.status("2-1")).toBe("bound");
+      expect(await harness.port.status("2-2")).toBe("unbound");
+      expect(await harness.port.status("2-9")).toBe("absent");
+    });
+
+    it("refuses to bind or unbind a device that is absent", async () => {
+      await expect(harness.port.bind("2-9")).rejects.toBeInstanceOf(UsbDeviceAbsent);
+      await expect(harness.port.unbind("2-9")).rejects.toBeInstanceOf(UsbDeviceAbsent);
+    });
+
+    it("binds and unbinds, and leaves the state alone when it already matches", async ({ skip }) => {
+      skip(!harness.canChangeState);
+      await harness.addDevice({ busId: "2-1", vendor: "0bc2", product: "2344", bound: false });
+      await harness.port.unbind("2-1");
+      await harness.port.bind("2-1");
+      expect(await harness.port.status("2-1")).toBe("bound");
+      await harness.port.bind("2-1");
+      await harness.port.unbind("2-1");
+      expect(await harness.port.status("2-1")).toBe("unbound");
+    });
+  });
+}

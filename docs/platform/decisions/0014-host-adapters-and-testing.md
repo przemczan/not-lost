@@ -23,6 +23,12 @@ NotLost drives USB power, ZFS pools, CIFS mounts and `rsync`, which CI cannot re
   3. Real ZFS tests on file-backed pools (`zpool create` on sparse files), in a separate Vitest project. They run only on a host with ZFS and root, started by their own command, never by `pnpm test`.
   4. USB power, sysfs and CIFS are a manual checklist on real hardware.
 
+## Adapter conventions
+
+- `@notlost/host` exports the port interfaces, shared errors and result types. The real adapters and the command runner come from `@notlost/host/real`, the fakes from `@notlost/host/fakes`. Only the helper imports `/real`. The contract suites live in `src/contract` and are used by this package's own tests.
+- The runner starts every command with `shell: false` and an environment holding only `PATH=/usr/sbin:/usr/bin:/sbin:/bin` and what the adapter passes (the SMB credentials). On a timeout or cancel it sends SIGTERM, then SIGKILL after a 5 s grace period. It never logs the environment.
+- Real ZFS tests run with `pnpm test:zfs` (root script, forwarding to `pnpm --filter @notlost/host test:zfs`). Their global setup refuses to start without root and `zpool`, and they create only pools named `notlost-test-<random>` on files in a temporary directory.
+
 ## Consequences
 
 - `pnpm test` runs without root, ZFS or a USB disk.

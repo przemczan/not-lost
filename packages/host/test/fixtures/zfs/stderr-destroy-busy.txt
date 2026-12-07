@@ -1,0 +1,3 @@
+# source: stderr of `zfs destroy` on a held snapshot
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+cannot destroy snapshot tank@notlost-manual-20260102T000000Z: dataset is busy

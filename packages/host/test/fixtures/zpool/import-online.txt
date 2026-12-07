@@ -1,0 +1,22 @@
+# source: `zpool import` with two exported pools
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+   pool: tank
+     id: 12345678901234567890
+  state: ONLINE
+ action: The pool can be imported using its name or numeric identifier.
+ config:
+
+	tank        ONLINE
+	  sda       ONLINE
+
+   pool: backup disk
+     id: 42
+  state: DEGRADED
+status: One or more devices are missing from the system.
+ action: The pool can be imported despite missing or damaged devices.  The
+	fault tolerance of the pool may be compromised if imported.
+   see: https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-2Q
+ config:
+
+	backup disk  DEGRADED
+	  sdb        UNAVAIL

@@ -1,0 +1,7 @@
+# source: `/proc/self/mountinfo` on a host with a CIFS share, ZFS and escaped paths
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+22 1 253:0 / / rw,relatime shared:1 - ext4 /dev/mapper/vg-root rw
+41 22 0:38 / /mnt/share rw,relatime shared:50 - cifs //nas.local/Photos rw,vers=3.1.1,cache=strict
+42 22 0:39 / /mnt/my\040share\011tabbed rw,relatime shared:51 - cifs //nas.local/My\040Docs rw
+43 22 0:40 / /tank rw,xattr,noacl master:12 - zfs tank rw,xattr,noacl
+44 22 0:41 / /mnt/back\134slash rw,relatime - cifs //nas.local/b rw

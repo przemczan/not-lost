@@ -1,0 +1,4 @@
+# source: `zfs version`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+zfs-2.1.11-1
+zfs-kmod-2.1.11-1

@@ -1,0 +1,13 @@
+# source: `zpool import` for a pool last used by another system
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+   pool: tank
+     id: 12345678901234567890
+  state: ONLINE
+status: The pool was last accessed by another system.
+ action: The pool can be imported using its name or numeric identifier and
+	the '-f' flag.
+   see: https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-EY
+ config:
+
+	tank        ONLINE
+	  sda       ONLINE

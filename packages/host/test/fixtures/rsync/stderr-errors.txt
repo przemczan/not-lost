@@ -1,0 +1,4 @@
+# source: stderr of `rsync` with an unreadable file
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+rsync: [sender] send_files failed to open "/mnt/share/secret.db": Permission denied (13)
+rsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1338) [sender=3.2.7]
