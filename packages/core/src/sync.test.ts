@@ -313,13 +313,13 @@ describe("sync runs", () => {
     const first = listRunsPage(database.db, { filter: "all", page: 1, pageSize: 4 });
     expect(first.rows.map((row) => row.id)).toEqual(["q", "f1", "s", "dry"]);
     expect(first.total).toBe(6);
-    expect(first.counts).toEqual({ all: 6, active: 1, failed: 2, skipped: 1, "dry-run": 1 });
+    expect(first.counts).toEqual({ all: 6, active: 1, failed: 2, skipped: 1, "dry-run": 1, notices: 3 });
     expect(listRunsPage(database.db, { filter: "all", page: 2, pageSize: 4 }).rows.map((row) => row.id)).toEqual(["f2", "d2"]);
 
     const failed = listRunsPage(database.db, { filter: "failed", jobId: "j1", page: 1, pageSize: 50 });
     expect(failed.rows.map((row) => row.id)).toEqual(["f1"]);
     expect(failed.total).toBe(1);
-    expect(failed.counts).toEqual({ all: 5, active: 1, failed: 1, skipped: 1, "dry-run": 1 });
+    expect(failed.counts).toEqual({ all: 5, active: 1, failed: 1, skipped: 1, "dry-run": 1, notices: 2 });
 
     expect(listRunsPage(database.db, { filter: "active", diskId: "d1", page: 1, pageSize: 50 }).rows.map((row) => row.id)).toEqual(["q"]);
     expect(listRunsPage(database.db, { filter: "dry-run", page: 1, pageSize: 50 }).rows.map((row) => row.id)).toEqual(["dry"]);
@@ -334,9 +334,18 @@ describe("sync runs", () => {
     addRun("clean", { status: "succeeded", endedAt: at(1) });
     addRun("running", { status: "running", warningCode: "files-vanished", warningMessage: "w" });
 
+    const notices = () => listRunsPage(database.db, { filter: "notices", page: 1, pageSize: 50 });
     expect(countUnseenNotices(database.db)).toBe(4);
+    expect(
+      notices()
+        .rows.map((row) => row.id)
+        .toSorted(),
+    ).toEqual(["cancelled-warned", "failed", "skipped", "warned"]);
+    expect(notices().counts.notices).toBe(4);
     expect(markRunsSeen(database.db, { runIds: ["failed", "running"] }, at(2))).toBe(1);
     expect(countUnseenNotices(database.db)).toBe(3);
+    expect(notices().rows.map((row) => row.id)).not.toContain("failed");
+    expect(notices().total).toBe(3);
     expect(markRunsSeen(database.db, { runIds: ["failed"] }, at(3))).toBe(0);
     expect(getSyncRun(database.db, "failed")?.seenAt).toBe(at(2));
     expect(getSyncRun(database.db, "running")?.seenAt).toBeNull();

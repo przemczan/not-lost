@@ -427,7 +427,8 @@ export const startRunRoute = {
   response: z.strictObject({ runId: z.string() }),
 } as const;
 
-export const runFilterSchema = z.enum(["all", "active", "failed", "skipped", "dry-run"]);
+/** `notices` lists the unseen notices (sync 0005), for the Overview; Run history's tags are the others. */
+export const runFilterSchema = z.enum(["all", "active", "failed", "skipped", "dry-run", "notices"]);
 export type RunFilter = z.infer<typeof runFilterSchema>;
 
 export const RUNS_PAGE_SIZE = 50;
@@ -447,6 +448,8 @@ export const runCountsSchema = z.strictObject({
   failed: z.number().int().nonnegative(),
   skipped: z.number().int().nonnegative(),
   "dry-run": z.number().int().nonnegative(),
+  /** The same number as the sidebar's notice count, within `jobId` and `diskId`. */
+  notices: z.number().int().nonnegative(),
 });
 export type RunCounts = z.infer<typeof runCountsSchema>;
 

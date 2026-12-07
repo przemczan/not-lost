@@ -36,7 +36,7 @@ export interface JobDestination {
   readonly destinationPath: string;
 }
 
-export type SyncRunFilter = "all" | "active" | "failed" | "skipped" | "dry-run";
+export type SyncRunFilter = "all" | "active" | "failed" | "skipped" | "dry-run" | "notices";
 export type SyncRunCounts = Record<SyncRunFilter, number>;
 
 export interface SyncRunPage {
@@ -250,12 +250,22 @@ export function lastScheduledFor(db: Db, jobId: string): string | undefined {
   );
 }
 
+/** A notice (sync 0005): an unseen failed or skipped run, or an unseen ended run with a warning. */
+const UNSEEN_NOTICE: SQL = sql`(${and(
+  isNull(syncRuns.seenAt),
+  or(
+    inArray(syncRuns.status, ["failed", "skipped"]),
+    and(inArray(syncRuns.status, ["succeeded", "cancelled"]), isNotNull(syncRuns.warningCode)),
+  ),
+)})`;
+
 const FILTER_CONDITIONS: Record<SyncRunFilter, SQL | undefined> = {
   all: undefined,
   active: inArray(syncRuns.status, ACTIVE_STATUSES),
   failed: eq(syncRuns.status, "failed"),
   skipped: eq(syncRuns.status, "skipped"),
   "dry-run": eq(syncRuns.dryRun, true),
+  notices: UNSEEN_NOTICE,
 };
 
 /** Newest queued first. `counts` are per filter within `jobId` and `diskId`. */
@@ -281,6 +291,7 @@ export function listRunsPage(
       failed: sql<number>`coalesce(sum(${syncRuns.status} = 'failed'), 0)`,
       skipped: sql<number>`coalesce(sum(${syncRuns.status} = 'skipped'), 0)`,
       dryRun: sql<number>`coalesce(sum(${syncRuns.dryRun} = 1), 0)`,
+      notices: sql<number>`coalesce(sum(${UNSEEN_NOTICE}), 0)`,
     })
     .from(syncRuns)
     .where(scope)
@@ -291,6 +302,7 @@ export function listRunsPage(
     failed: totals?.failed ?? 0,
     skipped: totals?.skipped ?? 0,
     "dry-run": totals?.dryRun ?? 0,
+    notices: totals?.notices ?? 0,
   };
   const rows = db
     .select()
@@ -322,23 +334,9 @@ export function markRunsSeen(db: Db, selection: RunSeenSelection, at: string): n
     .run().changes;
 }
 
-/** Unseen failed and skipped runs, and unseen ended runs with a warning (sync 0005). */
+/** The unseen notices, the same runs `filter: "notices"` lists. */
 export function countUnseenNotices(db: Db): number {
-  return (
-    db
-      .select({ count: count() })
-      .from(syncRuns)
-      .where(
-        and(
-          isNull(syncRuns.seenAt),
-          or(
-            inArray(syncRuns.status, ["failed", "skipped"]),
-            and(inArray(syncRuns.status, ["succeeded", "cancelled"]), isNotNull(syncRuns.warningCode)),
-          ),
-        ),
-      )
-      .get()?.count ?? 0
-  );
+  return db.select({ count: count() }).from(syncRuns).where(UNSEEN_NOTICE).get()?.count ?? 0;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

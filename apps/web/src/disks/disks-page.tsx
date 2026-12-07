@@ -1,23 +1,13 @@
 import type { DiskSummary } from "@notlost/contracts";
-import {
-  Button,
-  Card,
-  DataTable,
-  EmptyState,
-  Icon,
-  IconButton,
-  Menu,
-  PageHeader,
-  QuotaMeter,
-  type DataTableColumn,
-} from "@notlost/design-system";
+import { Button, Card, DataTable, EmptyState, Icon, IconButton, Menu, PageHeader, type DataTableColumn } from "@notlost/design-system";
 import { Link, useNavigate } from "react-router";
 import { DiskLastRunCell, DiskNextRunCell, DiskQueueCell } from "../sync/index.ts";
 import { MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
 import { AddDiskDialog } from "./add-disk-dialog.tsx";
+import { ADD_DISK_PATH } from "./disk-paths.ts";
 import { useDisksQuery } from "./disk-queries.ts";
+import { DiskSpace } from "./disk-space.tsx";
 import { DiskStateBadge } from "./disk-state-badge.tsx";
-import { formatSize } from "./format-bytes.ts";
 
 function DiskRowMenu({ disk }: { readonly disk: DiskSummary }) {
   const navigate = useNavigate();
@@ -32,13 +22,6 @@ function DiskRowMenu({ disk }: { readonly disk: DiskSummary }) {
       ]}
     />
   );
-}
-
-function Space({ disk }: { readonly disk: DiskSummary }) {
-  const space = disk.state.space;
-  if (space === null) return MISSING_VALUE;
-  if (space.sizeBytes <= 0) return `${formatSize(space.allocatedBytes)} used`;
-  return <QuotaMeter label="Space" usedBytes={space.allocatedBytes} limitBytes={space.sizeBytes} />;
 }
 
 const columns: DataTableColumn<DiskSummary>[] = [
@@ -56,7 +39,7 @@ const columns: DataTableColumn<DiskSummary>[] = [
   },
   { key: "state", header: "State", render: (disk) => <DiskStateBadge state={disk.state} /> },
   { key: "pool", header: "Pool", mono: true, render: (disk) => disk.poolName ?? MISSING_VALUE },
-  { key: "space", header: "Space", render: (disk) => <Space disk={disk} /> },
+  { key: "space", header: "Space", render: (disk) => <DiskSpace disk={disk} /> },
   { key: "queue", header: "Queue", render: (disk) => <DiskQueueCell diskId={disk.id} /> },
   { key: "lastRun", header: "Last run", render: (disk) => <DiskLastRunCell diskId={disk.id} /> },
   { key: "nextRun", header: "Next run", render: (disk) => <DiskNextRunCell diskId={disk.id} /> },
@@ -73,7 +56,7 @@ export function DisksPage({ addingDisk = false }: DisksPageProps) {
   const navigate = useNavigate();
   const disks = useDisksQuery();
   const data = disks.data;
-  const openAdd = () => void navigate("/disks/new");
+  const openAdd = () => void navigate(ADD_DISK_PATH);
 
   return (
     <>

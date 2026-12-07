@@ -2,11 +2,9 @@ import type { RunDetail } from "@notlost/contracts";
 import { Alert, Button } from "@notlost/design-system";
 import { Link } from "react-router";
 import { formatTime } from "../ui/index.ts";
+import { isCausedByDisk } from "./run-cause.ts";
 import { diskPath } from "./run-cells.tsx";
 import { runErrorLabels, runSkipReasonLabels, runWarningText } from "./sync-labels.ts";
-
-/** Failures a disk problem caused: the disk's page says what to do (such as Import anyway). */
-const diskErrors = new Set(["wake-failed", "locked"]);
 
 function FailedAlert({ run }: { readonly run: RunDetail }) {
   const error = run.error;
@@ -21,7 +19,7 @@ function FailedAlert({ run }: { readonly run: RunDetail }) {
     <Alert tone="danger" title={error.code === "interrupted" ? "The run was interrupted" : "The run failed"}>
       <span className="block">{runErrorLabels[error.code]}</span>
       {error.message !== "" && <span className="block font-mono">{error.message}</span>}
-      {diskErrors.has(error.code) && (
+      {isCausedByDisk(run) && (
         <Link to={diskPath(run.diskId)} className="hover:underline">
           Open {run.diskLabel}
         </Link>

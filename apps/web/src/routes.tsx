@@ -7,8 +7,8 @@ import { DiskFilesPage, DiskJobsPage, DiskSnapshotsPage } from "./disks/disk-tab
 import { DisksLayout } from "./disks/disks-layout.tsx";
 import { DisksPage } from "./disks/disks-page.tsx";
 import { AppFrame } from "./frame/app-frame.tsx";
+import { OverviewPage } from "./overview/overview-page.tsx";
 import { NotFoundPage } from "./pages/not-found-page.tsx";
-import { OverviewPage } from "./pages/overview-page.tsx";
 import { RequireSession } from "./session/require-session.tsx";
 import { SignInPage } from "./session/sign-in-page.tsx";
 import { CreateJobPage, EditJobPage } from "./sync/job-form-pages.tsx";

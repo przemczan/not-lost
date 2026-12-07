@@ -1,4 +1,30 @@
 // What other modules use of the sync module.
-export { DiskJobs, DiskLastRunCell, DiskNextRun, DiskNextRunCell, DiskQueueCard, DiskQueueCell, DiskRecentRuns } from "./disk-sync.tsx";
+export {
+  DiskJobs,
+  DiskLastRunCell,
+  DiskNextRun,
+  DiskNextRunCell,
+  DiskQueueCard,
+  DiskQueueCell,
+  DiskQueueSummary,
+  DiskRecentRuns,
+} from "./disk-sync.tsx";
+export { jobPath } from "./job-actions.tsx";
+export { isCausedByDisk } from "./run-cause.ts";
+export { diskPath, RunJobName } from "./run-cells.tsx";
 export { runPath } from "./run-now-dialog.tsx";
-export { useDiskQueue } from "./sync-queries.ts";
+export { RunProgress } from "./run-progress.tsx";
+export { RunStatusBadge } from "./run-status-badge.tsx";
+export { isActiveRun } from "./sync-cache.ts";
+export { errorMessage, syncErrorOf } from "./sync-errors.ts";
+export { runNotice } from "./sync-labels.ts";
+export {
+  dropNotice,
+  UPCOMING_REFRESH_MS,
+  useDiskQueue,
+  useMarkRunSeen,
+  useNotices,
+  useRuns,
+  useStartRun,
+  useUpcomingRuns,
+} from "./sync-queries.ts";

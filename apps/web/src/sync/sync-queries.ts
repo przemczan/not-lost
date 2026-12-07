@@ -20,6 +20,7 @@ import {
   type MarkRunsSeenBody,
   type RunLogLine,
   type RunLogQuery,
+  type RunPage,
   type StartRunBody,
   type UpcomingRunsQuery,
   type UpdateJobBody,
@@ -111,9 +112,19 @@ export function useJob(jobId: string) {
   });
 }
 
+/** How often the Overview's next scheduled runs ask again, live connection or not, so a time that passed drops off. */
+export const UPCOMING_REFRESH_MS = 60_000;
+
+export interface UpcomingRunsOptions {
+  /** Asks again this often even while the runs stream is open. */
+  refreshMs?: number;
+}
+
 /** Each enabled job's next scheduled run, soonest first: of every disk, or of one with `diskId`. */
-export function useUpcomingRuns(query: UpcomingRunsQuery) {
-  const refetchInterval = useSyncPollInterval();
+export function useUpcomingRuns(query: UpcomingRunsQuery, { refreshMs }: UpcomingRunsOptions = {}) {
+  const pollInterval = useSyncPollInterval();
+  const pollsSooner = pollInterval !== false && (refreshMs === undefined || pollInterval < refreshMs);
+  const refetchInterval = pollsSooner || refreshMs === undefined ? pollInterval : refreshMs;
   return useQuery({
     queryKey: upcomingRunsQueryKeyOf(query),
     queryFn: () => fetchJson(upcomingRunsRoute.response, withQuery(upcomingRunsRoute.path, { ...query })),
@@ -135,6 +146,30 @@ export function useRuns(query: Partial<ListRunsQuery> = {}) {
     queryFn: () => fetchJson(listRunsRoute.response, withQuery(listRunsRoute.path, full)),
     placeholderData: keepPreviousData,
     refetchInterval,
+  });
+}
+
+/**
+ * The first page of unseen notices, newest first. It sits under `noticesQueryKey`, so whatever asks for the notice
+ * count again (a run that ended, Mark seen) asks for these too.
+ */
+export const noticeListQueryKey = [...noticesQueryKey, "list"] as const;
+
+export function useNotices() {
+  const refetchInterval = useSyncPollInterval();
+  return useQuery({
+    queryKey: noticeListQueryKey,
+    queryFn: () => fetchJson(listRunsRoute.response, withQuery(listRunsRoute.path, runsQueryOf({ filter: "notices" }))),
+    refetchInterval,
+  });
+}
+
+/** Takes a notice marked seen off the list at once, before the list is asked for again. */
+export function dropNotice(queryClient: QueryClient, runId: string): void {
+  queryClient.setQueryData<RunPage>(noticeListQueryKey, (page) => {
+    if (page?.runs.some((run) => run.id === runId) !== true) return page;
+    const counts = { ...page.counts, notices: Math.max(0, page.counts.notices - 1) };
+    return { ...page, runs: page.runs.filter((run) => run.id !== runId), counts };
   });
 }
 

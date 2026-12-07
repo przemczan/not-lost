@@ -52,6 +52,7 @@ export function runPageWouldHold(query: ListRunsQuery, run: RunSummary): boolean
     failed: run.status === "failed",
     skipped: run.status === "skipped",
     "dry-run": run.dryRun,
+    notices: run.notice,
   };
   return holds[query.filter];
 }

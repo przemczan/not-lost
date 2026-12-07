@@ -1,4 +1,4 @@
-import { UPCOMING_RUNS_MAX_LIMIT, type RunSummary } from "@notlost/contracts";
+import { UPCOMING_RUNS_MAX_LIMIT, type DiskQueue, type RunSummary } from "@notlost/contracts";
 import { Button, Card, DataTable, EmptyState, type DataTableColumn } from "@notlost/design-system";
 import { Link, useNavigate } from "react-router";
 import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
@@ -97,10 +97,8 @@ export function DiskRecentRuns({ diskId }: { readonly diskId: string }) {
   );
 }
 
-/** Disks' Queue column: the run in progress and how many wait. */
-export function DiskQueueCell({ diskId }: { readonly diskId: string }) {
-  const queue = useDiskQueue(diskId).data;
-  if (queue === undefined) return MISSING_VALUE;
+/** A disk's queue in short: the run in progress and how many wait, or "Empty". */
+export function DiskQueueSummary({ queue }: { readonly queue: DiskQueue }) {
   if (queue.running === null && queue.queued.length === 0) return "Empty";
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -108,6 +106,12 @@ export function DiskQueueCell({ diskId }: { readonly diskId: string }) {
       {queue.queued.length > 0 && <span className="type-body-sm text-fg-2">{queue.queued.length} queued</span>}
     </span>
   );
+}
+
+/** Disks' Queue column. */
+export function DiskQueueCell({ diskId }: { readonly diskId: string }) {
+  const queue = useDiskQueue(diskId).data;
+  return queue === undefined ? MISSING_VALUE : <DiskQueueSummary queue={queue} />;
 }
 
 /**

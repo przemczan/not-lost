@@ -148,6 +148,7 @@ function frames(body: string): Frame[] {
 const pause = (milliseconds: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 const unseen = async (): Promise<number> => (await get("/api/notices/summary")).json<{ unseen: number }>().unseen;
+const notices = async () => runPageSchema.parse((await get("/api/runs?filter=notices")).json());
 
 /** A failed run with lines 1 to 5. */
 async function startWithEndedRun(): Promise<void> {
@@ -336,7 +337,7 @@ describe("the sync routes", () => {
     seedRun("queued", { status: "queued", step: "queued" });
 
     const first = runPageSchema.parse((await get("/api/runs")).json());
-    expect(first).toMatchObject({ page: 1, pageCount: 2, counts: { all: 58, active: 1, failed: 1, skipped: 0, "dry-run": 1 } });
+    expect(first).toMatchObject({ page: 1, pageCount: 2, counts: { all: 58, active: 1, failed: 1, skipped: 0, "dry-run": 1, notices: 1 } });
     expect(first.runs).toHaveLength(50);
     const second = runPageSchema.parse((await get("/api/runs?page=2")).json());
     expect(second.runs).toHaveLength(8);
@@ -348,6 +349,29 @@ describe("the sync routes", () => {
     expect(onD2.runs.map((run) => run.id)).toEqual(["dry"]);
     expect((await get("/api/runs?filter=odd")).statusCode).toBe(400);
     expect((await get("/api/runs?page=0")).statusCode).toBe(400);
+  });
+
+  it("list the notices: exactly the runs the notice count counts, newest first, until each is seen", async () => {
+    await start();
+    seedDisk();
+    seedRun("failed", { status: "failed", errorCode: "failed", errorMessage: "No.", queuedAt: "2026-01-01T00:01:00.000Z" });
+    seedRun("skipped", { status: "skipped", errorCode: "missed", queuedAt: "2026-01-01T00:02:00.000Z" });
+    seedRun("warned", { warningCode: "files-vanished", warningMessage: "w", queuedAt: "2026-01-01T00:03:00.000Z" });
+    seedRun("clean", { queuedAt: "2026-01-01T00:04:00.000Z" });
+    seedRun("seen", { status: "failed", errorCode: "failed", errorMessage: "No.", seenAt: NOW });
+    seedRun("queued", { status: "queued", step: "queued" });
+
+    const before = await notices();
+    expect(before.runs.map((run) => run.id)).toEqual(["warned", "skipped", "failed"]);
+    expect(before.runs.every((run) => run.notice)).toBe(true);
+    expect(before.counts.notices).toBe(3);
+    expect(await unseen()).toBe(3);
+
+    expect((await post("/api/runs/skipped/seen")).statusCode).toBe(204);
+    const after = await notices();
+    expect(after.runs.map((run) => run.id)).toEqual(["warned", "failed"]);
+    expect(after.counts.notices).toBe(2);
+    expect(await unseen()).toBe(2);
   });
 
   it("show a run and page its log, older lines and errors only", async () => {
@@ -559,5 +583,23 @@ describe("GET /api/runs/events", () => {
     // The ended state comes first, then `run.ended`, so no stale state follows the end.
     expect(sent.at(-2)).toMatchObject({ type: "run.state", run: { id: runId, status: "failed" } });
     expect(sent.at(-1)).toMatchObject({ type: "run.ended", run: { id: runId, status: "failed" } });
+  });
+
+  it("sends a run the scheduler records as skipped, so its notice shows at once", async () => {
+    await start();
+    seedDisk();
+    seedJob("j1");
+    const streaming = get("/api/runs/events");
+    await pause(20);
+    const skipped = server.app.services.sync.runs.recordSkipped("j1", { reason: "missed", scheduledFor: NOW });
+    await pause(20);
+
+    await server.app.close();
+    const sent = frames((await streaming).payload).map((frame) => runsEventSchema.parse(frame.data));
+
+    expect(sent.at(-1)).toMatchObject({
+      type: "run.ended",
+      run: { id: skipped.id, status: "skipped", skipReason: "missed", notice: true },
+    });
   });
 });

@@ -89,8 +89,14 @@ export function summaryOfJob(job: JobDetail) {
   return summary;
 }
 
-export function makeRunPage(runs: RunSummary[] = []): RunPage {
-  return { runs, page: 1, pageCount: 1, counts: { all: runs.length, active: 0, failed: 0, skipped: 0, "dry-run": 0 } };
+export function makeRunPage(runs: RunSummary[] = [], overrides: Partial<Omit<RunPage, "runs">> = {}): RunPage {
+  return {
+    runs,
+    page: 1,
+    pageCount: 1,
+    counts: { all: runs.length, active: 0, failed: 0, skipped: 0, "dry-run": 0, notices: runs.filter((run) => run.notice).length },
+    ...overrides,
+  };
 }
 
 export function makeQueue(overrides: Partial<DiskQueue> = {}): DiskQueue {

@@ -32,6 +32,7 @@ In `nas-sync` a failed task does not stop the others and failure is returned at 
 - Cancel while the disk wakes or the share mounts stops the run at the next step. While it copies, rsync is cancelled and the share unmounted. During after-run hooks, Cancel aborts their signal and the run still ends succeeded, with the hook's warning. A hook that throws sets the warning `after-run-failed`; hooks that a Cancel or shutdown kept from starting set `after-run-skipped`. Once the run is finishing, Cancel is refused (`finishing`); once it ended, it is refused (`not-cancellable`).
 - A notice is a run that ended failed or skipped, or succeeded with a warning, and that the user hasn't marked seen. These show on the dashboard and in the disk and job lists until the user marks them seen. Every run end is one internal event, so a channel such as email or a webhook can be added later without changing jobs or runs.
 - A notice is not a record of its own: it is the run's own "seen" state. The frame counts notices through providers that feature modules register with the server's notice registry.
+- `GET /api/runs?filter=notices` lists the unseen notices, newest first, with `counts.notices`. It uses the same rule as the `sync-runs` notice provider (one shared condition in `packages/core/src/sync.ts`), so the list and the count never disagree. The Overview reads it; Run history keeps its own filters.
 
 ## Consequences
 

@@ -26,7 +26,7 @@ describe("Run history", () => {
     });
     const dry = makeEndedRun({ id: "r3", dryRun: true, jobId: null, jobName: "Old music" });
     const running = makeRun();
-    api({ ...makeRunPage([running, failed, dry]), counts: { all: 3, active: 1, failed: 1, skipped: 0, "dry-run": 1 } });
+    api({ ...makeRunPage([running, failed, dry]), counts: { all: 3, active: 1, failed: 1, skipped: 0, "dry-run": 1, notices: 1 } });
     renderApp("/runs");
 
     const table = await screen.findByRole("table");
@@ -59,7 +59,10 @@ describe("Run history", () => {
   });
 
   it("shows each filter tag with its count and filters by the address", async () => {
-    const calls = api({ ...makeRunPage([makeEndedRun()]), counts: { all: 12, active: 1, failed: 4, skipped: 2, "dry-run": 3 } });
+    const calls = api({
+      ...makeRunPage([makeEndedRun()]),
+      counts: { all: 12, active: 1, failed: 4, skipped: 2, "dry-run": 3, notices: 6 },
+    });
     const router = renderApp("/runs");
 
     await screen.findByRole("table");
@@ -137,7 +140,7 @@ describe("Run history", () => {
   });
 
   it("says when a page is past the last one and offers the first page", async () => {
-    api({ ...makeRunPage(), page: 4, pageCount: 2, counts: { all: 40, active: 0, failed: 2, skipped: 0, "dry-run": 0 } });
+    api({ ...makeRunPage(), page: 4, pageCount: 2, counts: { all: 40, active: 0, failed: 2, skipped: 0, "dry-run": 0, notices: 2 } });
     const router = renderApp("/runs?filter=failed&page=4");
     expect(await screen.findByText("No runs on page 4")).toBeTruthy();
     expect(screen.queryByText("No runs in Failed")).toBeNull();

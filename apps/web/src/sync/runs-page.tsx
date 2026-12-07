@@ -8,13 +8,18 @@ import { RunStatusBadge } from "./run-status-badge.tsx";
 import { formatCopied, formatCount, formatDuration, runOutcomeText, runTriggerLabels } from "./sync-labels.ts";
 import { useMarkRunsSeen, useRuns } from "./sync-queries.ts";
 
-export const runFilterLabels: Record<RunFilter, string> = {
+/** Run history's filter tags: every filter but `notices`, which only the Overview asks for. */
+type RunHistoryFilter = Exclude<RunFilter, "notices">;
+
+export const runFilterLabels: Record<RunHistoryFilter, string> = {
   all: "All",
   active: "Running or queued",
   failed: "Failed",
   skipped: "Skipped",
   "dry-run": "Dry runs",
 };
+
+const runHistoryFilterSchema = runFilterSchema.exclude(["notices"]);
 
 const columns: DataTableColumn<RunSummary>[] = [
   { key: "run", header: "Run", render: (run) => <RunLinkCell run={run} /> },
@@ -32,12 +37,12 @@ const columns: DataTableColumn<RunSummary>[] = [
 /** The filter and page in the address: `/runs?filter=failed&page=2`. */
 function useRunsSearch() {
   const [search, setSearch] = useSearchParams();
-  const parsedFilter = runFilterSchema.safeParse(search.get("filter"));
-  const filter: RunFilter = parsedFilter.success ? parsedFilter.data : "all";
+  const parsedFilter = runHistoryFilterSchema.safeParse(search.get("filter"));
+  const filter: RunHistoryFilter = parsedFilter.success ? parsedFilter.data : "all";
   const pageNumber = Number(search.get("page"));
   const page = Number.isInteger(pageNumber) && pageNumber >= 1 ? pageNumber : 1;
 
-  const go = (next: { filter: RunFilter; page: number }) => {
+  const go = (next: { filter: RunHistoryFilter; page: number }) => {
     const params = new URLSearchParams();
     if (next.filter !== "all") params.set("filter", next.filter);
     if (next.page > 1) params.set("page", String(next.page));
@@ -51,14 +56,14 @@ function FilterTags({
   counts,
   onChange,
 }: {
-  filter: RunFilter;
+  filter: RunHistoryFilter;
   counts: RunCounts | undefined;
-  onChange: (filter: RunFilter) => void;
+  onChange: (filter: RunHistoryFilter) => void;
 }) {
   return (
     <fieldset className="m-0 flex flex-wrap items-center gap-2 border-0 p-0">
       <legend className="sr-only">Filter runs</legend>
-      {runFilterSchema.options.map((option) => (
+      {runHistoryFilterSchema.options.map((option) => (
         <Tag
           key={option}
           selected={option === filter}

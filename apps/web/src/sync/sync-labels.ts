@@ -94,18 +94,31 @@ export function runOutcomeText(run: Pick<RunSummary, "error" | "skipReason" | "w
 
 export interface RunNotice {
   kind: NoticeKind;
+  /** What happened to the run: "failed". */
+  outcome: string;
   /** "Photos failed". */
   title: string;
   text: string | null;
 }
 
+const noticeOutcomes: Record<NoticeKind, string> = {
+  failed: "failed",
+  skipped: "was skipped",
+  warning: "succeeded with a warning",
+};
+
+function noticeKindOf(run: RunSummary): NoticeKind | null {
+  if (run.status === "failed") return "failed";
+  if (run.status === "skipped") return "skipped";
+  return run.warning === null ? null : "warning";
+}
+
 /** The notice a run is while not marked seen: a failed run, a skipped one, or one that succeeded with a warning. */
 export function runNotice(run: RunSummary): RunNotice | null {
-  if (!run.notice) return null;
-  if (run.status === "failed") return { kind: "failed", title: `${run.jobName} failed`, text: runOutcomeText(run) };
-  if (run.status === "skipped") return { kind: "skipped", title: `${run.jobName} was skipped`, text: runOutcomeText(run) };
-  if (run.warning !== null) return { kind: "warning", title: `${run.jobName} succeeded with a warning`, text: runOutcomeText(run) };
-  return null;
+  const kind = run.notice ? noticeKindOf(run) : null;
+  if (kind === null) return null;
+  const outcome = noticeOutcomes[kind];
+  return { kind, outcome, title: `${run.jobName} ${outcome}`, text: runOutcomeText(run) };
 }
 
 /** "1 h 5 min", "3 min 20 s", "12 s"; an em dash without both ends. */

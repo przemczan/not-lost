@@ -79,17 +79,27 @@ em dash.
 - **Purpose:** what needs attention now, and every disk at a glance.
 - **Shows:**
   - one alert per [notice](#notices): danger for a failed run, warning for a skipped run or a
-    warning;
-  - **Running now:** the run in progress with the same live progress as [Run](#run), and what is
-    next in the queue;
-  - **Next scheduled runs;**
-  - a card per disk: its state badge, pool space (`QuotaMeter`), queue, last run and next run.
-- **Actions:** Add disk; Mark seen on each notice, and Run again on a failed or skipped one; open a
-  run, a job or a disk. A notice caused by a disk problem links to the disk to resolve it (such as
+    warning. It shows the newest 50 (`GET /api/runs?filter=notices`); past them, a line says how
+    many more there are, with a link to Run history;
+  - **Running now:** one block per disk with a queued or running run: the run in progress with the
+    same live progress as [Run](#run), fed by the runs stream, and under it "Next in queue", that
+    disk's queued runs in the order they run;
+  - **Next scheduled runs:** the next 5, with job, disk and time in the host's time zone. A time
+    that has passed drops off at once; the list is asked for again when a run ends, a job changes
+    and every minute. Empty, it says "No scheduled runs" with a link to Sync jobs;
+  - a card per disk: its state badge, pool space (`QuotaMeter`, or an em dash when the pool was
+    never read), queue, last run and next run, from the same sources as the Disks table. It shows
+    what the server last saw and never wakes a disk.
+- **Actions:** Add disk; Mark seen on each notice, and Run again on a failed or skipped one whose
+  job still exists; open a run, a job or a disk. Run again starts the job with the run's own Dry
+  run choice and without Keep awake; when the job is already queued or running, the notice offers
+  Open run instead. A notice caused by a disk problem links to the disk to resolve it (such as
   Import anyway).
-- **States:** default; all quiet (no notices, nothing running); no disks yet (Add disk, and a
-  "Moving from nas-sync?" card with the `sudo notlost migrate-nas-sync <config.json>` command to
-  copy); loading; error.
+- **States:** default; all quiet (no notices, nothing queued or running: a success alert naming the
+  next scheduled run); no disks yet (Add disk, and a "Moving from nas-sync?" card with the
+  `sudo notlost migrate-nas-sync <config.json>` command to copy); loading; error (Try again asks
+  for everything again; when only the scheduled runs fail, their card shows the error with Try
+  again and the rest of the page stays). While a stream is down, the page polls.
 - **Leads to:** Run, Job, Disk, Add disk.
 
 ## Disks
