@@ -103,6 +103,7 @@ uses_systemd() { ! in_destdir || [[ -n "$DESTDIR_SYSTEMD" ]]; }
 # Preflight checks. Each takes what it checks as arguments, so the tests can feed it any host.
 
 # From an os-release file: Debian 12+ or Ubuntu 24.04+ (Proxmox VE is Debian), which use apt.
+# shellcheck source=/dev/null # The file is the host's, given as an argument.
 check_distribution() {
   local os_release="$1" id version_id pretty_name minimum
   [[ -r "$os_release" ]] || die "cannot read $os_release: is this a systemd-based Linux distribution?"

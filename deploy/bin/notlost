@@ -409,7 +409,7 @@ start_web_service() {
 regular_file() { [[ -f "$1" && ! -L "$1" ]]; }
 
 restore() {
-  (($# == 1)) && [[ -n "$1" ]] || die "usage: notlost restore <file>" 2
+  [[ $# -eq 1 && -n "$1" ]] || die "usage: notlost restore <file>" 2
   local file="$1" backups name
   backups=$(on_host "$BACKUP_DIR")
   if [[ "$file" != */* ]] && regular_file "$backups/$file"; then
@@ -453,7 +453,7 @@ migrate_nas_sync() {
   local config="" crontab_file=""
   while (($# > 0)); do
     case "$1" in
-      --crontab) (($# >= 2)) && [[ -n "$2" ]] || die "usage: notlost migrate-nas-sync <config.json> [--crontab <file>]" 2; crontab_file="$2"; shift ;;
+      --crontab) [[ $# -ge 2 && -n "$2" ]] || die "usage: notlost migrate-nas-sync <config.json> [--crontab <file>]" 2; crontab_file="$2"; shift ;;
       -*) die "usage: notlost migrate-nas-sync <config.json> [--crontab <file>]" 2 ;;
       *) [[ -z "$config" ]] || die "usage: notlost migrate-nas-sync <config.json> [--crontab <file>]" 2; config="$1" ;;
     esac
