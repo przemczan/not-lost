@@ -8,9 +8,12 @@ export interface Config {
   /** The folder with the built web app. */
   readonly webRoot: string;
   readonly logLevel: string;
+  /** The root helper's Unix socket. */
+  readonly helperSocketPath: string;
 }
 
 export const defaultDatabasePath = "/var/lib/notlost/notlost.db";
+export const defaultHelperSocketPath = "/run/notlost/helper.sock";
 
 /** `dist/web/`, next to `dist/main.js`, where the build copies the web app. */
 const defaultWebRoot = fileURLToPath(new URL("./web/", import.meta.url));
@@ -27,5 +30,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     databasePath: env["NOTLOST_DATABASE_PATH"] ?? defaultDatabasePath,
     webRoot: env["NOTLOST_WEB_ROOT"] ?? defaultWebRoot,
     logLevel: env["NOTLOST_LOG_LEVEL"] ?? "info",
+    helperSocketPath: env["NOTLOST_HELPER_SOCKET"] ?? defaultHelperSocketPath,
   };
 }

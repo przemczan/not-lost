@@ -7,5 +7,18 @@
     "tsBuildInfoFile": ".tsbuild/tsconfig.tsbuildinfo"
   },
   "include": ["src", "scripts", "vitest.config.ts"],
-  "references": [{ "path": "../../packages/contracts" }, { "path": "../../packages/core" }]
+  "references": [
+    {
+      "path": "../../packages/contracts"
+    },
+    {
+      "path": "../../packages/core"
+    },
+    {
+      "path": "../helper"
+    },
+    {
+      "path": "../../packages/host"
+    }
+  ]
 }

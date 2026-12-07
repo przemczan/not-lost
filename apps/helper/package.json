@@ -3,12 +3,26 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./testing": {
+      "@notlost/source": "./src/testing/index.ts",
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    }
+  },
   "files": [
     "dist"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@notlost/contracts": "workspace:*",
+    "@notlost/core": "workspace:*",
+    "@notlost/host": "workspace:*",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@notlost/tsconfig": "workspace:*"

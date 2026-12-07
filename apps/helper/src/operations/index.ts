@@ -1,0 +1,22 @@
+import type { HelperContext } from "../context.ts";
+import type { HandlerMap } from "../types.ts";
+import { filesHandlers } from "./files.ts";
+import { rsyncHandlers } from "./rsync.ts";
+import { secretsHandlers } from "./secrets.ts";
+import { smbHandlers } from "./smb.ts";
+import { statusHandlers } from "./status.ts";
+import { usbHandlers } from "./usb.ts";
+import { zfsHandlers } from "./zfs.ts";
+
+/** Every allow-listed operation with its handler. A name missing here fails the type check. */
+export function createHandlers(context: HelperContext): HandlerMap {
+  return {
+    ...statusHandlers(context),
+    ...usbHandlers(context),
+    ...zfsHandlers(context),
+    ...smbHandlers(context),
+    ...rsyncHandlers(context),
+    ...filesHandlers(context),
+    ...secretsHandlers(context),
+  };
+}

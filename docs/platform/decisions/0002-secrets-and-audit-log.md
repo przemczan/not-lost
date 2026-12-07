@@ -20,8 +20,8 @@ SMB credentials are encrypted at rest in the app's database with a key in a root
 
 - Scheduled runs work unattended, because the key does not depend on a login.
 - A copy of the database alone does not leak passwords; the key file must be backed up separately, and losing it means re-entering all credentials.
-- The key file's location and ownership depend on the runtime decision (open question).
-- Decrypted credentials still have to reach `mount.cifs` at mount time; how is a sync open question.
+- The key file is `/etc/notlost/credentials/master.key`, owned by root with mode 0600 ([0006](0006-layout-backups-and-host-tools.md), [0003](0003-runtime-and-root-access.md)). Its format and the exact encryption are in the [helper spec](../helper-spec.md#secrets).
+- Decrypted credentials reach `mount.cifs` through its environment (`USER` and `PASSWD`), never through a file or the command line. Only the helper decrypts, at `smb.mount`.
 - Secrets are never returned by the API or written to logs.
 - With a single user, "who" in the audit log is always the admin account.
 - The app offers no way to edit or delete audit entries. Database triggers refuse every UPDATE and DELETE on the table.

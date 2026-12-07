@@ -22,4 +22,4 @@ The web process is unprivileged and the helper has no file reads ([platform 0003
 
 - Reading is read-only, but live reads may update `atime` on the disk.
 - The helper's read code is security code and needs its own tests, including traversal and symlink races.
-- The exact operation list and argument rules go in the helper's spec when it is built. The helper's behaviour with open files during a forced export or a destroy is tested on a real host then.
+- The exact operation list and argument rules are in the [helper spec](../../platform/helper-spec.md). The helper's behaviour with open files during a forced export or a destroy is tested on a real host then.

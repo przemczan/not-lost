@@ -24,4 +24,4 @@ The server talks to the root helper with newline-delimited JSON over the Unix so
 - No HTTP stack in the root process, a small attack surface.
 - Server and helper are typed by the same schemas.
 - The helper keeps the state of running operations in memory, so a helper restart ends them; the server must mark such runs as failed.
-- The exact list of operations and the argument rules per operation are written in the helper's spec when it is built.
+- The exact list of operations and the argument rules per operation are in the [helper spec](../helper-spec.md).

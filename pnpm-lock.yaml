@@ -195,6 +195,22 @@ importers:
         version: 5.1.1(@types/node@24.19.2)(jsdom@31.0.1)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   apps/helper:
+    dependencies:
+      '@notlost/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@notlost/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@notlost/host':
+        specifier: workspace:*
+        version: link:../../packages/host
+      pino:
+        specifier: 10.4.0
+        version: 10.4.0
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@notlost/tsconfig':
         specifier: workspace:*
@@ -224,6 +240,12 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@notlost/helper':
+        specifier: workspace:*
+        version: link:../helper
+      '@notlost/host':
+        specifier: workspace:*
+        version: link:../../packages/host
       '@notlost/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig

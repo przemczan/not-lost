@@ -1,0 +1,244 @@
+import { z } from "zod";
+import { fileEntrySchema, fileHeaderSchema, fileRangeRequestSchema } from "./files.ts";
+import {
+  busIdSchema,
+  datasetNameSchema,
+  fileViewSchema,
+  newSnapshotNameSchema,
+  notlostSnapshotNameSchema,
+  poolGuidSchema,
+  poolNameSchema,
+  relativePathSchema,
+  snapshotLabelSchema,
+  snapshotNameSchema,
+  uuidSchema,
+} from "./names.ts";
+import { rsyncRunResultSchema, rsyncRunSummarySchema } from "./rsync.ts";
+
+export const HELPER_PROTOCOL_VERSION = 1;
+export const MAX_RSYNC_EXCLUDES = 100;
+export const MAX_EXCLUDE_LENGTH = 1024;
+export const MAX_DESTROY_NAMES = 500;
+export const MAX_SECRET_PLAINTEXT_BYTES = 1024;
+
+/**
+ * - `unary`: one `result` line.
+ * - `run`: a `run` line, `event` lines, then an `end` line with the result; owned by the helper.
+ * - `entries`: `entries` lines, then an `end` line.
+ * - `file`: a `file` line, then raw bytes.
+ */
+export type HelperOperationKind = "unary" | "run" | "entries" | "file";
+
+interface OperationDefinition {
+  readonly kind: HelperOperationKind;
+  /** Changes host state, so it takes a per-target lock and is audited by the caller. */
+  readonly mutating: boolean;
+  readonly arguments: z.ZodType;
+  /** `unary`: the result line. `run`: the final result. `entries`: one entry. `file`: the file line. */
+  readonly result: z.ZodType;
+}
+
+function operation<Arguments extends z.ZodType, Result extends z.ZodType, Kind extends HelperOperationKind>(
+  kind: Kind,
+  mutating: boolean,
+  args: Arguments,
+  result: Result,
+): { readonly kind: Kind; readonly mutating: boolean; readonly arguments: Arguments; readonly result: Result } {
+  return { kind, mutating, arguments: args, result };
+}
+
+const noArguments = z.strictObject({});
+const nothing = z.strictObject({});
+const pool = z.strictObject({ pool: poolNameSchema });
+const poolAndSnapshot = z.strictObject({ pool: poolNameSchema, name: notlostSnapshotNameSchema });
+const busId = z.strictObject({ busId: busIdSchema });
+const guid = z.strictObject({ guid: poolGuidSchema });
+const mountId = z.strictObject({ mountId: uuidSchema });
+const fileTarget = { pool: poolNameSchema, view: fileViewSchema, path: relativePathSchema };
+
+const usbDeviceSchema = z.strictObject({
+  busId: z.string(),
+  vendor: z.string(),
+  product: z.string(),
+  serial: z.string(),
+  bound: z.boolean(),
+  fingerprint: z.string(),
+});
+
+const importablePoolSchema = z.strictObject({
+  name: z.string(),
+  guid: z.string(),
+  state: z.string(),
+  heldElsewhere: z.boolean(),
+});
+
+const importedPoolSchema = z.strictObject({
+  name: z.string(),
+  guid: z.string(),
+  sizeBytes: z.number(),
+  allocatedBytes: z.number(),
+  freeBytes: z.number(),
+  health: z.string(),
+});
+
+const datasetSchema = z.strictObject({
+  name: z.string(),
+  mounted: z.boolean(),
+  mountpoint: z.string().nullable(),
+  canMount: z.enum(["on", "off", "noauto"]),
+  encrypted: z.boolean(),
+});
+
+const snapshotSchema = z.strictObject({
+  fullName: z.string(),
+  dataset: z.string(),
+  name: z.string(),
+  createdAtEpochSeconds: z.number(),
+  usedBytes: z.number(),
+  referencedBytes: z.number(),
+  holdCount: z.number(),
+  label: z.string().nullable(),
+});
+
+const snapshotHoldSchema = z.strictObject({
+  snapshot: z.string(),
+  tag: z.string(),
+  createdAt: z.string(),
+});
+
+const destroyResultSchema = z.strictObject({
+  name: z.string(),
+  ok: z.boolean(),
+  message: z.string().nullable(),
+  reason: z.enum(["busy", "dependent-clones", "exists", "held", "no-such-hold", "not-found", "in-use-elsewhere", "unknown"]).nullable(),
+  candidates: z.array(z.string()),
+  reclaimBytes: z.number(),
+});
+
+const rsyncExcludeSchema = z
+  .string()
+  .max(MAX_EXCLUDE_LENGTH)
+  .refine((pattern) => !/[\0\n]/.test(pattern), { message: "Must not contain NUL or a newline" });
+
+/** Every v1 operation, the helper's whole allow-list. The rules behind each are in docs/platform/helper-spec.md. */
+export const helperOperations = {
+  "helper.status": operation(
+    "unary",
+    false,
+    noArguments,
+    z.strictObject({
+      version: z.string(),
+      protocol: z.literal(HELPER_PROTOCOL_VERSION),
+      keyPresent: z.boolean(),
+      runs: z.number().int().nonnegative(),
+    }),
+  ),
+
+  "usb.list": operation("unary", false, noArguments, z.strictObject({ devices: z.array(usbDeviceSchema) })),
+  "usb.status": operation("unary", false, busId, z.strictObject({ status: z.enum(["bound", "unbound", "absent"]) })),
+  "usb.bind": operation("unary", true, busId, nothing),
+  "usb.unbind": operation("unary", true, busId, nothing),
+
+  "zpool.listImportable": operation("unary", false, noArguments, z.strictObject({ pools: z.array(importablePoolSchema) })),
+  "zpool.listImported": operation("unary", false, noArguments, z.strictObject({ pools: z.array(importedPoolSchema) })),
+  "zfs.version": operation(
+    "unary",
+    false,
+    noArguments,
+    z.strictObject({ major: z.number(), minor: z.number(), patch: z.number(), raw: z.string() }),
+  ),
+  "zpool.import": operation("unary", true, guid, nothing),
+  "zpool.importForce": operation("unary", true, guid, nothing),
+  "zpool.export": operation("unary", true, pool, nothing),
+
+  "zfs.listDatasets": operation("unary", false, pool, z.strictObject({ datasets: z.array(datasetSchema) })),
+  "zfs.listSnapshots": operation("unary", false, pool, z.strictObject({ snapshots: z.array(snapshotSchema) })),
+  "zfs.listHolds": operation(
+    "unary",
+    false,
+    z.strictObject({ pool: poolNameSchema, name: snapshotNameSchema }),
+    z.strictObject({ holds: z.array(snapshotHoldSchema) }),
+  ),
+  "zfs.mount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
+  "zfs.unmount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
+  "zfs.snapshot": operation(
+    "unary",
+    true,
+    z.strictObject({ pool: poolNameSchema, name: newSnapshotNameSchema, label: snapshotLabelSchema.optional() }),
+    nothing,
+  ),
+  "zfs.hold": operation("unary", true, poolAndSnapshot, nothing),
+  "zfs.release": operation("unary", true, poolAndSnapshot, nothing),
+  "zfs.destroySnapshots": operation(
+    "unary",
+    true,
+    z.strictObject({
+      pool: poolNameSchema,
+      names: z.array(notlostSnapshotNameSchema).min(1).max(MAX_DESTROY_NAMES),
+      dryRun: z.boolean(),
+    }),
+    z.strictObject({ results: z.array(destroyResultSchema) }),
+  ),
+
+  "smb.mount": operation(
+    "unary",
+    true,
+    z.strictObject({ shareId: uuidSchema, mountId: uuidSchema }),
+    z.strictObject({ mountPoint: z.string() }),
+  ),
+  "smb.unmount": operation("unary", true, mountId, nothing),
+  "smb.isMounted": operation("unary", false, mountId, z.strictObject({ mounted: z.boolean() })),
+
+  "rsync.start": operation(
+    "run",
+    true,
+    z.strictObject({
+      mountId: uuidSchema,
+      sourceSubpath: relativePathSchema,
+      pool: poolNameSchema,
+      destinationPath: relativePathSchema,
+      mirror: z.boolean(),
+      excludes: z.array(rsyncExcludeSchema).max(MAX_RSYNC_EXCLUDES),
+      dryRun: z.boolean(),
+    }),
+    rsyncRunResultSchema,
+  ),
+  "rsync.attach": operation(
+    "run",
+    false,
+    z.strictObject({ handle: z.uuid(), afterSeq: z.number().int().nonnegative().optional() }),
+    rsyncRunResultSchema,
+  ),
+  "rsync.cancel": operation("unary", true, z.strictObject({ handle: z.uuid() }), nothing),
+  "rsync.list": operation("unary", false, noArguments, z.strictObject({ runs: z.array(rsyncRunSummarySchema) })),
+
+  "files.list": operation("entries", false, z.strictObject(fileTarget), fileEntrySchema),
+  "files.stat": operation("unary", false, z.strictObject(fileTarget), z.strictObject({ entry: fileEntrySchema })),
+  "files.read": operation("file", false, z.strictObject({ ...fileTarget, range: fileRangeRequestSchema.optional() }), fileHeaderSchema),
+
+  "secrets.encrypt": operation(
+    "unary",
+    false,
+    z.strictObject({
+      shareId: uuidSchema,
+      address: z.string().min(1).max(1024),
+      username: z.string().max(256),
+      plaintext: z.string().min(1),
+    }),
+    z.strictObject({ ciphertext: z.string() }),
+  ),
+} as const satisfies Record<string, OperationDefinition>;
+
+export type HelperOperations = typeof helperOperations;
+export type HelperOperationName = keyof HelperOperations;
+
+export type HelperOperationsOfKind<Kind extends HelperOperationKind> = {
+  [Name in HelperOperationName]: HelperOperations[Name]["kind"] extends Kind ? Name : never;
+}[HelperOperationName];
+
+export type HelperArguments<Name extends HelperOperationName> = z.input<HelperOperations[Name]["arguments"]>;
+export type HelperResult<Name extends HelperOperationName> = z.output<HelperOperations[Name]["result"]>;
+
+export function isHelperOperation(name: string): name is HelperOperationName {
+  return Object.hasOwn(helperOperations, name);
+}

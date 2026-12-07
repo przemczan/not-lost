@@ -22,6 +22,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@notlost/helper": "workspace:*",
+    "@notlost/host": "workspace:*",
     "@notlost/tsconfig": "workspace:*",
     "@notlost/web": "workspace:*"
   }

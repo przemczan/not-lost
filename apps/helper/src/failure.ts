@@ -1,0 +1,59 @@
+import {
+  CommandCancelled,
+  CommandFailed,
+  CommandNotFound,
+  CommandTimedOut,
+  PoolInUseElsewhere,
+  SmbOperationFailed,
+  UsbDeviceAbsent,
+  UsbStateNotReached,
+  ZfsOperationFailed,
+} from "@notlost/host";
+import { SecretDecryptionError, SecretKeyUnavailableError } from "@notlost/core";
+import type { HelperErrorCode } from "@notlost/contracts";
+import { ZodError } from "zod";
+
+/** An error the helper answers with an `error` line. Its message is safe to send: never a secret. */
+export class HelperFailure extends Error {
+  override name = "HelperFailure";
+  readonly code: HelperErrorCode;
+
+  constructor(code: HelperErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+  }
+}
+
+export const invalidArguments = (message: string): HelperFailure => new HelperFailure("InvalidArguments", message);
+export const notFound = (message: string): HelperFailure => new HelperFailure("NotFound", message);
+export const notAllowed = (message: string): HelperFailure => new HelperFailure("NotAllowed", message);
+export const busy = (message: string): HelperFailure => new HelperFailure("Busy", message);
+
+const ZFS_REASON_CODES: Partial<Record<ZfsOperationFailed["reason"], HelperErrorCode>> = {
+  busy: "Busy",
+  "not-found": "NotFound",
+};
+
+/**
+ * Maps whatever a handler threw onto a protocol error. Host errors keep their message (it never holds a
+ * secret, see the host README); anything unexpected becomes `Internal` without its text.
+ */
+export function toHelperFailure(error: unknown): HelperFailure {
+  if (error instanceof HelperFailure) return error;
+  if (error instanceof ZodError) return invalidArguments("The arguments are not valid.");
+  if (error instanceof PoolInUseElsewhere) return new HelperFailure("PoolInUseElsewhere", error.message);
+  if (error instanceof ZfsOperationFailed) return new HelperFailure(ZFS_REASON_CODES[error.reason] ?? "CommandFailed", error.message);
+  if (error instanceof UsbDeviceAbsent) return notFound(error.message);
+  if (error instanceof UsbStateNotReached) return new HelperFailure("CommandFailed", error.message);
+  if (error instanceof SmbOperationFailed) {
+    const code: HelperErrorCode =
+      error.reason === "not-mounted" ? "NotFound" : error.reason === "already-mounted" ? "Busy" : "CommandFailed";
+    return new HelperFailure(code, error.message);
+  }
+  if (error instanceof CommandTimedOut) return new HelperFailure("TimedOut", error.message);
+  if (error instanceof CommandCancelled) return new HelperFailure("Cancelled", error.message);
+  if (error instanceof CommandFailed || error instanceof CommandNotFound) return new HelperFailure("CommandFailed", error.message);
+  if (error instanceof SecretKeyUnavailableError) return new HelperFailure("SecretKeyUnavailable", "The secrets key is not available.");
+  if (error instanceof SecretDecryptionError) return new HelperFailure("SecretKeyUnavailable", "The stored secret cannot be decrypted.");
+  return new HelperFailure("Internal", "The helper failed unexpectedly.");
+}

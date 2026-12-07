@@ -44,3 +44,33 @@ export const auditEntries = sqliteTable(
   },
   (table) => [index("audit_entries_at_index").on(table.at), index("audit_entries_disk_at_index").on(table.diskId, table.at)],
 );
+
+/**
+ * What the helper needs to recognise a disk it may touch: identity only. The Disks Task adds the rest.
+ * The USB columns are the device's fingerprint parts (devices 0001); the pool columns are filled once it is imported.
+ */
+export const disks = sqliteTable("disks", {
+  id: text("id").primaryKey(),
+  label: text("label").notNull(),
+  usbVendor: text("usb_vendor").notNull(),
+  usbProduct: text("usb_product").notNull(),
+  usbSerial: text("usb_serial").notNull(),
+  usbPort: text("usb_port").notNull(),
+  poolName: text("pool_name"),
+  poolGuid: text("pool_guid"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/**
+ * An SMB share. `address` is the UNC path `//server/share`. The password is stored as a secret blob bound to
+ * `id`, `address` and `username` (see docs/platform/helper-spec.md), so changing either needs the password again.
+ */
+export const smbShares = sqliteTable("smb_shares", {
+  id: text("id").primaryKey(),
+  address: text("address").notNull(),
+  username: text("username").notNull(),
+  encryptedPassword: text("encrypted_password").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
