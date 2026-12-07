@@ -24,6 +24,7 @@ export interface RunEnding {
   readonly bytesCopied?: number | null;
   readonly filesDeleted?: number | null;
   readonly snapshotName?: string | null;
+  readonly snapshotDataset?: string | null;
 }
 
 function endLine(ending: RunEnding): ServerLine {
@@ -95,6 +96,7 @@ export class RunStore {
       warningCode: ending.warning?.code ?? null,
       warningMessage: ending.warning?.message ?? null,
       snapshotName: ending.snapshotName ?? null,
+      snapshotDataset: ending.snapshotDataset ?? null,
       progressBytes: null,
       progressPercent: null,
       progressRate: null,

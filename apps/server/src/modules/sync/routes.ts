@@ -111,6 +111,7 @@ function summaryOf(run: RunDetail): RunSummary {
     settings: _settings,
     exitCode: _exitCode,
     snapshotName: _snapshotName,
+    snapshotDataset: _snapshotDataset,
     logSeq: _logSeq,
     logTrimmed: _logTrimmed,
     logRemovedAt: _logRemovedAt,

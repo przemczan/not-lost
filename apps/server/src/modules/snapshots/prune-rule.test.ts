@@ -1,6 +1,6 @@
 import type { RetentionPolicy, SnapshotKind } from "@notlost/contracts";
 import { describe, expect, it } from "vitest";
-import { isoWeekStart, selectPrune, type PruneCandidate } from "./prune-rule.ts";
+import { isoWeekStart, selectPrune, utcYearStart, type PruneCandidate } from "./prune-rule.ts";
 
 /** A snapshot named by its creation time, so expectations read as dates. */
 const snap = (iso: string, kind: SnapshotKind = "automatic", held = false, name = iso): PruneCandidate => ({
@@ -10,7 +10,7 @@ const snap = (iso: string, kind: SnapshotKind = "automatic", held = false, name 
   held,
 });
 
-const policy = (days: number, weeks: number, months: number): RetentionPolicy => ({ days, weeks, months });
+const policy = (days: number, weeks: number, months: number, years = 0): RetentionPolicy => ({ days, weeks, months, years });
 const none: ReadonlySet<string> = new Set();
 
 function run(isos: string[], p: RetentionPolicy, now: string) {
@@ -126,6 +126,42 @@ describe("month boundaries", () => {
     },
   ])("$title", ({ now, policy: p, snaps, keep, destroy }) => {
     expect(run(snaps, p, now)).toEqual({ keep, destroy, skippedViewed: [] });
+  });
+});
+
+describe("year boundaries", () => {
+  it.each([
+    {
+      title: "Dec 31 23:59:59Z and Jan 1 00:00:00Z are different years; year 1 is the current one",
+      now: "2027-03-10T12:00:00Z",
+      policy: policy(0, 0, 0, 2),
+      snaps: ["2026-12-31T23:59:59Z", "2027-01-01T00:00:00Z", "2026-06-01T00:00:00Z", "2025-12-31T23:59:59Z"],
+      keep: ["2027-01-01T00:00:00Z", "2026-12-31T23:59:59Z"],
+      destroy: ["2025-12-31T23:59:59Z", "2026-06-01T00:00:00Z"],
+    },
+    {
+      title: "a year with no snapshot still counts, and older years go",
+      now: "2027-03-10T12:00:00Z",
+      policy: policy(0, 0, 0, 3),
+      snaps: ["2027-02-01T00:00:00Z", "2025-05-01T00:00:00Z", "2024-12-31T00:00:00Z"],
+      keep: ["2027-02-01T00:00:00Z", "2025-05-01T00:00:00Z"],
+      destroy: ["2024-12-31T00:00:00Z"],
+    },
+    {
+      title: "years add to the other counts",
+      now: "2027-03-10T12:00:00Z",
+      policy: policy(1, 0, 0, 2),
+      snaps: ["2027-03-10T08:00:00Z", "2027-03-09T08:00:00Z", "2026-11-01T00:00:00Z", "2026-03-01T00:00:00Z"],
+      keep: ["2027-03-10T08:00:00Z", "2026-11-01T00:00:00Z"],
+      destroy: ["2026-03-01T00:00:00Z", "2027-03-09T08:00:00Z"],
+    },
+  ])("$title", ({ now, policy: p, snaps, keep, destroy }) => {
+    expect(run(snaps, p, now)).toEqual({ keep, destroy, skippedViewed: [] });
+  });
+
+  it("utcYearStart is Jan 1 00:00Z", () => {
+    expect(utcYearStart(Date.parse("2026-12-31T23:59:59Z"))).toBe(Date.parse("2026-01-01T00:00:00Z"));
+    expect(utcYearStart(Date.parse("2027-01-01T00:00:00Z"))).toBe(Date.parse("2027-01-01T00:00:00Z"));
   });
 });
 

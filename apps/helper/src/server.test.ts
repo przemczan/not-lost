@@ -339,7 +339,7 @@ describe("streams", () => {
         }),
       },
     );
-    const reply = await request(socketPath, "files.list", { pool: "tank", view: "live", path: "" });
+    const reply = await request(socketPath, "files.list", { dataset: "tank", view: "live", path: "" });
     expect(reply.map((line) => line["type"])).toEqual(["entries", "entries", "end"]);
     expect(reply[2]).toEqual({ type: "end", truncated: true, notInSnapshot: false });
   });
@@ -357,7 +357,7 @@ describe("streams", () => {
     );
     const reply = await rawRequest(
       socketPath,
-      `${JSON.stringify({ operation: "files.read", arguments: { pool: "tank", view: "live", path: "f" } })}\n`,
+      `${JSON.stringify({ operation: "files.read", arguments: { dataset: "tank", view: "live", path: "f" } })}\n`,
     );
     const newline = reply.indexOf(10);
     expect(JSON.parse(reply.subarray(0, newline).toString())).toEqual({
@@ -374,7 +374,7 @@ describe("streams", () => {
     const { socketPath } = await start({}, { "files.read": async () => ({ header: { size: 10, range: { start: 0, length: 10 } }, body }) });
     const socket = connect(socketPath);
     socket.on("error", () => undefined);
-    socket.write(`${JSON.stringify({ operation: "files.read", arguments: { pool: "tank", view: "live", path: "f" } })}\n`);
+    socket.write(`${JSON.stringify({ operation: "files.read", arguments: { dataset: "tank", view: "live", path: "f" } })}\n`);
     await new Promise((resolve) => socket.once("data", resolve));
     socket.destroy();
     await vi.waitFor(() => expect(body.destroyed).toBe(true));

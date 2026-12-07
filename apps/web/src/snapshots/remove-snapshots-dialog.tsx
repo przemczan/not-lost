@@ -1,70 +1,107 @@
 import type { ActionResult, SnapshotSummary } from "@notlost/contracts";
-import { Alert, Button, Dialog, Icon } from "@notlost/design-system";
+import { Alert, Button, Checkbox, Dialog, Icon } from "@notlost/design-system";
 import { useEffect, useState } from "react";
 import { errorMessage, formatSize } from "../disks/index.ts";
-import { refusalText, snapshotCount, snapshotTitle } from "./snapshot-labels.ts";
+import { formatTime } from "../ui/index.ts";
+import { BreakableName } from "./breakable-name.tsx";
+import { datasetCount, datasetPath, kindLabels, listOfNames, refusalText, snapshotCount, targetName } from "./snapshot-labels.ts";
 import { usePreviewRemoval, useRemoveSnapshots } from "./snapshot-queries.ts";
 
 export interface RemoveSnapshotsDialogProps {
   diskId: string;
+  /** The scope's dataset; null for the whole disk, where a name goes from every dataset that holds it. */
+  dataset: string | null;
   /** The selected snapshots, by name. */
   names: string[];
-  /** The listed snapshots, to show their labels. */
+  /** The listed snapshots, to show their kind, time and datasets. */
   snapshots: readonly SnapshotSummary[];
   /** Called with the names that are gone, once every removal succeeded or the dialog closes after one. */
   onRemoved: (names: string[]) => void;
   onClose: () => void;
 }
 
-/** One line per snapshot: its label (or name) and, under a label, its mono name. */
-function SnapshotLine({ name, snapshots, detail }: { name: string; snapshots: readonly SnapshotSummary[]; detail?: string }) {
-  const snapshot = snapshots.find((item) => item.name === name);
-  const title = snapshot === undefined ? name : snapshotTitle(snapshot);
+/** The names whose every `dataset@name` went. */
+function removedNames(results: readonly ActionResult[]): string[] {
+  const names = [...new Set(results.map((result) => result.name))];
+  return names.filter((name) => results.every((result) => result.name !== name || result.ok));
+}
+
+/** One line per `dataset@name`: its full mono name, then its kind and time, or why it can't go. */
+function TargetLine({
+  target,
+  snapshots,
+  detail,
+  size,
+}: {
+  readonly target: { readonly dataset: string; readonly name: string };
+  readonly snapshots: readonly SnapshotSummary[];
+  readonly detail?: string;
+  readonly size?: number;
+}) {
+  const snapshot = snapshots.find((item) => item.name === target.name);
+  const about = snapshot === undefined ? null : `${kindLabels[snapshot.kind]} · ${formatTime(snapshot.createdAt)}`;
   return (
-    <li className="flex flex-col">
-      <span className="type-body text-fg-1">{title}</span>
-      {title !== name && <span className="type-caption font-mono text-fg-3">{name}</span>}
-      {detail !== undefined && <span className="type-body-sm text-fg-2">{detail}</span>}
+    <li className="flex items-start justify-between gap-3">
+      <span className="flex min-w-0 flex-col">
+        <span className="type-body font-mono wrap-break-word text-fg-1">
+          <BreakableName text={targetName(target)} />
+        </span>
+        {about !== null && <span className="type-caption text-fg-3">{about}</span>}
+        {detail !== undefined && <span className="type-body-sm text-fg-2">{detail}</span>}
+      </span>
+      {size !== undefined && <span className="type-caption whitespace-nowrap text-fg-3">{formatSize(size)}</span>}
     </li>
   );
 }
 
 /**
- * Remove snapshots: the dry run on open lists what would go, what is refused and why, and the real space freed;
- * "Remove snapshots" then removes the removable ones. Failures show per snapshot with ZFS's message.
+ * Remove snapshots: the dry run on open lists each `dataset@name` that would go, what is refused and why, and the real
+ * space freed; "Remove snapshots" then removes the removable ones. Other snapshots in the selection are named, and the
+ * removal waits for a tick that sends `confirmOther` (snapshots 0005). Failures show per target with ZFS's message.
  */
-export function RemoveSnapshotsDialog({ diskId, names: selected, snapshots, onRemoved, onClose }: RemoveSnapshotsDialogProps) {
+export function RemoveSnapshotsDialog({ diskId, dataset, names: selected, snapshots, onRemoved, onClose }: RemoveSnapshotsDialogProps) {
   const [names, setNames] = useState(selected);
+  const [othersConfirmed, setOthersConfirmed] = useState(false);
   const preview = usePreviewRemoval(diskId);
   const remove = useRemoveSnapshots(diskId);
   const [results, setResults] = useState<ActionResult[] | null>(null);
   const check = preview.mutate;
+  const scope = dataset === null ? {} : { dataset };
 
-  useEffect(() => check(names), [check, names]);
+  useEffect(() => check({ ...(dataset === null ? {} : { dataset }), names }), [check, dataset, names]);
 
   const plan = preview.data;
-  const removable = plan?.removable.map((item) => item.name) ?? [];
+  const removable = [...new Set(plan?.removable.map((item) => item.name) ?? [])];
+  const others = plan?.others.filter((name) => removable.includes(name)) ?? [];
   const failed = results?.filter((result) => !result.ok) ?? [];
-  const removed = results?.filter((result) => result.ok).map((result) => result.name) ?? [];
+  const removed = results === null ? [] : removedNames(results);
+  const where =
+    dataset === null
+      ? datasetCount(new Set(snapshots.filter((snapshot) => names.includes(snapshot.name)).flatMap((snapshot) => snapshot.datasets)).size)
+      : datasetPath(dataset);
 
   const close = () => {
     if (removed.length > 0) onRemoved(removed);
     onClose();
   };
   const confirm = () =>
-    remove.mutate(removable, {
-      onSuccess: ({ results: answered }) => {
-        if (answered.every((result) => result.ok)) {
-          onRemoved(answered.map((result) => result.name));
-          onClose();
-        } else setResults(answered);
+    remove.mutate(
+      { ...scope, names: removable, ...(others.length > 0 ? { confirmOther: true } : {}) },
+      {
+        onSuccess: ({ results: answered }) => {
+          if (answered.every((result) => result.ok)) {
+            onRemoved(removedNames(answered));
+            onClose();
+          } else setResults(answered);
+        },
       },
-    });
+    );
   const tryAgain = () => {
     if (removed.length > 0) onRemoved(removed);
     setResults(null);
+    setOthersConfirmed(false);
     remove.reset();
-    setNames(failed.map((result) => result.name));
+    setNames([...new Set(failed.map((result) => result.name))]);
   };
 
   if (results !== null) {
@@ -86,7 +123,12 @@ export function RemoveSnapshotsDialog({ diskId, names: selected, snapshots, onRe
           <Alert tone="danger" title={`Couldn't remove ${snapshotCount(failed.length)}`}>
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {failed.map((result) => (
-                <SnapshotLine key={result.name} name={result.name} snapshots={snapshots} detail={result.message ?? "ZFS gave no reason."} />
+                <TargetLine
+                  key={targetName(result)}
+                  target={result}
+                  snapshots={snapshots}
+                  detail={result.message ?? "ZFS gave no reason."}
+                />
               ))}
             </ul>
           </Alert>
@@ -103,16 +145,21 @@ export function RemoveSnapshotsDialog({ diskId, names: selected, snapshots, onRe
   return (
     <Dialog
       tone="danger"
-      title="Remove snapshots?"
+      title={`Remove ${snapshotCount(names.length)} from ${where}?`}
       description="Removed snapshots can't be brought back. This action is recorded in the audit log."
       onClose={onClose}
-      width={560}
+      width={600}
       actions={
         <>
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="danger" disabled={removable.length === 0} loading={remove.isPending} onClick={confirm}>
+          <Button
+            variant="danger"
+            disabled={removable.length === 0 || (others.length > 0 && !othersConfirmed)}
+            loading={remove.isPending}
+            onClick={confirm}
+          >
             Remove snapshots
           </Button>
         </>
@@ -130,7 +177,7 @@ export function RemoveSnapshotsDialog({ diskId, names: selected, snapshots, onRe
             tone="danger"
             title="Couldn't check what would be removed"
             action={
-              <Button variant="secondary" size="sm" onClick={() => check(names)}>
+              <Button variant="secondary" size="sm" onClick={() => check({ ...scope, names })}>
                 Try again
               </Button>
             }
@@ -145,7 +192,7 @@ export function RemoveSnapshotsDialog({ diskId, names: selected, snapshots, onRe
                 <h3 className="m-0 type-label text-fg-1">{`Removes ${snapshotCount(plan.removable.length)}`}</h3>
                 <ul className="m-0 flex list-none flex-col gap-2 p-0">
                   {plan.removable.map((item) => (
-                    <SnapshotLine key={item.name} name={item.name} snapshots={snapshots} />
+                    <TargetLine key={targetName(item)} target={item} snapshots={snapshots} size={item.reclaimBytes} />
                   ))}
                 </ul>
                 <p className="m-0 type-body text-fg-1">Space freed: {formatSize(plan.totalReclaimBytes)}</p>
@@ -154,12 +201,39 @@ export function RemoveSnapshotsDialog({ diskId, names: selected, snapshots, onRe
             {plan.refused.length > 0 && (
               <section aria-label="Snapshots that can't be removed" className="flex flex-col gap-2">
                 <h3 className="m-0 type-label text-fg-1">{`Can't remove ${snapshotCount(plan.refused.length)}`}</h3>
+                {dataset === null && (
+                  <p className="m-0 type-body-sm text-fg-2">
+                    On the whole disk a name goes from all its datasets or none. Remove it dataset by dataset.
+                  </p>
+                )}
                 <ul className="m-0 flex list-none flex-col gap-2 p-0">
                   {plan.refused.map((item) => (
-                    <SnapshotLine key={item.name} name={item.name} snapshots={snapshots} detail={refusalText(item.reason, item.message)} />
+                    <TargetLine
+                      key={targetName(item)}
+                      target={item}
+                      snapshots={snapshots}
+                      detail={refusalText(item.reason, item.message)}
+                    />
                   ))}
                 </ul>
               </section>
+            )}
+            {others.length > 0 && (
+              <>
+                <Alert
+                  tone="warning"
+                  title={others.length === 1 ? "1 of them was not made by NotLost" : `${others.length} of them were not made by NotLost`}
+                >
+                  <span className="font-mono">{listOfNames(others)}</span> {others.length === 1 ? "was" : "were"} made by another tool, such
+                  as sanoid, which may rely on {others.length === 1 ? "it" : "them"}.
+                </Alert>
+                <Checkbox
+                  label="Remove snapshots NotLost didn't make"
+                  description={`Needed to remove the ${others.length === 1 ? "Other snapshot" : `${others.length} Other snapshots`} above.`}
+                  checked={othersConfirmed}
+                  onChange={setOthersConfirmed}
+                />
+              </>
             )}
           </>
         )}

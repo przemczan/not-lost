@@ -1,8 +1,8 @@
-import type { ImportablePool } from "@notlost/host";
-import { NOTLOST_SNAPSHOT_PREFIX } from "@notlost/contracts";
+import type { DatasetSnapshot, ImportablePool } from "@notlost/host";
 import type { HelperContext } from "../context.ts";
-import { busy, notAllowed, notFound } from "../failure.ts";
+import { busy, invalidArguments, notAllowed, notFound } from "../failure.ts";
 import { poolLockKey } from "../locks.ts";
+import { poolOfDataset } from "../targets.ts";
 import type { Handlers } from "../types.ts";
 
 type ZfsOperationName =
@@ -22,10 +22,7 @@ type ZfsOperationName =
   | "zfs.release"
   | "zfs.destroySnapshots";
 
-// Defence in depth: the contract schema already requires the prefix.
-function requireOwnedSnapshotName(name: string): void {
-  if (!name.startsWith(NOTLOST_SNAPSHOT_PREFIX)) throw notAllowed(`Snapshot ${name} is not one NotLost made.`);
-}
+const snapshotKey = ({ dataset, name }: DatasetSnapshot) => `${dataset}@${name}`;
 
 export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> {
   const { ports, guard, locks, poolUse } = context;
@@ -39,32 +36,29 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
     return pool;
   }
 
-  async function requireSnapshot(pool: string, name: string): Promise<void> {
-    if (!(await zfs.listSnapshots(pool)).some((snapshot) => snapshot.name === name)) {
-      throw notFound(`Snapshot ${pool}@${name} does not exist.`);
-    }
+  /** The snapshot exists on that exact dataset, not only somewhere on its pool. */
+  async function requireSnapshot(pool: string, target: DatasetSnapshot): Promise<void> {
+    const key = snapshotKey(target);
+    if (!(await zfs.listSnapshots(pool)).some((snapshot) => snapshot.fullName === key)) throw notFound(`Snapshot ${key} does not exist.`);
   }
 
-  async function mountOrUnmount(dataset: string, mounting: boolean): Promise<Record<string, never>> {
-    const poolName = dataset.split("/", 1)[0] ?? dataset;
-    const pool = await guard.knownImportedPool(poolName);
-    if (!(await zfs.listDatasets(poolName)).some((candidate) => candidate.name === dataset)) {
-      throw notFound(`Dataset ${dataset} does not exist.`);
-    }
+  async function mountOrUnmount(name: string, mounting: boolean): Promise<Record<string, never>> {
+    const { pool } = await guard.knownDataset(name);
     await locks.run(poolLockKey(pool.guid), async () => {
-      if (mounting) return zfs.mountDataset(dataset);
-      if (poolUse.isUsed(poolName)) throw busy(`Pool ${poolName} is in use.`);
-      return zfs.unmountDataset(dataset);
+      if (mounting) return zfs.mountDataset(name);
+      if (poolUse.isUsed(pool.name)) throw busy(`Pool ${pool.name} is in use.`);
+      return zfs.unmountDataset(name);
     });
     return {};
   }
 
-  // The hold tag is the port's own (`notlost`); no argument chooses it.
-  async function holdOrRelease(pool: string, name: string, holding: boolean): Promise<Record<string, never>> {
-    const found = await guard.knownImportedPool(pool);
-    requireOwnedSnapshotName(name);
-    await requireSnapshot(pool, name);
-    await locks.run(poolLockKey(found.guid), () => (holding ? zfs.hold(pool, name) : zfs.release(pool, name)));
+  // Any valid snapshot name, Other ones included: the server is the gate (snapshots 0005). The hold tag is the
+  // port's own (`notlost`) and the port never passes `-r`; no argument chooses either.
+  async function holdOrRelease(target: DatasetSnapshot, holding: boolean): Promise<Record<string, never>> {
+    const { pool } = await guard.knownDataset(target.dataset);
+    await requireSnapshot(pool.name, target);
+    const { dataset, name } = target;
+    await locks.run(poolLockKey(pool.guid), () => (holding ? zfs.hold(dataset, name) : zfs.release(dataset, name)));
     return {};
   }
 
@@ -103,35 +97,41 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
       await guard.knownImportedPool(pool);
       return { snapshots: await zfs.listSnapshots(pool) };
     },
-    "zfs.listHolds": async ({ pool, name }) => {
-      await guard.knownImportedPool(pool);
-      await requireSnapshot(pool, name);
-      return { holds: await zfs.listHolds(pool, name) };
+    "zfs.listHolds": async ({ dataset, name }) => {
+      const { pool } = await guard.knownDataset(dataset);
+      await requireSnapshot(pool.name, { dataset, name });
+      return { holds: await zfs.listHolds(dataset, name) };
     },
 
     "zfs.mount": ({ dataset }) => mountOrUnmount(dataset, true),
     "zfs.unmount": ({ dataset }) => mountOrUnmount(dataset, false),
 
-    // Allowed while a run uses the pool.
-    "zfs.snapshot": async ({ pool, name, label }) => {
-      const found = await guard.knownImportedPool(pool);
-      await locks.run(poolLockKey(found.guid), () => zfs.createSnapshot(pool, name, label === undefined ? undefined : { label }));
+    // Recursive below the dataset, a filesystem or a volume (both are listed); allowed while a run uses the pool.
+    "zfs.snapshot": async ({ dataset, name, label }) => {
+      const { pool } = await guard.knownDataset(dataset);
+      await locks.run(poolLockKey(pool.guid), () => zfs.createSnapshot(dataset, name, label === undefined ? undefined : { label }));
       return {};
     },
 
-    "zfs.hold": ({ pool, name }) => holdOrRelease(pool, name, true),
-    "zfs.release": ({ pool, name }) => holdOrRelease(pool, name, false),
+    "zfs.hold": (target) => holdOrRelease(target, true),
+    "zfs.release": (target) => holdOrRelease(target, false),
 
-    "zfs.destroySnapshots": async ({ pool, names, dryRun }) => {
-      const found = await guard.knownImportedPool(pool);
-      const unique = [...new Set(names)];
-      for (const name of unique) requireOwnedSnapshotName(name);
-      const existing = new Set((await zfs.listSnapshots(pool)).map((snapshot) => snapshot.name));
-      const missing = unique.find((name) => !existing.has(name));
-      if (missing !== undefined) throw notFound(`Snapshot ${pool}@${missing} does not exist.`);
-      const destroy = () => zfs.destroySnapshots(pool, unique, { dryRun });
+    "zfs.destroySnapshots": async ({ targets, dryRun }) => {
+      const unique = [...new Map(targets.map((target) => [snapshotKey(target), target])).values()];
+      const pools = new Set(unique.map((target) => poolOfDataset(target.dataset)));
+      if (pools.size > 1) throw invalidArguments("The targets are on more than one pool.");
+      const [first] = unique;
+      if (first === undefined) throw invalidArguments("No target to destroy.");
+      const { pool, datasets } = await guard.knownDataset(first.dataset);
+      const known = new Set(datasets.map((dataset) => dataset.name));
+      const unknown = unique.find((target) => !known.has(target.dataset));
+      if (unknown !== undefined) throw notFound(`Dataset ${unknown.dataset} does not exist.`);
+      const existing = new Set((await zfs.listSnapshots(pool.name)).map((snapshot) => snapshot.fullName));
+      const missing = unique.find((target) => !existing.has(snapshotKey(target)));
+      if (missing !== undefined) throw notFound(`Snapshot ${snapshotKey(missing)} does not exist.`);
+      const destroy = () => zfs.destroySnapshots(unique, { dryRun });
       // A dry run changes nothing, so it needs no lock.
-      const { results, totalReclaimBytes } = await (dryRun ? destroy() : locks.run(poolLockKey(found.guid), destroy));
+      const { results, totalReclaimBytes } = await (dryRun ? destroy() : locks.run(poolLockKey(pool.guid), destroy));
       return { results: results.map((result) => ({ ...result, candidates: [...result.candidates] })), totalReclaimBytes };
     },
   };

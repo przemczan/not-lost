@@ -12,14 +12,20 @@ import { classifyZfsFailure, zfsFailureMessage } from "../../src/real/parse/zfsE
 import { readFixture } from "../support/fixture.ts";
 
 describe("parseDatasets", () => {
-  it("reads mounted, mountpoint, canmount and encryption", () => {
+  it("reads type, mounted, mountpoint, canmount and encryption, and a volume's dashes", () => {
     expect(parseDatasets(readFixture("zfs/list-datasets.txt"))).toEqual([
-      { name: "tank", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false },
-      { name: "tank/archive", mounted: false, mountpoint: "/tank/archive", canMount: "noauto", encrypted: false },
-      { name: "tank/vault", mounted: true, mountpoint: "/tank/vault", canMount: "on", encrypted: true },
-      { name: "tank/legacy", mounted: false, mountpoint: null, canMount: "on", encrypted: false },
-      { name: "tank/container", mounted: false, mountpoint: null, canMount: "off", encrypted: false },
+      { name: "tank", type: "filesystem", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false },
+      { name: "tank/archive", type: "filesystem", mounted: false, mountpoint: "/tank/archive", canMount: "noauto", encrypted: false },
+      { name: "tank/vault", type: "filesystem", mounted: true, mountpoint: "/tank/vault", canMount: "on", encrypted: true },
+      { name: "tank/legacy", type: "filesystem", mounted: false, mountpoint: null, canMount: "on", encrypted: false },
+      { name: "tank/container", type: "filesystem", mounted: false, mountpoint: null, canMount: "off", encrypted: false },
+      { name: "tank/vm", type: "volume", mounted: false, mountpoint: null, canMount: null, encrypted: false },
     ]);
+  });
+
+  it("refuses an unknown type, and a filesystem without canmount", () => {
+    expect(() => parseDatasets("tank/s\tsnapshot\t-\t-\t-\toff\n")).toThrow(/Unknown dataset type/);
+    expect(() => parseDatasets("tank\tfilesystem\tyes\t/tank\t-\toff\n")).toThrow(/Unknown canmount/);
   });
 });
 
@@ -45,7 +51,7 @@ describe("parseSnapshots", () => {
 describe("parseDestroyPlan", () => {
   it("lists the candidates and the space freed", () => {
     expect(parseDestroyPlan(readFixture("zfs/destroy-nvp.txt"))).toEqual({
-      candidates: ["tank@notlost-auto-20260101T000000Z", "tank/data@notlost-auto-20260101T000000Z"],
+      candidates: ["tank/data@notlost-auto-20260101T000000Z"],
       reclaimBytes: 12288,
     });
   });
@@ -64,7 +70,6 @@ describe("parseDestroyReclaim", () => {
 describe("parseHolds", () => {
   it("shows a hold someone else made", () => {
     expect(parseHolds(readFixture("zfs/holds.txt")).map(({ snapshot, tag }) => [snapshot, tag])).toEqual([
-      ["tank@notlost-manual-20260102T000000Z", "notlost"],
       ["tank/data@notlost-manual-20260102T000000Z", "notlost"],
       ["tank/data@notlost-manual-20260102T000000Z", "someone-else"],
     ]);

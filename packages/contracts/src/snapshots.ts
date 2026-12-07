@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_DESTROY_NAMES } from "./helper/operations.ts";
-import { snapshotLabelSchema, snapshotNameSchema } from "./helper/names.ts";
+import { datasetNameSchema, snapshotLabelSchema, snapshotNameSchema } from "./helper/names.ts";
 
 /**
  * How a snapshot came to be, from its exact name (snapshots 0001): `notlost-auto-<UTC time>` is automatic,
@@ -19,76 +19,149 @@ export function snapshotKindOf(name: string): SnapshotKind {
 }
 
 /**
- * The holds on a snapshot (snapshots 0003): `protected` holds the `notlost` tag, maybe besides others;
- * `other-tag` is held only by tags NotLost doesn't own, so it can't release it.
+ * The holds on a snapshot (snapshots 0003, 0005): `protected` holds the `notlost` tag, maybe besides others;
+ * `partly-protected`, in the whole-disk scope only, when some of the datasets holding the name have it and some
+ * don't; `other-tag` is held only by tags NotLost doesn't own, so it can't release it.
  */
-export const snapshotProtectionSchema = z.enum(["none", "protected", "other-tag"]);
+export const snapshotProtectionSchema = z.enum(["none", "protected", "partly-protected", "other-tag"]);
 export type SnapshotProtection = z.infer<typeof snapshotProtectionSchema>;
 
-/** What the user may do with a row now. Other snapshots have none. */
+/** What the user may do with a row now. An Other snapshot's need `confirmOther` (snapshots 0005). */
 export const snapshotActionSchema = z.enum(["remove", "protect", "unprotect"]);
 export type SnapshotAction = z.infer<typeof snapshotActionSchema>;
 
-/** One snapshot of the pool: the same-named snapshots of its datasets, grouped (snapshots 0004). */
+/**
+ * One row of Disk › Snapshots (snapshots 0005): in the whole-disk scope, one name across the datasets that hold it;
+ * in a dataset scope, that dataset's own snapshot of that name.
+ */
 export const snapshotSummarySchema = z.strictObject({
   /** The part after `@`. */
   name: z.string(),
-  /** `notlost:label` of the pool root, or null. */
+  /** Full ZFS names of the datasets holding it, shallowest first; one in a dataset scope. */
+  datasets: z.array(z.string()).min(1),
+  /** `notlost:label` of the shallowest dataset holding it, or null. */
   label: z.string().nullable(),
   kind: snapshotKindSchema,
-  /** ISO UTC; the pool root's `creation`. */
+  /** ISO UTC; the earliest `creation` among its datasets. */
   createdAt: z.iso.datetime(),
   /** Summed over the datasets, as ZFS reports each; it changes when neighbouring snapshots go. */
   usedBytes: z.number(),
   /** Summed over the datasets. */
   referencedBytes: z.number(),
   protection: snapshotProtectionSchema,
-  /** Open in a Browse session; it can't be removed meanwhile. */
+  /** Open in a Browse session on any of its datasets; those can't be removed meanwhile. */
   beingViewed: z.boolean(),
   actions: z.array(snapshotActionSchema),
 });
 export type SnapshotSummary = z.infer<typeof snapshotSummarySchema>;
 
+/** The scope of a list or an action: one dataset by its full ZFS name, or null for the whole disk. */
+export const snapshotScopeSchema = z.strictObject({ dataset: z.string().nullable() });
+export type SnapshotScope = z.infer<typeof snapshotScopeSchema>;
+
 /** Newest first. */
-export const snapshotListSchema = z.strictObject({ snapshots: z.array(snapshotSummarySchema) });
+export const snapshotListSchema = z.strictObject({ scope: snapshotScopeSchema, snapshots: z.array(snapshotSummarySchema) });
 export type SnapshotList = z.infer<typeof snapshotListSchema>;
 
-/** Trimmed; empty means no label. At most 200 characters, no control characters. */
-export const createSnapshotBodySchema = z.strictObject({ label: z.string().trim().pipe(snapshotLabelSchema).optional() });
+/** `dataset=` (empty or absent) is the whole disk. */
+export const listSnapshotsQuerySchema = z.strictObject({
+  dataset: z.preprocess((value) => (value === "" ? undefined : value), datasetNameSchema.optional()),
+});
+export type ListSnapshotsQuery = z.infer<typeof listSnapshotsQuerySchema>;
+
+/** Where a dataset's effective policy comes from (snapshots 0005). */
+export const retentionSourceSchema = z.enum(["own", "parent", "disk"]);
+export type RetentionSource = z.infer<typeof retentionSourceSchema>;
+
+export const RETENTION_COUNT_MAX = 999;
+
+export const DEFAULT_RETENTION = { days: 7, weeks: 4, months: 6, years: 0 } as const;
+
+const retentionCount = z.number().int().min(0).max(RETENTION_COUNT_MAX);
+
+const retentionFields = { days: retentionCount, weeks: retentionCount, months: retentionCount, years: retentionCount };
+
+const keepsSomething = (policy: { days: number; weeks: number; months: number; years: number }) =>
+  policy.days > 0 || policy.weeks > 0 || policy.months > 0 || policy.years > 0;
+
+const keepsSomethingIssue = { message: "At least one count must be 1 or more.", path: ["days"] };
+
+/**
+ * How many UTC days, ISO weeks, calendar months and calendar years of automatic snapshots are kept
+ * (snapshots 0002, 0005).
+ */
+export const retentionPolicySchema = z.strictObject(retentionFields).refine(keepsSomething, keepsSomethingIssue);
+export type RetentionPolicy = z.infer<typeof retentionPolicySchema>;
+
+/** One dataset of the disk's pool, for the scope pickers (snapshots 0005, browse 0006). */
+export const datasetSummarySchema = z.strictObject({
+  /** The full ZFS name. */
+  name: z.string(),
+  /** The part below the pool, `""` for the root dataset. */
+  path: z.string(),
+  type: z.enum(["filesystem", "volume"]),
+  /** Null when unmounted, and for a volume. */
+  mountpoint: z.string().nullable(),
+  /** A mounted, unencrypted filesystem: it can be a browse scope. */
+  browsable: z.boolean(),
+  /** Its own snapshots, not those below it. */
+  snapshotCount: z.number().int().nonnegative(),
+  retention: z.strictObject({
+    source: retentionSourceSchema,
+    /** The full name of the dataset the policy comes from; null for the disk's. */
+    from: z.string().nullable(),
+    policy: retentionPolicySchema,
+  }),
+  /** The jobs whose last run targeted it. */
+  jobs: z.array(z.strictObject({ id: z.string(), name: z.string() })),
+});
+export type DatasetSummary = z.infer<typeof datasetSummarySchema>;
+
+/** In `zfs list` order: parents before children. */
+export const datasetListSchema = z.strictObject({ datasets: z.array(datasetSummarySchema) });
+export type DatasetList = z.infer<typeof datasetListSchema>;
+
+/** A manual snapshot of `dataset`, recursive below it. The label is trimmed; empty means none. */
+export const createSnapshotBodySchema = z.strictObject({
+  dataset: datasetNameSchema,
+  label: z.string().trim().pipe(snapshotLabelSchema).optional(),
+});
 export type CreateSnapshotBody = z.infer<typeof createSnapshotBodySchema>;
 
-/** The snapshots a request acts on, by the part after `@`. Duplicates count once. */
+/**
+ * The snapshots a request acts on, by the part after `@`, in a scope: without `dataset`, each name on every dataset
+ * that holds it; with it, on that dataset only. Duplicates count once. `confirmOther` must be true when any target
+ * is an Other snapshot (snapshots 0005).
+ */
 export const snapshotNamesBodySchema = z.strictObject({
+  dataset: datasetNameSchema.optional(),
   names: z.array(snapshotNameSchema).min(1).max(MAX_DESTROY_NAMES),
+  confirmOther: z.boolean().optional(),
 });
 export type SnapshotNamesBody = z.infer<typeof snapshotNamesBodySchema>;
 
 /**
- * Why a snapshot can't be removed (snapshots 0003). The first four are checked by the server before any `zfs`
- * call; `zfs-refused` is the dry run's own refusal, such as a clone, with ZFS's message.
+ * Why a `dataset@name` can't be removed (snapshots 0003, 0005). The first three are checked by the server before
+ * any `zfs` call; `zfs-refused` is the dry run's own refusal, such as a clone, with ZFS's message. In the whole-disk
+ * scope, one refused target refuses its name on every dataset: the others are refused with the same reason.
  */
-export const removalRefusalReasonSchema = z.enum(["not-found", "not-notlost", "protected", "being-viewed", "zfs-refused"]);
+export const removalRefusalReasonSchema = z.enum(["not-found", "protected", "being-viewed", "zfs-refused"]);
 export type RemovalRefusalReason = z.infer<typeof removalRefusalReasonSchema>;
 
 export const removalPreviewSchema = z.strictObject({
-  /** What a removal would destroy, in the order asked. */
-  removable: z.array(
-    z.strictObject({
-      name: z.string(),
-      /** Every `pool/dataset@name` that would go. */
-      candidates: z.array(z.string()),
-      /** The dry run's figure for this snapshot alone. */
-      reclaimBytes: z.number(),
-    }),
-  ),
-  refused: z.array(z.strictObject({ name: z.string(), reason: removalRefusalReasonSchema, message: z.string() })),
-  /** The real space freed by removing every removable one together, from one combined `zfs destroy -nvp`. */
+  /** Every `dataset@name` a removal would destroy, by name in the order asked, shallowest dataset first. */
+  removable: z.array(z.strictObject({ dataset: z.string(), name: z.string(), reclaimBytes: z.number() })),
+  refused: z.array(z.strictObject({ dataset: z.string(), name: z.string(), reason: removalRefusalReasonSchema, message: z.string() })),
+  /** The Other names in the request, for the dialog's confirmation. */
+  others: z.array(z.string()),
+  /** The real space freed by removing every removable one together, from one combined `zfs destroy -nvp` per dataset. */
   totalReclaimBytes: z.number(),
 });
 export type RemovalPreview = z.infer<typeof removalPreviewSchema>;
 
-/** The outcome for one snapshot of a remove, protect or unprotect: `message` is ZFS's own, or the refusal. */
+/** The outcome for one `dataset@name` of a remove, protect or unprotect: `message` is ZFS's own, or the refusal. */
 export const snapshotActionResultSchema = z.strictObject({
+  dataset: z.string(),
   name: z.string(),
   ok: z.boolean(),
   message: z.string().nullable(),
@@ -98,31 +171,40 @@ export type ActionResult = z.infer<typeof snapshotActionResultSchema>;
 export const snapshotActionResultsSchema = z.strictObject({ results: z.array(snapshotActionResultSchema) });
 export type SnapshotActionResults = z.infer<typeof snapshotActionResultsSchema>;
 
-export const RETENTION_COUNT_MAX = 999;
+/** The disk's policy and the datasets' own, by path below the pool. Works while the disk is asleep. */
+export const retentionSettingsSchema = z.strictObject({
+  disk: retentionPolicySchema,
+  datasets: z.array(z.strictObject({ path: z.string(), policy: retentionPolicySchema })),
+});
+export type RetentionSettings = z.infer<typeof retentionSettingsSchema>;
 
-export const DEFAULT_RETENTION = { days: 7, weeks: 4, months: 6 } as const;
-
-const retentionCount = z.number().int().min(0).max(RETENTION_COUNT_MAX);
-
-const retentionFields = { days: retentionCount, weeks: retentionCount, months: retentionCount };
-
-const keepsSomething = (policy: { days: number; weeks: number; months: number }) =>
-  policy.days > 0 || policy.weeks > 0 || policy.months > 0;
-
-const keepsSomethingIssue = { message: "At least one count must be 1 or more.", path: ["days"] };
-
-/** How many UTC days, ISO weeks and calendar months of automatic snapshots a disk keeps (snapshots 0002). */
-export const retentionPolicySchema = z.strictObject(retentionFields).refine(keepsSomething, keepsSomethingIssue);
-export type RetentionPolicy = z.infer<typeof retentionPolicySchema>;
-
-/** `confirmLowering` must be true when any count goes down. */
+/** The disk's policy. `confirmLowering` must be true when any count of an effective policy goes down. */
 export const saveRetentionBodySchema = z
   .strictObject({ ...retentionFields, confirmLowering: z.boolean().optional() })
   .refine(keepsSomething, keepsSomethingIssue);
 export type SaveRetentionBody = z.infer<typeof saveRetentionBodySchema>;
 
+/** A dataset's own policy; null sets it back to its parent's. The root dataset has none of its own. */
+export const saveDatasetRetentionBodySchema = z.strictObject({
+  dataset: datasetNameSchema,
+  policy: retentionPolicySchema.nullable(),
+  confirmLowering: z.boolean().optional(),
+});
+export type SaveDatasetRetentionBody = z.infer<typeof saveDatasetRetentionBodySchema>;
+
+/**
+ * What the next prune would remove if `dataset`'s own policy (or the disk's, without `dataset`) were `policy`:
+ * in that dataset and each one below it that inherits it. `policy: null` is "use the parent's".
+ */
+export const previewRetentionBodySchema = z.strictObject({
+  dataset: datasetNameSchema.optional(),
+  policy: retentionPolicySchema.nullable(),
+});
+export type PreviewRetentionBody = z.infer<typeof previewRetentionBodySchema>;
+
 /** A snapshot the next prune would remove under a policy. */
 export const prunedSnapshotSchema = z.strictObject({
+  dataset: z.string(),
   name: z.string(),
   label: z.string().nullable(),
   createdAt: z.iso.datetime(),
@@ -135,7 +217,7 @@ export const retentionPreviewSchema = z.discriminatedUnion("available", [
   z.strictObject({
     available: z.literal(true),
     wouldRemove: z.array(prunedSnapshotSchema),
-    /** From one combined `zfs destroy -nvp`. */
+    /** From one combined `zfs destroy -nvp` per dataset. */
     reclaimBytes: z.number(),
   }),
   z.strictObject({ available: z.literal(false) }),
@@ -148,7 +230,10 @@ export type RetentionPreview = z.infer<typeof retentionPreviewSchema>;
  * - `asleep`: the pool isn't imported, also when it was exported between the check and the `zfs` call.
  * - `disk-busy`: the helper is busy with another operation on the pool.
  * - `zfs-failed`: `zfs` refused; the message is its own.
- * - `confirmation-required`: a retention save lowers a count without `confirmLowering`.
+ * - `confirmation-required`: a retention save lowers a count without `confirmLowering`, or a request touches an
+ *   Other snapshot without `confirmOther` (snapshots 0005).
+ * - `dataset-not-found` (404): the pool has no dataset of that name.
+ * - `root-dataset` (400): the root dataset has no policy of its own; edit the disk's.
  */
 export const snapshotErrorCodes = [
   "asleep",
@@ -157,6 +242,8 @@ export const snapshotErrorCodes = [
   "helper-unavailable",
   "confirmation-required",
   "not-found",
+  "dataset-not-found",
+  "root-dataset",
 ] as const;
 export const snapshotErrorCodeSchema = z.enum(snapshotErrorCodes);
 export type SnapshotErrorCode = z.infer<typeof snapshotErrorCodeSchema>;
@@ -168,10 +255,18 @@ export type SnapshotErrorCode = z.infer<typeof snapshotErrorCodeSchema>;
 export const snapshotWarningCodes = ["snapshot-failed", "snapshot-cancelled", "prune-cancelled", "prune-failed"] as const;
 export type SnapshotWarningCode = (typeof snapshotWarningCodes)[number];
 
-/** `GET /api/disks/:diskId/snapshots`; 404; 409 `asleep` or a disk problem; 503 `helper-unavailable`. */
+/** `GET /api/disks/:diskId/datasets`; 404; 409 `asleep` or a disk problem; 503 `helper-unavailable`. */
+export const listDatasetsRoute = {
+  method: "GET",
+  path: "/api/disks/:diskId/datasets",
+  response: datasetListSchema,
+} as const;
+
+/** `GET /api/disks/:diskId/snapshots?dataset=`; 404 (`dataset-not-found`); 409 `asleep` or a disk problem; 503. */
 export const listSnapshotsRoute = {
   method: "GET",
   path: "/api/disks/:diskId/snapshots",
+  query: listSnapshotsQuerySchema,
   response: snapshotListSchema,
 } as const;
 
@@ -191,7 +286,7 @@ export const previewSnapshotRemovalRoute = {
   response: removalPreviewSchema,
 } as const;
 
-/** `POST /api/disks/:diskId/snapshots/remove`: a result per name; one `snapshot-remove` audit entry; 400; 404; 409; 503. */
+/** `POST /api/disks/:diskId/snapshots/remove`: a result per `dataset@name`; one `snapshot-remove` audit entry; 400; 404; 409; 503. */
 export const removeSnapshotsRoute = {
   method: "POST",
   path: "/api/disks/:diskId/snapshots/remove",
@@ -199,7 +294,7 @@ export const removeSnapshotsRoute = {
   response: snapshotActionResultsSchema,
 } as const;
 
-/** `POST /api/disks/:diskId/snapshots/protect`: holds tag `notlost`; a result per name; one audit entry. */
+/** `POST /api/disks/:diskId/snapshots/protect`: holds tag `notlost`; a result per `dataset@name`; one audit entry. */
 export const protectSnapshotsRoute = {
   method: "POST",
   path: "/api/disks/:diskId/snapshots/protect",
@@ -207,7 +302,7 @@ export const protectSnapshotsRoute = {
   response: snapshotActionResultsSchema,
 } as const;
 
-/** `POST /api/disks/:diskId/snapshots/unprotect`: releases tag `notlost`; a result per name; one audit entry. */
+/** `POST /api/disks/:diskId/snapshots/unprotect`: releases tag `notlost`; a result per `dataset@name`; one audit entry. */
 export const unprotectSnapshotsRoute = {
   method: "POST",
   path: "/api/disks/:diskId/snapshots/unprotect",
@@ -219,7 +314,7 @@ export const unprotectSnapshotsRoute = {
 export const getRetentionRoute = {
   method: "GET",
   path: "/api/disks/:diskId/retention",
-  response: retentionPolicySchema,
+  response: retentionSettingsSchema,
 } as const;
 
 /** `PUT /api/disks/:diskId/retention`; 400; 404; 409 `confirmation-required`. Destroys nothing: the next prune does. */
@@ -227,13 +322,24 @@ export const saveRetentionRoute = {
   method: "PUT",
   path: "/api/disks/:diskId/retention",
   body: saveRetentionBodySchema,
-  response: retentionPolicySchema,
+  response: retentionSettingsSchema,
+} as const;
+
+/**
+ * `PUT /api/disks/:diskId/retention/dataset`: a dataset's own policy, or null for its parent's; 400 (`root-dataset`);
+ * 404 (`dataset-not-found`); 409 `asleep` or `confirmation-required`. Destroys nothing: the next prune does.
+ */
+export const saveDatasetRetentionRoute = {
+  method: "PUT",
+  path: "/api/disks/:diskId/retention/dataset",
+  body: saveDatasetRetentionBodySchema,
+  response: retentionSettingsSchema,
 } as const;
 
 /** `POST /api/disks/:diskId/retention/preview`: what the next prune would remove under the policy; 400; 404; 503. */
 export const previewRetentionRoute = {
   method: "POST",
   path: "/api/disks/:diskId/retention/preview",
-  body: retentionPolicySchema,
+  body: previewRetentionBodySchema,
   response: retentionPreviewSchema,
 } as const;

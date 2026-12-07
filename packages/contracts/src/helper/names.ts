@@ -21,13 +21,6 @@ export const snapshotNameSchema = z
   .max(255)
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/);
 
-export const NOTLOST_SNAPSHOT_PREFIX = "notlost-";
-
-/** A snapshot the app owns: the only kind it may hold, release or destroy. */
-export const notlostSnapshotNameSchema = snapshotNameSchema.refine((name) => name.startsWith(NOTLOST_SNAPSHOT_PREFIX), {
-  message: `Must start with ${NOTLOST_SNAPSHOT_PREFIX}`,
-});
-
 /** The names the app gives its own snapshots (snapshots 0001). */
 export const newSnapshotNameSchema = z.string().regex(/^notlost-(auto|manual)-\d{8}T\d{6}Z$/);
 
@@ -56,7 +49,7 @@ export const relativePathSchema = z
     message: "Must be a relative path without empty, . or .. parts and without NUL",
   });
 
-/** What a read-only file operation looks at: the live dataset tree, or one snapshot of the pool. */
+/** What a read-only file operation looks at: the live dataset tree, or one snapshot of the scope's datasets. */
 export const fileViewSchema = z.union([z.literal("live"), z.strictObject({ snapshot: snapshotNameSchema })]);
 
 export type FileView = z.infer<typeof fileViewSchema>;

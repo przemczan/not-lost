@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { helperOperations } from "@notlost/contracts";
+import { RealZfsPort, type CommandResult, type CommandRunner, type StreamHandle } from "@notlost/host/real";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HelperFailure } from "../failure.ts";
 import { createTestHost, type TestHost, type TestHostOptions } from "../testing/context.ts";
@@ -9,6 +10,8 @@ import { zfsHandlers } from "./zfs.ts";
 
 const call = { signal: new AbortController().signal };
 const SNAPSHOT = "notlost-manual-20260101T000000Z";
+/** A name another tool gave, such as sanoid's: allowed for hold, release and destroy (snapshots 0005). */
+const OTHER = "autosnap_2026-01-01_00:00:00_daily";
 
 let directory: string;
 let host: TestHost;
@@ -21,7 +24,12 @@ function setUp(options: Partial<TestHostOptions> = {}): void {
   const tmpDir = join(directory, String(++setUpCount));
   mkdirSync(tmpDir);
   host = createTestHost({ tmpDir, ...options });
-  tankGuid = host.fakes.zfs.addPool({ name: "tank", guid: "111", imported: true, datasets: [{ name: "data" }] });
+  tankGuid = host.fakes.zfs.addPool({
+    name: "tank",
+    guid: "111",
+    imported: true,
+    datasets: [{ name: "data" }, { name: "data/child" }, { name: "other" }, { name: "vm", type: "volume" }],
+  });
   host.seedDisk({ poolName: "tank", poolGuid: tankGuid });
 }
 
@@ -71,7 +79,13 @@ describe("read-only operations", () => {
     const version = await handlers()["zfs.version"]({}, call);
     expect(helperOperations["zfs.version"].result.safeParse(version).success).toBe(true);
     const datasets = await handlers()["zfs.listDatasets"]({ pool: "tank" }, call);
-    expect(datasets.datasets.map((dataset) => dataset.name)).toEqual(["tank", "tank/data"]);
+    expect(datasets.datasets.map((dataset) => [dataset.name, dataset.type])).toEqual([
+      ["tank", "filesystem"],
+      ["tank/data", "filesystem"],
+      ["tank/data/child", "filesystem"],
+      ["tank/other", "filesystem"],
+      ["tank/vm", "volume"],
+    ]);
     expect(helperOperations["zfs.listDatasets"].result.safeParse(datasets).success).toBe(true);
   });
 });
@@ -122,16 +136,17 @@ describe("contract schemas carry the syntax rules", () => {
     expect(helperOperations["zfs.mount"].arguments.safeParse({ dataset: "tank/$(reboot)" }).success).toBe(false);
   });
 
-  it("rejects a snapshot name without the notlost- prefix", () => {
-    expect(helperOperations["zfs.hold"].arguments.safeParse({ pool: "tank", name: "mine" }).success).toBe(false);
-    expect(helperOperations["zfs.snapshot"].arguments.safeParse({ pool: "tank", name: "mine" }).success).toBe(false);
-    expect(helperOperations["zfs.destroySnapshots"].arguments.safeParse({ pool: "tank", names: ["mine"], dryRun: true }).success).toBe(
-      false,
-    );
-    expect(helperOperations["zfs.hold"].arguments.safeParse({ pool: "tank", name: SNAPSHOT }).success).toBe(true);
+  it("accepts only the app's names for a new snapshot, and any valid name for hold, release and destroy", () => {
+    expect(helperOperations["zfs.snapshot"].arguments.safeParse({ dataset: "tank", name: OTHER }).success).toBe(false);
+    expect(helperOperations["zfs.snapshot"].arguments.safeParse({ dataset: "tank", name: SNAPSHOT }).success).toBe(true);
+    expect(helperOperations["zfs.hold"].arguments.safeParse({ dataset: "tank/data", name: OTHER }).success).toBe(true);
+    expect(helperOperations["zfs.release"].arguments.safeParse({ dataset: "tank/data", name: "-r" }).success).toBe(false);
+    const destroy = helperOperations["zfs.destroySnapshots"].arguments;
+    expect(destroy.safeParse({ targets: [{ dataset: "tank/data", name: OTHER }], dryRun: true }).success).toBe(true);
+    expect(destroy.safeParse({ targets: [{ dataset: "-R", name: OTHER }], dryRun: true }).success).toBe(false);
+    expect(destroy.safeParse({ pool: "tank", names: [SNAPSHOT], dryRun: true }).success).toBe(false);
   });
 });
-
 describe("zpool.import and zpool.importForce", () => {
   beforeEach(() => {
     host.fakes.zfs.addPool({ name: "backup", guid: "777" });
@@ -215,34 +230,82 @@ describe("zfs.mount and zfs.unmount", () => {
   });
 });
 
+/** Every `dataset@name` on the fake tank. */
+async function snapshotTargets(): Promise<string[]> {
+  return (await host.fakes.zfs.listSnapshots("tank")).map((snapshot) => snapshot.fullName).toSorted();
+}
+
+describe("known datasets", () => {
+  // Each operation that takes a dataset, with arguments a test fills in.
+  const datasetOperations = {
+    snapshot: (dataset: string) => handlers()["zfs.snapshot"]({ dataset, name: SNAPSHOT }, call),
+    hold: (dataset: string) => handlers()["zfs.hold"]({ dataset, name: SNAPSHOT }, call),
+    release: (dataset: string) => handlers()["zfs.release"]({ dataset, name: SNAPSHOT }, call),
+    listHolds: (dataset: string) => handlers()["zfs.listHolds"]({ dataset, name: SNAPSHOT }, call),
+    destroy: (dataset: string) => handlers()["zfs.destroySnapshots"]({ targets: [{ dataset, name: SNAPSHOT }], dryRun: false }, call),
+    dryRun: (dataset: string) => handlers()["zfs.destroySnapshots"]({ targets: [{ dataset, name: SNAPSHOT }], dryRun: true }, call),
+  };
+  const cases = Object.entries(datasetOperations);
+
+  it.each(cases)("%s refuses a dataset of a pool that is not known", async (_, operation) => {
+    host.fakes.zfs.addPool({ name: "stranger", guid: "333", imported: true, datasets: [{ name: "data" }] });
+    host.fakes.zfs.addSnapshot({ dataset: "stranger/data", name: SNAPSHOT });
+    expect(await codeOf(operation("stranger/data"))).toBe("NotAllowed");
+    expect((await host.fakes.zfs.listSnapshots("stranger")).map((snapshot) => snapshot.holdCount)).toEqual([0]);
+  });
+
+  it.each(cases)("%s refuses a dataset of a system pool even when a disks row names it", async (_, operation) => {
+    setUp({ rootPool: "tank" });
+    host.fakes.zfs.addSnapshot({ dataset: "tank/data", name: SNAPSHOT });
+    expect(await codeOf(operation("tank/data"))).toBe("NotAllowed");
+    setUp({ protectedPools: ["tank"] });
+    host.fakes.zfs.addSnapshot({ dataset: "tank/data", name: SNAPSHOT });
+    expect(await codeOf(operation("tank/data"))).toBe("NotAllowed");
+    expect(await snapshotTargets()).toEqual([`tank/data@${SNAPSHOT}`]);
+  });
+
+  it.each(cases)("%s refuses a dataset its pool does not list with NotFound", async (_, operation) => {
+    // A snapshot under that name exists only in the fake's records, so the refusal is the dataset check's.
+    host.fakes.zfs.addSnapshot({ dataset: "tank/ghost", name: SNAPSHOT });
+    expect(await codeOf(operation("tank/ghost"))).toBe("NotFound");
+    expect(await codeOf(operation("ghost"))).toBe("NotFound");
+  });
+});
+
 describe("zfs.snapshot", () => {
   it("creates a snapshot even while a run uses the pool", async () => {
     const end = host.context.poolUse.begin("tank", "rsync");
-    expect(await handlers()["zfs.snapshot"]({ pool: "tank", name: SNAPSHOT }, call)).toEqual({});
+    expect(await handlers()["zfs.snapshot"]({ dataset: "tank", name: SNAPSHOT }, call)).toEqual({});
     end();
     expect(await snapshotNames()).toEqual([SNAPSHOT]);
+    expect(await snapshotTargets()).toHaveLength(5);
+  });
+
+  it("is recursive below a child dataset only", async () => {
+    await handlers()["zfs.snapshot"]({ dataset: "tank/data", name: SNAPSHOT }, call);
+    expect(await snapshotTargets()).toEqual([`tank/data/child@${SNAPSHOT}`, `tank/data@${SNAPSHOT}`]);
+  });
+
+  it("snapshots a volume", async () => {
+    await handlers()["zfs.snapshot"]({ dataset: "tank/vm", name: SNAPSHOT }, call);
+    expect(await snapshotTargets()).toEqual([`tank/vm@${SNAPSHOT}`]);
   });
 
   it("passes a label with shell syntax literally to the port", async () => {
     const label = "x; rm -rf / $(reboot) `id`";
-    expect(helperOperations["zfs.snapshot"].arguments.safeParse({ pool: "tank", name: SNAPSHOT, label }).success).toBe(true);
-    await handlers()["zfs.snapshot"]({ pool: "tank", name: SNAPSHOT, label }, call);
+    expect(helperOperations["zfs.snapshot"].arguments.safeParse({ dataset: "tank", name: SNAPSHOT, label }).success).toBe(true);
+    await handlers()["zfs.snapshot"]({ dataset: "tank", name: SNAPSHOT, label }, call);
     expect((await host.fakes.zfs.listSnapshots("tank")).every((snapshot) => snapshot.label === label)).toBe(true);
   });
 
   it("rejects a label with control characters in the schema", () => {
-    expect(helperOperations["zfs.snapshot"].arguments.safeParse({ pool: "tank", name: SNAPSHOT, label: "a\nb" }).success).toBe(false);
-  });
-
-  it("refuses a pool that is not known", async () => {
-    host.fakes.zfs.addPool({ name: "stranger", guid: "333", imported: true });
-    expect(await codeOf(handlers()["zfs.snapshot"]({ pool: "stranger", name: SNAPSHOT }, call))).toBe("NotAllowed");
+    expect(helperOperations["zfs.snapshot"].arguments.safeParse({ dataset: "tank", name: SNAPSHOT, label: "a\nb" }).success).toBe(false);
   });
 
   it("answers Busy for a second mutation on the pool while the first runs", async () => {
     const release = slowDown(host.fakes.zfs, "createSnapshot");
-    const first = handlers()["zfs.snapshot"]({ pool: "tank", name: SNAPSHOT }, call);
-    expect(await codeOf(handlers()["zfs.snapshot"]({ pool: "tank", name: "notlost-auto-20260102T000000Z" }, call))).toBe("Busy");
+    const first = handlers()["zfs.snapshot"]({ dataset: "tank", name: SNAPSHOT }, call);
+    expect(await codeOf(handlers()["zfs.snapshot"]({ dataset: "tank/other", name: "notlost-auto-20260102T000000Z" }, call))).toBe("Busy");
     release();
     await first;
   });
@@ -251,91 +314,235 @@ describe("zfs.snapshot", () => {
 describe("zfs.hold, zfs.release and zfs.listHolds", () => {
   beforeEach(() => {
     host.fakes.zfs.addSnapshot({ dataset: "tank", name: SNAPSHOT });
-    host.fakes.zfs.addSnapshot({ dataset: "tank", name: "mine" });
+    host.fakes.zfs.addSnapshot({ dataset: "tank/data", name: SNAPSHOT });
+    host.fakes.zfs.addSnapshot({ dataset: "tank/data/child", name: OTHER });
   });
 
-  it("refuses a snapshot that does not exist", async () => {
-    expect(await codeOf(handlers()["zfs.hold"]({ pool: "tank", name: "notlost-auto-20260102T000000Z" }, call))).toBe("NotFound");
-    expect(await codeOf(handlers()["zfs.listHolds"]({ pool: "tank", name: "nothing" }, call))).toBe("NotFound");
+  it("refuses a snapshot that does not exist on that dataset, even when another dataset has it", async () => {
+    expect(await codeOf(handlers()["zfs.hold"]({ dataset: "tank", name: "notlost-auto-20260102T000000Z" }, call))).toBe("NotFound");
+    expect(await codeOf(handlers()["zfs.hold"]({ dataset: "tank/other", name: SNAPSHOT }, call))).toBe("NotFound");
+    expect(await codeOf(handlers()["zfs.release"]({ dataset: "tank/data", name: OTHER }, call))).toBe("NotFound");
+    expect(await codeOf(handlers()["zfs.listHolds"]({ dataset: "tank/data/child", name: SNAPSHOT }, call))).toBe("NotFound");
   });
 
-  it("refuses a snapshot without the notlost- prefix in the handler too", async () => {
-    expect(await codeOf(handlers()["zfs.hold"]({ pool: "tank", name: "mine" }, call))).toBe("NotAllowed");
-    expect(await codeOf(handlers()["zfs.release"]({ pool: "tank", name: "mine" }, call))).toBe("NotAllowed");
-  });
-
-  it("holds, lists and releases with the notlost tag", async () => {
-    await handlers()["zfs.hold"]({ pool: "tank", name: SNAPSHOT }, call);
-    const { holds } = await handlers()["zfs.listHolds"]({ pool: "tank", name: SNAPSHOT }, call);
-    expect(holds.map((hold) => hold.tag)).toEqual(["notlost"]);
+  it("holds, lists and releases one dataset's snapshot with the notlost tag", async () => {
+    await handlers()["zfs.hold"]({ dataset: "tank/data", name: SNAPSHOT }, call);
+    const { holds } = await handlers()["zfs.listHolds"]({ dataset: "tank/data", name: SNAPSHOT }, call);
+    expect(holds.map((hold) => [hold.snapshot, hold.tag])).toEqual([[`tank/data@${SNAPSHOT}`, "notlost"]]);
     expect(helperOperations["zfs.listHolds"].result.safeParse({ holds }).success).toBe(true);
-    await handlers()["zfs.release"]({ pool: "tank", name: SNAPSHOT }, call);
-    expect((await handlers()["zfs.listHolds"]({ pool: "tank", name: SNAPSHOT }, call)).holds).toEqual([]);
+    expect((await handlers()["zfs.listHolds"]({ dataset: "tank", name: SNAPSHOT }, call)).holds).toEqual([]);
+    await handlers()["zfs.release"]({ dataset: "tank/data", name: SNAPSHOT }, call);
+    expect((await handlers()["zfs.listHolds"]({ dataset: "tank/data", name: SNAPSHOT }, call)).holds).toEqual([]);
+  });
+
+  it("accepts an Other name", async () => {
+    await handlers()["zfs.hold"]({ dataset: "tank/data/child", name: OTHER }, call);
+    expect((await handlers()["zfs.listHolds"]({ dataset: "tank/data/child", name: OTHER }, call)).holds).toHaveLength(1);
+    await handlers()["zfs.release"]({ dataset: "tank/data/child", name: OTHER }, call);
+    expect((await handlers()["zfs.listHolds"]({ dataset: "tank/data/child", name: OTHER }, call)).holds).toEqual([]);
   });
 });
+
+const target = (dataset: string, name: string) => ({ dataset, name });
 
 describe("zfs.destroySnapshots", () => {
   const second = "notlost-auto-20260102T000000Z";
 
   beforeEach(() => {
     host.fakes.zfs.addSnapshot({ dataset: "tank", name: SNAPSHOT });
+    host.fakes.zfs.addSnapshot({ dataset: "tank/data", name: SNAPSHOT });
     host.fakes.zfs.addSnapshot({ dataset: "tank", name: second });
-    host.fakes.zfs.addSnapshot({ dataset: "tank", name: "mine" });
+    host.fakes.zfs.addSnapshot({ dataset: "tank/data/child", name: OTHER });
   });
 
   it("does not remove anything in a dry run", async () => {
-    const { results } = await handlers()["zfs.destroySnapshots"]({ pool: "tank", names: [SNAPSHOT], dryRun: true }, call);
-    expect(results).toHaveLength(1);
-    expect(results[0]?.ok).toBe(true);
-    expect(await snapshotNames()).toContain(SNAPSHOT);
+    const { results } = await handlers()["zfs.destroySnapshots"]({ targets: [target("tank", SNAPSHOT)], dryRun: true }, call);
+    expect(results).toEqual([expect.objectContaining({ dataset: "tank", name: SNAPSHOT, ok: true, candidates: [`tank@${SNAPSHOT}`] })]);
+    expect(await snapshotTargets()).toContain(`tank@${SNAPSHOT}`);
   });
 
-  it("answers a dry run's combined total over the names that passed", async () => {
+  it("answers a dry run's combined total over the targets that passed", async () => {
     host.fakes.zfs.addSnapshot({ dataset: "tank", name: "notlost-auto-20260103T000000Z", usedBytes: 7 });
-    host.fakes.zfs.addSnapshot({ dataset: "tank", name: "notlost-auto-20260104T000000Z", usedBytes: 5 });
-    const outcome = await handlers()["zfs.destroySnapshots"](
-      { pool: "tank", names: ["notlost-auto-20260103T000000Z", "notlost-auto-20260104T000000Z"], dryRun: true },
-      call,
-    );
+    host.fakes.zfs.addSnapshot({ dataset: "tank/other", name: "notlost-auto-20260103T000000Z", usedBytes: 5 });
+    const targets = [target("tank", "notlost-auto-20260103T000000Z"), target("tank/other", "notlost-auto-20260103T000000Z")];
+    const outcome = await handlers()["zfs.destroySnapshots"]({ targets, dryRun: true }, call);
     expect(outcome.totalReclaimBytes).toBe(12);
     expect(helperOperations["zfs.destroySnapshots"].result.safeParse(outcome).success).toBe(true);
   });
 
-  it("destroys the named snapshots once each and leaves others alone", async () => {
-    const outcome = await handlers()["zfs.destroySnapshots"]({ pool: "tank", names: [SNAPSHOT, SNAPSHOT], dryRun: false }, call);
-    expect(outcome.results.map((result) => result.name)).toEqual([SNAPSHOT]);
+  it("destroys each target once, on its dataset alone", async () => {
+    const targets = [target("tank/data", SNAPSHOT), target("tank/data", SNAPSHOT)];
+    const outcome = await handlers()["zfs.destroySnapshots"]({ targets, dryRun: false }, call);
+    expect(outcome.results.map((result) => [result.dataset, result.name])).toEqual([["tank/data", SNAPSHOT]]);
     expect(outcome.totalReclaimBytes).toBeNull();
     expect(helperOperations["zfs.destroySnapshots"].result.safeParse(outcome).success).toBe(true);
     expect(helperOperations["zfs.destroySnapshots"].result.safeParse({ results: outcome.results }).success).toBe(false);
-    expect(await snapshotNames()).toEqual(expect.arrayContaining([second, "mine"]));
-    expect(await snapshotNames()).not.toContain(SNAPSHOT);
+    expect(await snapshotTargets()).toEqual([`tank/data/child@${OTHER}`, `tank@${SNAPSHOT}`, `tank@${second}`].toSorted());
   });
 
-  it("refuses with NotFound, destroying nothing, when any name is missing", async () => {
-    const missing = "notlost-auto-20300101T000000Z";
-    await expect(handlers()["zfs.destroySnapshots"]({ pool: "tank", names: [SNAPSHOT, missing], dryRun: false }, call)).rejects.toThrow(
-      missing,
-    );
-    expect(await snapshotNames()).toContain(SNAPSHOT);
+  it("accepts an Other name", async () => {
+    const outcome = await handlers()["zfs.destroySnapshots"]({ targets: [target("tank/data/child", OTHER)], dryRun: false }, call);
+    expect(outcome.results).toEqual([expect.objectContaining({ ok: true })]);
+    expect(await snapshotTargets()).not.toContain(`tank/data/child@${OTHER}`);
   });
 
-  it("refuses a name without the prefix in the handler as well", async () => {
-    expect(await codeOf(handlers()["zfs.destroySnapshots"]({ pool: "tank", names: ["mine"], dryRun: false }, call))).toBe("NotAllowed");
-    expect(await snapshotNames()).toContain("mine");
+  it("refuses with NotFound, destroying nothing, when a snapshot is missing on its dataset", async () => {
+    // tank/other has no snapshot of that name, though tank and tank/data have.
+    const targets = [target("tank", SNAPSHOT), target("tank/other", SNAPSHOT)];
+    await expect(handlers()["zfs.destroySnapshots"]({ targets, dryRun: false }, call)).rejects.toThrow(`tank/other@${SNAPSHOT}`);
+    expect(await codeOf(handlers()["zfs.destroySnapshots"]({ targets, dryRun: true }, call))).toBe("NotFound");
+    expect(await snapshotTargets()).toContain(`tank@${SNAPSHOT}`);
+  });
+
+  it("refuses targets on two pools with InvalidArguments, destroying nothing", async () => {
+    const otherGuid = host.fakes.zfs.addPool({ name: "backup", guid: "222", imported: true });
+    host.seedDisk({ poolName: "backup", poolGuid: otherGuid });
+    host.fakes.zfs.addSnapshot({ dataset: "backup", name: SNAPSHOT });
+    const targets = [target("tank", SNAPSHOT), target("backup", SNAPSHOT)];
+    expect(await codeOf(handlers()["zfs.destroySnapshots"]({ targets, dryRun: false }, call))).toBe("InvalidArguments");
+    expect(await codeOf(handlers()["zfs.destroySnapshots"]({ targets, dryRun: true }, call))).toBe("InvalidArguments");
+    expect(await snapshotTargets()).toContain(`tank@${SNAPSHOT}`);
+    expect(await host.fakes.zfs.listSnapshots("backup")).toHaveLength(1);
   });
 
   it("is allowed while the pool is used", async () => {
     const end = host.context.poolUse.begin("tank", "rsync");
-    await handlers()["zfs.destroySnapshots"]({ pool: "tank", names: [second], dryRun: false }, call);
+    await handlers()["zfs.destroySnapshots"]({ targets: [target("tank", second)], dryRun: false }, call);
     end();
     expect(await snapshotNames()).not.toContain(second);
   });
 
   it("answers Busy for a second destroy while the first runs, but lets a dry run through", async () => {
     const release = slowDown(host.fakes.zfs, "destroySnapshots");
-    const first = handlers()["zfs.destroySnapshots"]({ pool: "tank", names: [SNAPSHOT], dryRun: false }, call);
-    expect(await codeOf(handlers()["zfs.destroySnapshots"]({ pool: "tank", names: [second], dryRun: false }, call))).toBe("Busy");
+    const first = handlers()["zfs.destroySnapshots"]({ targets: [target("tank", SNAPSHOT)], dryRun: false }, call);
+    expect(await codeOf(handlers()["zfs.destroySnapshots"]({ targets: [target("tank", second)], dryRun: false }, call))).toBe("Busy");
+    const dryRun = handlers()["zfs.destroySnapshots"]({ targets: [target("tank", second)], dryRun: true }, call);
     release();
     await first;
+    expect((await dryRun).results[0]?.ok).toBe(true);
+  });
+});
+
+/**
+ * A host as the real port sees it: `zpool list`, `zfs list` of datasets and of snapshots answer from a script, and
+ * every other command (hold, release, destroy) succeeds and is recorded. It runs nothing.
+ */
+class ScriptedZfsHost implements CommandRunner {
+  readonly argvs: (readonly string[])[] = [];
+
+  run(argv: readonly string[]): Promise<CommandResult> {
+    this.argvs.push(argv);
+    return Promise.resolve({ exitCode: 0, stdout: this.answer(argv), stderr: "" });
+  }
+
+  stream(): StreamHandle {
+    throw new Error("No stream in this host.");
+  }
+
+  /** The commands that change something: everything but the listings. */
+  get mutations(): (readonly string[])[] {
+    return this.argvs.filter((argv) => !(argv[1] === "list" || argv[1] === "status" || (argv[1] === "destroy" && argv[2] === "-nvp")));
+  }
+
+  private answer(argv: readonly string[]): string {
+    const joined = argv.join(" ");
+    if (joined.startsWith("zpool list")) return "tank\t111\t1000\t10\t990\tONLINE\nstranger\t333\t1000\t10\t990\tONLINE\n";
+    if (joined.startsWith("zfs list -Hp -r -t filesystem,volume")) {
+      const pool = argv.at(-1) ?? "";
+      return [
+        `${pool}\tfilesystem\tyes\t/${pool}\ton\toff`,
+        `${pool}/data\tfilesystem\tyes\t/${pool}/data\ton\toff`,
+        `${pool}/vm\tvolume\t-\t-\t-\toff`,
+      ]
+        .map((row) => `${row}\n`)
+        .join("");
+    }
+    if (joined.startsWith("zfs list -Hp -t snapshot")) {
+      const pool = argv.at(-1) ?? "";
+      return [pool, `${pool}/data`, `${pool}/vm`]
+        .flatMap((dataset) => [SNAPSHOT, OTHER].map((name) => `${dataset}@${name}\t1767225600\t0\t0\t0\t-\n`))
+        .join("");
+    }
+    if (joined.startsWith("zfs destroy -nvp")) return `destroy\t${argv.at(-1) ?? ""}\nreclaim\t0\n`;
+    return "";
+  }
+}
+
+describe("host argv of the snapshot operations", () => {
+  let runner: ScriptedZfsHost;
+
+  function setUpReal(options: Partial<TestHostOptions> = {}): void {
+    runner = new ScriptedZfsHost();
+    setUp({ ...options, zfsPort: new RealZfsPort({ runner }) });
+  }
+
+  beforeEach(() => setUpReal());
+
+  it("never passes -r or -R to destroy, hold or release, and one dataset@name each", async () => {
+    await handlers()["zfs.hold"]({ dataset: "tank/data", name: OTHER }, call);
+    await handlers()["zfs.release"]({ dataset: "tank/data", name: OTHER }, call);
+    const targets = [
+      { dataset: "tank", name: SNAPSHOT },
+      { dataset: "tank/data", name: OTHER },
+      { dataset: "tank/vm", name: SNAPSHOT },
+    ];
+    await handlers()["zfs.destroySnapshots"]({ targets, dryRun: true }, call);
+    await handlers()["zfs.destroySnapshots"]({ targets, dryRun: false }, call);
+    const touching = runner.argvs.filter((argv) => ["hold", "release", "destroy"].includes(argv[1] ?? ""));
+    expect(touching).toEqual([
+      ["zfs", "hold", "notlost", `tank/data@${OTHER}`],
+      ["zfs", "release", "notlost", `tank/data@${OTHER}`],
+      ["zfs", "destroy", "-nvp", `tank@${SNAPSHOT}`],
+      ["zfs", "destroy", "-nvp", `tank/data@${OTHER}`],
+      ["zfs", "destroy", "-nvp", `tank/vm@${SNAPSHOT}`],
+      ["zfs", "destroy", "-nvp", `tank@${SNAPSHOT}`],
+      ["zfs", "destroy", "-nvp", `tank/data@${OTHER}`],
+      ["zfs", "destroy", "-nvp", `tank/vm@${SNAPSHOT}`],
+      ["zfs", "destroy", `tank@${SNAPSHOT}`],
+      ["zfs", "destroy", `tank/data@${OTHER}`],
+      ["zfs", "destroy", `tank/vm@${SNAPSHOT}`],
+    ]);
+    for (const argv of touching) {
+      expect(argv).not.toContain("-r");
+      expect(argv).not.toContain("-R");
+    }
+  });
+
+  it("snapshots recursively below the dataset", async () => {
+    await handlers()["zfs.snapshot"]({ dataset: "tank/data", name: SNAPSHOT }, call);
+    expect(runner.mutations).toEqual([["zfs", "snapshot", "-r", `tank/data@${SNAPSHOT}`]]);
+  });
+
+  it("runs no command that changes anything for a dataset of an unknown pool", async () => {
+    // Started one at a time, so each rejection is caught before the next operation runs.
+    const operations = [
+      () => handlers()["zfs.hold"]({ dataset: "stranger/data", name: SNAPSHOT }, call),
+      () => handlers()["zfs.release"]({ dataset: "stranger/data", name: SNAPSHOT }, call),
+      () => handlers()["zfs.snapshot"]({ dataset: "stranger/data", name: SNAPSHOT }, call),
+      () => handlers()["zfs.destroySnapshots"]({ targets: [{ dataset: "stranger/data", name: SNAPSHOT }], dryRun: false }, call),
+    ];
+    for (const operation of operations) expect(await codeOf(operation())).toBe("NotAllowed");
+    expect(runner.mutations).toEqual([]);
+  });
+
+  it("runs no command that changes anything for a dataset of a system pool", async () => {
+    setUpReal({ protectedPools: ["tank"] });
+    expect(await codeOf(handlers()["zfs.hold"]({ dataset: "tank/data", name: SNAPSHOT }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["zfs.destroySnapshots"]({ targets: [{ dataset: "tank", name: SNAPSHOT }], dryRun: false }, call))).toBe(
+      "NotAllowed",
+    );
+    expect(runner.argvs).toEqual([]);
+  });
+
+  it("runs no command that changes anything for a dataset its pool does not list", async () => {
+    expect(await codeOf(handlers()["zfs.hold"]({ dataset: "tank/ghost", name: SNAPSHOT }, call))).toBe("NotFound");
+    expect(await codeOf(handlers()["zfs.release"]({ dataset: "tank/ghost", name: SNAPSHOT }, call))).toBe("NotFound");
+    expect(await codeOf(handlers()["zfs.snapshot"]({ dataset: "tank/ghost", name: SNAPSHOT }, call))).toBe("NotFound");
+    const targets = [
+      { dataset: "tank", name: SNAPSHOT },
+      { dataset: "tank/ghost", name: SNAPSHOT },
+    ];
+    expect(await codeOf(handlers()["zfs.destroySnapshots"]({ targets, dryRun: false }, call))).toBe("NotFound");
+    expect(runner.mutations).toEqual([]);
   });
 });

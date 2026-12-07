@@ -4,7 +4,6 @@ import {
   helperRequestSchema,
   isHelperOperation,
   newSnapshotNameSchema,
-  notlostSnapshotNameSchema,
   poolNameSchema,
   relativePathSchema,
   replyLineSchema,
@@ -87,7 +86,16 @@ describe("names", () => {
   it("accepts only the app's snapshot names for a new snapshot", () => {
     expect(newSnapshotNameSchema.safeParse("notlost-auto-20260101T000000Z").success).toBe(true);
     expect(newSnapshotNameSchema.safeParse("notlost-other-20260101T000000Z").success).toBe(false);
-    expect(notlostSnapshotNameSchema.safeParse("manual-1").success).toBe(false);
+  });
+
+  it("accepts Other snapshot names for hold, release and destroy, and refuses a leading dash", () => {
+    const hold = helperOperations["zfs.hold"].arguments;
+    expect(hold.safeParse({ dataset: "tank/backups", name: "autosnap_2026-01-01_00:00:00_daily" }).success).toBe(true);
+    expect(hold.safeParse({ dataset: "tank/backups", name: "-r" }).success).toBe(false);
+    expect(hold.safeParse({ dataset: "-r", name: "notlost-auto-20260101T000000Z" }).success).toBe(false);
+    const destroy = helperOperations["zfs.destroySnapshots"].arguments;
+    expect(destroy.safeParse({ targets: [{ dataset: "tank", name: "autosnap_1" }], dryRun: false }).success).toBe(true);
+    expect(destroy.safeParse({ targets: [], dryRun: false }).success).toBe(false);
   });
 
   it("refuses .., empty parts and NUL in a path, and accepts the root", () => {

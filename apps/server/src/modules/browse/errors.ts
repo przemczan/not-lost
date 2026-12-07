@@ -11,10 +11,12 @@ export const browseErrorStatus: Record<BrowseErrorCode, BrowseErrorStatus> = {
   "invalid-path": 400,
   "invalid-request": 400,
   "not-found": 404,
+  "dataset-not-found": 404,
   "snapshot-not-found": 404,
   asleep: 409,
   waking: 409,
   locked: 409,
+  "not-browsable": 409,
   "not-a-directory": 409,
   "not-downloadable": 409,
   "session-ended": 409,
@@ -32,6 +34,7 @@ export type BrowseAction = "list" | "read";
  */
 function notAllowedCode(message: string, action: BrowseAction): BrowseErrorCode {
   if (message.includes("is locked")) return "locked";
+  if (/^Dataset \S+ is (a volume|not mounted)\b/.test(message)) return "not-browsable";
   if (message === "The path is not a plain relative path." || message === "The path is too long.") return "invalid-path";
   if (message === "Not a directory.") return "not-a-directory";
   if (message === "Not a regular file.") return "not-downloadable";
@@ -44,7 +47,8 @@ function notAllowedCode(message: string, action: BrowseAction): BrowseErrorCode 
 function helperErrorCode(error: HelperError, action: BrowseAction): BrowseErrorCode {
   switch (error.code) {
     case "NotFound":
-      return /^Pool \S+ has no snapshot /.test(error.message) ? "snapshot-not-found" : "not-found";
+      if (/^Dataset \S+ has no snapshot /.test(error.message)) return "snapshot-not-found";
+      return /^Dataset \S+ does not exist\.$/.test(error.message) ? "dataset-not-found" : "not-found";
     case "NotAllowed":
       return notAllowedCode(error.message, action);
     case "InvalidArguments":
@@ -58,7 +62,8 @@ function helperErrorCode(error: HelperError, action: BrowseAction): BrowseErrorC
 
 const DEFAULT_MESSAGES: Partial<Record<BrowseErrorCode, string>> = {
   "not-found": "No such file or folder.",
-  "snapshot-not-found": "The disk has no snapshot of that name.",
+  "dataset-not-found": "The disk has no dataset of that name.",
+  "snapshot-not-found": "Neither the dataset nor any dataset below it has a snapshot of that name.",
   "not-a-directory": "This is not a folder.",
   "not-downloadable": "Only a regular file can be downloaded.",
   "timed-out": "The disk did not answer in time.",
@@ -79,7 +84,8 @@ export function toBrowseError(error: unknown, pool: string | null, action: Brows
   if (error instanceof HelperError) {
     if (pool !== null && isPoolGone(error, pool)) return new BrowseError("asleep", "The disk is asleep.", { cause: error });
     const code = helperErrorCode(error, action);
-    const message = code === "host-error" || code === "locked" ? error.message : (DEFAULT_MESSAGES[code] ?? error.message);
+    const message =
+      code === "host-error" || code === "locked" || code === "not-browsable" ? error.message : (DEFAULT_MESSAGES[code] ?? error.message);
     return new BrowseError(code, message, { cause: error });
   }
   return error;

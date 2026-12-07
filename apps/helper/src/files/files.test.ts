@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { FILE_LIST_BATCH_SIZE, FILE_LIST_MAX_ENTRIES, helperOperations, type FileEntry } from "@notlost/contracts";
-import type { Dataset } from "@notlost/host";
+import type { FakeDatasetSeed } from "@notlost/host/fakes";
 import { afterEach, describe, expect, it } from "vitest";
 import type { HelperContext } from "../context.ts";
 import { HelperFailure } from "../failure.ts";
@@ -15,6 +15,8 @@ import type { EntriesReply, FileReply } from "../types.ts";
 
 const POOL = "tank";
 const SNAPSHOT = "notlost-manual-20260101T000000Z";
+/** A snapshot another tool made, such as sanoid's, on one dataset alone (snapshots 0005). */
+const OTHER = "autosnap_2026-01-01_00:00:00_daily";
 const signal = new AbortController().signal;
 const directories: string[] = [];
 
@@ -30,7 +32,13 @@ interface Fixture {
 }
 
 function fixture(
-  overrides: { readonly encrypted?: boolean; readonly protectedPools?: string[]; readonly rootPool?: string } = {},
+  overrides: {
+    readonly encrypted?: boolean;
+    readonly protectedPools?: string[];
+    readonly rootPool?: string;
+    /** More datasets of the pool, given the root dataset's mountpoint. */
+    readonly datasets?: (root: string) => readonly FakeDatasetSeed[];
+  } = {},
 ): Fixture {
   const tmpDir = mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "files-"));
   directories.push(tmpDir);
@@ -40,14 +48,14 @@ function fixture(
   mkdirSync(data, { recursive: true });
   mkdirSync(outside);
   const host = createTestHost({ tmpDir, protectedPools: overrides.protectedPools ?? [], rootPool: overrides.rootPool ?? null });
-  const guid = host.fakes.zfs.addPool({ name: POOL, imported: true, datasets: [{ name: "data" }] });
+  const datasets: FakeDatasetSeed[] = [
+    { name: "", mountpoint: root },
+    { name: "data", mountpoint: data, encrypted: overrides.encrypted ?? false },
+    ...(overrides.datasets?.(root) ?? []),
+  ];
+  const guid = host.fakes.zfs.addPool({ name: POOL, imported: true, datasets });
   host.seedDisk({ poolName: POOL, poolGuid: guid });
   host.fakes.zfs.addSnapshot({ dataset: POOL, name: SNAPSHOT });
-  const datasets: Dataset[] = [
-    { name: POOL, mounted: true, mountpoint: root, canMount: "on", encrypted: false },
-    { name: `${POOL}/data`, mounted: true, mountpoint: data, canMount: "on", encrypted: overrides.encrypted ?? false },
-  ];
-  host.fakes.zfs.listDatasets = async () => datasets;
   return { host, context: host.context, root, data, outside, handlers: (options) => createFilesHandlers(host.context, options) };
 }
 
@@ -62,8 +70,8 @@ afterEach(() => {
   }
 });
 
-const live = (path: string) => ({ pool: POOL, view: "live" as const, path });
-const inSnapshot = (path: string, snapshot = SNAPSHOT) => ({ pool: POOL, view: { snapshot }, path });
+const live = (path: string, dataset = POOL) => ({ dataset, view: "live" as const, path });
+const inSnapshot = (path: string, snapshot = SNAPSHOT, dataset = POOL) => ({ dataset, view: { snapshot }, path });
 
 async function collect(reply: EntriesReply): Promise<FileEntry[]> {
   const entries: FileEntry[] = [];
@@ -113,18 +121,41 @@ describe("path rules", () => {
   });
 });
 
-describe("pool rules", () => {
-  it("refuses an unknown pool, a pool not imported and system pools", async () => {
+describe("pool and dataset rules", () => {
+  it("refuses a dataset of an unknown pool, a pool not imported and system pools", async () => {
     const { host, handlers } = fixture({ protectedPools: ["boot"], rootPool: "rpool" });
     host.fakes.zfs.addPool({ name: "other", imported: true });
     host.fakes.zfs.addPool({ name: "off", imported: false });
     host.fakes.zfs.addPool({ name: "boot", imported: true });
     host.fakes.zfs.addPool({ name: "rpool", imported: true });
-    const list = (pool: string) => handlers()["files.list"]({ pool, view: "live", path: "" }, { signal });
+    const list = (dataset: string) => handlers()["files.list"](live("", dataset), { signal });
     expect((await failureOf(list("other"))).code).toBe("NotAllowed");
     expect((await failureOf(list("off"))).code).toBe("NotFound");
     expect((await failureOf(list("boot"))).code).toBe("NotAllowed");
     expect((await failureOf(list("rpool"))).code).toBe("NotAllowed");
+    expect((await failureOf(list("rpool/data"))).code).toBe("NotAllowed");
+  });
+
+  it("refuses a dataset its pool does not list", async () => {
+    const { root, handlers } = fixture();
+    mkdirSync(join(root, "ghost"));
+    expect((await failureOf(handlers()["files.list"](live("", `${POOL}/ghost`), { signal }))).code).toBe("NotFound");
+  });
+
+  it("refuses a volume and a filesystem that is not mounted", async () => {
+    const { handlers } = fixture({
+      datasets: (poolRoot) => [
+        { name: "vm", type: "volume" },
+        { name: "cold", canMount: "noauto", mountpoint: join(poolRoot, "cold") },
+        { name: "hidden", canMount: "off", mountpoint: join(poolRoot, "hidden") },
+        { name: "legacy", mountpoint: null },
+      ],
+    });
+    for (const dataset of ["vm", "cold", "hidden", "legacy"]) {
+      const failure = await failureOf(handlers()["files.list"](live("", `${POOL}/${dataset}`), { signal }));
+      expect(failure.code).toBe("NotAllowed");
+    }
+    expect((await failureOf(handlers()["files.read"](live("f", `${POOL}/vm`), { signal }))).message).toContain("volume");
   });
 
   it("refuses a pool with an encrypted dataset as locked", async () => {
@@ -547,5 +578,60 @@ describe("views", () => {
     mkdirSync(join(data, ".zfs", "snapshot", SNAPSHOT), { recursive: true });
     writeFileSync(join(data, ".zfs", "snapshot", SNAPSHOT, "child.txt"), "child");
     expect((await bytesOf(await handlers()["files.read"](inSnapshot("data/child.txt"), { signal }))).toString()).toBe("child");
+  });
+});
+
+describe("dataset scope", () => {
+  it("browses a child dataset at its own mountpoint, mapping paths to the datasets below it", async () => {
+    const { root, data, context, handlers } = fixture({
+      datasets: (poolRoot) => [{ name: "data/child", mountpoint: join(poolRoot, "data", "child") }],
+    });
+    const child = join(data, "child");
+    mkdirSync(child);
+    writeFileSync(join(data, "in-data.txt"), "data");
+    writeFileSync(join(child, "in-child.txt"), "child");
+    writeFileSync(join(root, "in-root.txt"), "root");
+    const scope = `${POOL}/data`;
+    const names = (await collect(await handlers()["files.list"](live("", scope), { signal }))).map((entry) => entry.name);
+    expect(names.toSorted()).toEqual(["child", "in-data.txt"]);
+    expect((await handlers()["files.stat"](live("", scope), { signal })).entry).toMatchObject({ name: "", kind: "directory" });
+    expect((await failureOf(handlers()["files.read"](live("in-root.txt", scope), { signal }))).code).toBe("NotFound");
+    const reply = await handlers()["files.read"](live("child/in-child.txt", scope), { signal });
+    // A read marks the whole pool in use, whatever the scope.
+    expect(context.poolUse.isUsed(POOL)).toBe(true);
+    expect((await bytesOf(reply)).toString()).toBe("child");
+  });
+
+  it("shows an Other snapshot that only a child has, in its scope and below the root", async () => {
+    const { host, data, handlers } = fixture({
+      datasets: (poolRoot) => [{ name: "data/child", mountpoint: join(poolRoot, "data", "child") }],
+    });
+    host.fakes.zfs.addSnapshot({ dataset: `${POOL}/data`, name: OTHER });
+    mkdirSync(join(data, "child"));
+    mkdirSync(join(data, ".zfs", "snapshot", OTHER, "child"), { recursive: true });
+    writeFileSync(join(data, ".zfs", "snapshot", OTHER, "old.txt"), "old");
+    const scope = `${POOL}/data`;
+
+    const inScope = await handlers()["files.list"](inSnapshot("", OTHER, scope), { signal });
+    expect(inScope.notInSnapshot).toBe(false);
+    expect((await collect(inScope)).map((entry) => entry.name).toSorted()).toEqual(["child", "old.txt"]);
+    expect((await bytesOf(await handlers()["files.read"](inSnapshot("old.txt", OTHER, scope), { signal }))).toString()).toBe("old");
+    // tank/data/child has no snapshot of that name.
+    expect((await handlers()["files.list"](inSnapshot("child", OTHER, scope), { signal })).notInSnapshot).toBe(true);
+
+    // In the whole disk's scope the root lacks it, but the child's path lists.
+    const atRoot = await handlers()["files.list"](inSnapshot("", OTHER), { signal });
+    expect(atRoot.notInSnapshot).toBe(true);
+    expect(await collect(atRoot)).toEqual([]);
+    const atData = await handlers()["files.list"](inSnapshot("data", OTHER), { signal });
+    expect(atData.notInSnapshot).toBe(false);
+    expect((await collect(atData)).map((entry) => entry.name)).toContain("old.txt");
+  });
+
+  it("refuses a snapshot that only a dataset outside the scope has", async () => {
+    const { handlers } = fixture();
+    // The fixture's snapshot is on the root alone.
+    const failure = await failureOf(handlers()["files.list"](inSnapshot("", SNAPSHOT, `${POOL}/data`), { signal }));
+    expect(failure.code).toBe("NotFound");
   });
 });

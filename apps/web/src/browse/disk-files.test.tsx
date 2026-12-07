@@ -5,7 +5,7 @@ import { installEventSource, makeDisk, mockApi, MockEventSource, noUnseen, rende
 import { formatClock, formatTime } from "../ui/index.ts";
 import { notDownloadableMessages } from "./browse-labels.ts";
 import { listingUrl, type BrowseLocation } from "./browse-queries.ts";
-import { makeEntry, makeFolder, makeListing, makeRunningRun } from "./test-helpers.ts";
+import { makeDataset, makeEntry, makeFolder, makeListing, makeRunningRun } from "./test-helpers.ts";
 
 type Answers = Parameters<typeof mockApi>[0];
 
@@ -18,6 +18,7 @@ const browsingDisk = makeDisk({
 
 const snapshot: SnapshotSummary = {
   name: "notlost-manual-20261206T090000Z",
+  datasets: ["tank"],
   label: "Before upgrade",
   kind: "manual",
   createdAt: "2026-12-06T09:00:00.000Z",
@@ -28,7 +29,27 @@ const snapshot: SnapshotSummary = {
   actions: ["remove", "protect"],
 };
 
-const at = (location: Partial<BrowseLocation> = {}) => listingUrl("d1", { snapshot: undefined, path: "", page: 1, ...location });
+/** sanoid's snapshot, held by the dataset tank/projects only. */
+const autosnap: SnapshotSummary = {
+  ...snapshot,
+  name: "autosnap_2026-12-01_00:00:01_monthly",
+  datasets: ["tank/projects"],
+  label: null,
+  kind: "other",
+  createdAt: "2026-12-01T00:00:01.000Z",
+  actions: ["protect"],
+};
+
+const PROJECTS = "tank/projects";
+const datasets = [
+  makeDataset("tank", { snapshotCount: 1 }),
+  makeDataset(PROJECTS, { snapshotCount: 1 }),
+  makeDataset("tank/vm", { type: "volume", mountpoint: null, browsable: false }),
+];
+
+const at = (location: Partial<BrowseLocation> = {}) =>
+  listingUrl("d1", { dataset: undefined, snapshot: undefined, path: "", page: 1, ...location });
+const inProjects = (location: Partial<BrowseLocation> = {}) => at({ dataset: PROJECTS, ...location });
 const json =
   (body: unknown, status = 200) =>
   () =>
@@ -50,7 +71,9 @@ function api(extra: Answers = {}, disk: DiskDetail = awakeDisk) {
     "GET /api/session": signedIn,
     "GET /api/notices/summary": noUnseen,
     "GET /api/disks/d1": json(disk),
-    "GET /api/disks/d1/snapshots": json({ snapshots: [snapshot] }),
+    "GET /api/disks/d1/snapshots": json({ scope: { dataset: null }, snapshots: [snapshot, autosnap] }),
+    "GET /api/disks/d1/snapshots?dataset=tank%2Fprojects": json({ scope: { dataset: PROJECTS }, snapshots: [autosnap] }),
+    "GET /api/disks/d1/datasets": json({ datasets }),
     "GET /api/disks/d1/queue": json({ running: null, queued: [] }),
     [`GET ${at()}`]: json(makeListing(rootEntries)),
     ...extra,
@@ -59,11 +82,16 @@ function api(extra: Answers = {}, disk: DiskDetail = awakeDisk) {
 
 const listingCalls = (calls: FetchCall[]) => calls.filter((call) => call.method === "GET" && call.url.startsWith("/api/disks/d1/files?"));
 const rowOf = (text: string) => {
-  const row = screen.getByText(text).closest("tr");
+  const row = within(screen.getByRole("table", { name: "Files" }))
+    .getByText(text)
+    .closest("tr");
   if (row === null) throw new Error(`No row shows ${text}.`);
   return within(row);
 };
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const scopePicker = () => screen.getByRole("combobox", { name: "Scope" });
+const snapshotItem = (item: SnapshotSummary) =>
+  [formatTime(item.createdAt), item.label, item.name].filter((part) => part !== null).join(" · ");
 /** The path's breadcrumbs, not the app's own in the top bar. */
 const crumbs = () => within(within(screen.getByRole("region", { name: "Files" })).getByRole("navigation", { name: "Breadcrumb" }));
 
@@ -177,8 +205,9 @@ describe("Disk › Files", () => {
     await screen.findByRole("table", { name: "Files" });
 
     fireEvent.click(button("View: Live"));
-    const item = screen.getByRole("menuitem", { name: `${formatTime(snapshot.createdAt)} · Before upgrade · ${snapshot.name}` });
-    fireEvent.click(item);
+    // The whole disk lists every name on the pool, Other ones included.
+    expect(screen.getByRole("menuitem", { name: snapshotItem(autosnap) })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: `${formatTime(snapshot.createdAt)} · Before upgrade · ${snapshot.name}` }));
 
     expect(await screen.findByText("old.txt")).toBeTruthy();
     expect(router.state.location.search).toBe(`?snapshot=${snapshot.name}`);
@@ -196,14 +225,145 @@ describe("Disk › Files", () => {
     expect(screen.queryByText("Snapshot view")).toBeNull();
   });
 
-  it("says when the folder's dataset has no such snapshot", async () => {
+  it("says when the folder's dataset has no such snapshot, and none below it has", async () => {
     api({ [`GET ${at({ snapshot: snapshot.name })}`]: json(makeListing([], { notInSnapshot: true })) });
     const router = renderApp(`/disks/d1/files?snapshot=${snapshot.name}`);
 
     expect(await screen.findByText("Not in this snapshot")).toBeTruthy();
+    expect(screen.getByText(/No dataset below it has this snapshot either/)).toBeTruthy();
     expect(screen.queryByText("This folder is empty")).toBeNull();
     fireEvent.click(within(screen.getByRole("region", { name: "Files" })).getByRole("button", { name: "Back to live" }));
     await waitFor(() => expect(router.state.location.search).toBe(""));
+  });
+
+  it("offers the datasets below that hold the snapshot, each opening at its path in the same view", async () => {
+    const below = [{ dataset: PROJECTS, path: "projects" }];
+    const calls = api({
+      [`GET ${at({ snapshot: autosnap.name })}`]: json(
+        makeListing([], { view: { snapshot: autosnap.name }, notInSnapshot: true, inSnapshotBelow: below }),
+      ),
+      [`GET ${at({ snapshot: autosnap.name, path: "projects" })}`]: json(
+        makeListing([makeEntry({ name: "plan.md" })], { view: { snapshot: autosnap.name }, path: "projects" }),
+      ),
+    });
+    const router = renderApp(`/disks/d1/files?snapshot=${autosnap.name}`);
+
+    expect(await screen.findByText("Not in this snapshot")).toBeTruthy();
+    expect(screen.getByText(/These datasets below it do/)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("region", { name: "Files" })).getByRole("button", { name: "projects" }));
+
+    expect(await screen.findByText("plan.md")).toBeTruthy();
+    expect(router.state.location.search).toBe(`?${new URLSearchParams({ snapshot: autosnap.name, path: "projects" }).toString()}`);
+    expect(listingCalls(calls).at(-1)?.url).toBe(at({ snapshot: autosnap.name, path: "projects" }));
+  });
+
+  it("browses a dataset scope from the address: its root, its own snapshots and its downloads", async () => {
+    const calls = api({
+      [`GET ${inProjects()}`]: json(makeListing([makeFolder("src"), makeEntry({ name: "plan.md" })], { scope: { dataset: PROJECTS } })),
+      [`GET ${inProjects({ snapshot: autosnap.name })}`]: json(
+        makeListing([makeEntry({ name: "old-plan.md" })], { scope: { dataset: PROJECTS }, view: { snapshot: autosnap.name } }),
+      ),
+    });
+    const router = renderApp("/disks/d1/files?dataset=tank%2Fprojects");
+
+    await screen.findByText("plan.md");
+    expect(listingCalls(calls).map((call) => call.url)).toEqual(["/api/disks/d1/files?dataset=tank%2Fprojects&path=&page=1"]);
+    expect(scopePicker().textContent).toBe("projects");
+    expect(crumbs().getByText("projects").getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "src" }).getAttribute("href")).toBe("/disks/d1/files?dataset=tank%2Fprojects&path=src");
+    expect(screen.getByRole("link", { name: "Download plan.md" }).getAttribute("href")).toBe(
+      "/api/disks/d1/files/download?dataset=tank%2Fprojects&path=plan.md",
+    );
+
+    // The View menu lists the dataset's own snapshots only.
+    fireEvent.click(button("View: Live"));
+    expect(screen.queryByRole("menuitem", { name: snapshotItem(snapshot) })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: snapshotItem(autosnap) }));
+
+    expect(await screen.findByText("old-plan.md")).toBeTruthy();
+    expect(router.state.location.search).toBe(`?${new URLSearchParams({ dataset: PROJECTS, snapshot: autosnap.name }).toString()}`);
+    const strip = screen.getByText("Snapshot view").closest<HTMLElement>("[role=status]");
+    expect(strip?.textContent).toContain(`${PROJECTS}@${autosnap.name}`);
+    expect(screen.getByRole("link", { name: "Download old-plan.md" }).getAttribute("href")).toBe(
+      `/api/disks/d1/files/download?${new URLSearchParams({ dataset: PROJECTS, snapshot: autosnap.name, path: "old-plan.md" }).toString()}`,
+    );
+  });
+
+  it("switches scope from the picker, opening its root live, and offers only browsable datasets", async () => {
+    api({
+      [`GET ${at({ snapshot: snapshot.name, path: "Photos" })}`]: json(makeListing([makeEntry({ name: "beach.jpg" })], { path: "Photos" })),
+      [`GET ${inProjects()}`]: json(makeListing([makeEntry({ name: "plan.md" })], { scope: { dataset: PROJECTS } })),
+    });
+    const router = renderApp(`/disks/d1/files?snapshot=${snapshot.name}&path=Photos`);
+    await screen.findByText("beach.jpg");
+
+    fireEvent.click(scopePicker());
+    // The label is the option's first titled line; the volume tank/vm isn't offered.
+    expect(screen.getAllByRole("option").map((option) => option.querySelector("[title]")?.getAttribute("title"))).toEqual([
+      "Whole disk",
+      "tank",
+      "projects",
+    ]);
+    fireEvent.click(screen.getByRole("option", { name: /^projects/ }));
+
+    expect(await screen.findByText("plan.md")).toBeTruthy();
+    expect(router.state.location.search).toBe("?dataset=tank%2Fprojects");
+    expect(screen.queryByText("Snapshot view")).toBeNull();
+
+    fireEvent.click(scopePicker());
+    fireEvent.click(screen.getByRole("option", { name: /^Whole disk/ }));
+    expect(await screen.findByText("notes.txt")).toBeTruthy();
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("offers Browse dataset on a dataset folder of the whole disk, live when the dataset lacks the snapshot", async () => {
+    api({
+      [`GET ${at({ snapshot: snapshot.name })}`]: json(makeListing(rootEntries, { view: { snapshot: snapshot.name } })),
+      [`GET ${inProjects()}`]: json(makeListing([makeEntry({ name: "plan.md" })], { scope: { dataset: PROJECTS } })),
+    });
+    const router = renderApp(`/disks/d1/files?snapshot=${snapshot.name}`);
+    await screen.findByText("notes.txt");
+
+    expect(rowOf("projects").getByText("Dataset")).toBeTruthy();
+    expect(rowOf("Photos").queryByRole("button", { name: /Browse dataset/ })).toBeNull();
+    fireEvent.click(rowOf("projects").getByRole("button", { name: "Browse dataset projects" }));
+
+    expect(await screen.findByText("plan.md")).toBeTruthy();
+    expect(router.state.location.search).toBe("?dataset=tank%2Fprojects");
+    // A dataset scope has no Browse dataset.
+    expect(screen.queryByRole("button", { name: /Browse dataset/ })).toBeNull();
+  });
+
+  it("keeps the snapshot on Browse dataset when the dataset holds it", async () => {
+    api({
+      [`GET ${at({ snapshot: autosnap.name })}`]: json(makeListing(rootEntries, { view: { snapshot: autosnap.name } })),
+      [`GET ${inProjects({ snapshot: autosnap.name })}`]: json(
+        makeListing([makeEntry({ name: "old-plan.md" })], { scope: { dataset: PROJECTS }, view: { snapshot: autosnap.name } }),
+      ),
+    });
+    const router = renderApp(`/disks/d1/files?snapshot=${autosnap.name}`);
+    await screen.findByText("notes.txt");
+    // The snapshots load alongside: Browse dataset looks up which datasets hold the one shown.
+    await waitFor(() => expect(screen.getByText("Snapshot view").closest("[role=status]")?.textContent).toContain("taken"));
+
+    fireEvent.click(rowOf("projects").getByRole("button", { name: "Browse dataset projects" }));
+    expect(await screen.findByText("old-plan.md")).toBeTruthy();
+    expect(router.state.location.search).toBe(`?${new URLSearchParams({ dataset: PROJECTS, snapshot: autosnap.name }).toString()}`);
+  });
+
+  it.each([
+    ["dataset-not-found", 404, "The dataset is gone"],
+    ["not-browsable", 409, "The dataset can't be browsed"],
+  ])("says when the dataset scope answers %s, with Show the whole disk", async (code, status, title) => {
+    api({ [`GET ${at({ dataset: "tank/old" })}`]: refusal(code, status) });
+    const router = renderApp("/disks/d1/files?dataset=tank%2Fold");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(title);
+    expect(alert.textContent).toContain("tank/old");
+    fireEvent.click(within(alert).getByRole("button", { name: "Show the whole disk" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(await screen.findByText("notes.txt")).toBeTruthy();
   });
 
   it("shows the host's error with Back to live when snapshots can't be opened", async () => {

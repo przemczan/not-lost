@@ -1,6 +1,6 @@
 # Snapshots
 
-Listing, creating, removing and retaining ZFS snapshots on the USB disks. Read it for the domain's decisions and open questions.
+Listing, creating, removing and retaining ZFS snapshots on the USB disks, per dataset. Read it for the domain's decisions and open questions.
 
 ## Links
 
@@ -11,16 +11,17 @@ Listing, creating, removing and retaining ZFS snapshots on the USB disks. Read i
 
 ## Decisions
 
-- [0001: Engine, creation and naming](decisions/0001-engine-creation-and-naming.md): the app uses `zfs` itself, no sanoid; a snapshot after each successful run and on request; `notlost-` names.
-- [0002: Retention and pruning](decisions/0002-retention-and-pruning.md): per-disk counts of days, weeks and months; pruning by the app after each automatic snapshot.
-- [0003: Protecting and removing snapshots](decisions/0003-protection-and-removal.md): protection by ZFS hold; removal by hand with a dry-run confirmation.
-- [0004: Scope, versions and failures](decisions/0004-scope-versions-and-failures.md): no rollback or clone; OpenZFS 2.1 and later, text output; failures warn on the run.
+- [0001: Engine, creation and naming](decisions/0001-engine-creation-and-naming.md): the app uses `zfs` itself, no sanoid; a snapshot after each successful run and on request; `notlost-` names. Amended by 0005.
+- [0002: Retention and pruning](decisions/0002-retention-and-pruning.md): counts of days, weeks and months; pruning by the app after each automatic snapshot. Amended by 0005.
+- [0003: Protecting and removing snapshots](decisions/0003-protection-and-removal.md): protection by ZFS hold; removal by hand with a dry-run confirmation. Amended by 0005.
+- [0004: Scope, versions and failures](decisions/0004-scope-versions-and-failures.md): no rollback or clone; OpenZFS 2.1 and later, text output; failures warn on the run. Amended by 0005.
+- [0005: Snapshots per dataset](decisions/0005-snapshots-per-dataset.md): the snapshot target is the dataset holding a job's destination and those below it; retention per dataset with years and inheritance; whole-disk or dataset scope; Other snapshots actionable after a confirmation.
 
 ## Open questions
 
 Each question names the decision Task expected to settle it, or says it is deferred.
 
-1. Deferred: scheduled snapshots independent of runs (later Task, see [0001](decisions/0001-engine-creation-and-naming.md)).
+1. Deferred: scheduled snapshots independent of runs, and automatic snapshots of datasets outside every job's target (later Task; a new snapshot target source, see [0005](decisions/0005-snapshots-per-dataset.md)).
 2. Deferred: rollback and clone (later Task, see [0004](decisions/0004-scope-versions-and-failures.md)).
 
 What the app shows per snapshot, and how it shows `used`, is decided in the [v1 screen map](../design/screens.md#disk--snapshots).

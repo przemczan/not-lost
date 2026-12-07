@@ -1,4 +1,4 @@
-import type { BrowseEntry, FileListingPage, RunSummary } from "@notlost/contracts";
+import type { BrowseEntry, DatasetSummary, FileListingPage, RunSummary } from "@notlost/contracts";
 
 /** A BrowseEntry for tests: a readable file "notes.txt". */
 export function makeEntry(overrides: Partial<BrowseEntry> = {}): BrowseEntry {
@@ -17,9 +17,10 @@ export function makeEntry(overrides: Partial<BrowseEntry> = {}): BrowseEntry {
 export const makeFolder = (name: string, overrides: Partial<BrowseEntry> = {}) =>
   makeEntry({ name, type: "directory", sizeBytes: null, downloadable: false, reason: "not-a-file", ...overrides });
 
-/** One page of the live view's root, holding `entries`. */
+/** One page of the whole disk's live root, holding `entries`. */
 export function makeListing(entries: BrowseEntry[] = [], overrides: Partial<FileListingPage> = {}): FileListingPage {
   return {
+    scope: { dataset: null },
     view: {},
     path: "",
     entries,
@@ -28,6 +29,23 @@ export function makeListing(entries: BrowseEntry[] = [], overrides: Partial<File
     total: entries.length,
     truncated: false,
     notInSnapshot: false,
+    inSnapshotBelow: [],
+    ...overrides,
+  };
+}
+
+/** A mounted filesystem of the pool "tank" by its full name, mounted where its name says, with no snapshots. */
+export function makeDataset(name: string, overrides: Partial<DatasetSummary> = {}): DatasetSummary {
+  const path = name.includes("/") ? name.slice(name.indexOf("/") + 1) : "";
+  return {
+    name,
+    path,
+    type: "filesystem",
+    mountpoint: path === "" ? "/mnt/tank" : `/mnt/tank/${path}`,
+    browsable: true,
+    snapshotCount: 0,
+    retention: { source: "disk", from: null, policy: { days: 7, weeks: 4, months: 6, years: 0 } },
+    jobs: [],
     ...overrides,
   };
 }

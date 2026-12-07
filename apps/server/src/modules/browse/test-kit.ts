@@ -35,14 +35,14 @@ const viewKey = (view: HelperArguments<"files.list">["view"]): string => (view =
 
 /**
  * The browse service over the snapshot harness (disk service on the fake host, fake helper client, fake timers), with
- * the helper's file operations faked here: folders by `view:path`, stats by path, reads the test feeds by hand.
+ * the helper's file operations faked here: folders by scope, view and path, stats by path, reads the test feeds by hand.
  */
 export class BrowseHarness {
   readonly s = new SnapshotHarness();
   readonly folders = new Map<string, FakeFolder>();
   readonly stats = new Map<string, FileEntry>();
   readonly reads: FakeRead[] = [];
-  /** Every `files.list`, as `view:path`. */
+  /** Every `files.list`, as `dataset view:path`. */
   readonly listings: string[] = [];
   #browse: BrowseService | undefined;
 
@@ -55,8 +55,9 @@ export class BrowseHarness {
     return this.s.awakeDisk(seed);
   }
 
-  folder(path: string, folder: FakeFolder, view = "live"): void {
-    this.folders.set(`${view}:${path}`, folder);
+  /** A folder in a view; with `dataset`, only in that scope, else in any. */
+  folder(path: string, folder: FakeFolder, view = "live", dataset?: string): void {
+    this.folders.set(`${dataset ?? "*"} ${view}:${path}`, folder);
   }
 
   close(): void {
@@ -92,8 +93,8 @@ export class BrowseHarness {
 
   #list(args: HelperArguments<"files.list">): FileListing {
     const key = `${viewKey(args.view)}:${args.path}`;
-    this.listings.push(key);
-    const folder = this.folders.get(key);
+    this.listings.push(`${args.dataset} ${key}`);
+    const folder = this.folders.get(`${args.dataset} ${key}`) ?? this.folders.get(`* ${key}`);
     let truncated = false;
     let notInSnapshot = false;
     async function* batches(): AsyncGenerator<FileEntry[]> {

@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NotLost · Snapshots per dataset · design</title>
+<style>
+/* Tokens from @notlost/design-system (packages/design-system/README.md, light theme). */
+:root{
+  --ember-50:#FFF2ED;--ember-500:#F23D0F;--ember-600:#CC2F07;--ember-700:#9E2406;
+  --gray-25:#FAFAF9;--gray-50:#F4F4F2;--gray-100:#E9E9E6;--gray-150:#DEDEDA;--gray-200:#D1D1CC;--gray-300:#B1B1AB;--gray-400:#8A8A84;--gray-500:#6B6B66;--gray-600:#50504C;--gray-700:#3A3A37;--gray-900:#181817;--gray-950:#0F0F0E;
+  --bg:var(--gray-50);--surface:#fff;--surface-raised:#fff;--surface-sunken:var(--gray-50);--surface-hover:var(--gray-25);--surface-selected:var(--ember-50);--surface-inverse:var(--gray-900);
+  --fg-1:var(--gray-950);--fg-2:var(--gray-600);--fg-3:var(--gray-500);--fg-disabled:var(--gray-400);--fg-inverse:#fff;--fg-on-accent:#fff;
+  --border:var(--gray-150);--border-subtle:var(--gray-100);--border-strong:var(--gray-200);--border-control:var(--gray-400);
+  --accent:var(--ember-500);--accent-subtle:var(--ember-50);--accent-subtle-fg:var(--ember-700);
+  --primary:var(--gray-900);--primary-fg:#fff;--control-hover:var(--gray-50);
+  --success:#1E9E57;--success-subtle:#EDF8F1;--success-fg:#106A3B;--success-border:#D5F0DF;
+  --warning:#E5A00D;--warning-subtle:#FFF8E6;--warning-fg:#865B05;--warning-border:#FFEDC2;
+  --danger:#C8102E;--danger-subtle:#FDEEF0;--danger-fg:#8E0B20;--danger-border:#FAD9DD;
+  --info:#2F6BDB;--info-subtle:#EEF3FD;--info-fg:#1D4699;--info-border:#DAE5FA;
+  --neutral-subtle:var(--gray-50);--neutral-fg:var(--gray-600);--neutral-border:var(--gray-150);
+  --overlay:rgba(15,15,14,.45);
+  --shadow-1:0 1px 2px rgba(15,15,14,.06);
+  --shadow-3:0 12px 32px -8px rgba(15,15,14,.18),0 4px 8px -4px rgba(15,15,14,.08);
+  --focus-ring:0 0 0 3px rgba(242,61,15,.3);
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:#E4E4E0;color:var(--fg-1);font:400 14px/1.5 var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.i.sm{width:14px;height:14px}.i.lg{width:20px;height:20px}
+.mono{font-family:var(--mono);font-size:13px}
+.cap{font-size:12px;line-height:1.4}
+.muted{color:var(--fg-2)}.faint{color:var(--fg-3)}
+code{font-family:var(--mono);font-size:.92em;background:var(--gray-50);border:1px solid var(--border-subtle);border-radius:4px;padding:0 4px}
+
+/* ---------- Document chrome around the frames ---------- */
+.doc{max-width:1320px;margin:0 auto;padding:48px 32px 96px}
+.doc-head{margin-bottom:40px}
+.doc-head .over{font:500 11px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3)}
+.doc-head h1{font-size:28px;line-height:1.2;letter-spacing:-.015em;margin:8px 0 12px;font-weight:600}
+.doc-head p{max-width:820px;margin:0 0 8px;color:var(--fg-2)}
+.doc-toc{display:flex;flex-wrap:wrap;gap:6px;margin-top:20px}
+.doc-toc a{font:500 12px/1 var(--sans);color:var(--fg-2);text-decoration:none;background:#fff;border:1px solid var(--border);border-radius:999px;padding:6px 10px}
+.doc-toc a:hover{color:var(--fg-1);border-color:var(--border-strong)}
+.frame{margin-top:56px;scroll-margin-top:24px}
+.frame-head{display:flex;align-items:baseline;gap:12px;margin-bottom:12px}
+.frame-head .n{font:500 12px/1 var(--mono);color:var(--fg-3)}
+.frame-head h2{font-size:18px;margin:0;font-weight:600;letter-spacing:-.01em}
+.frame-body{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:20px;align-items:start}
+.screen{border-radius:12px;overflow:hidden;border:1px solid #CFCFCA;box-shadow:0 24px 48px -24px rgba(15,15,14,.25);background:var(--bg);position:relative}
+.notes{font-size:13px;line-height:1.5;color:var(--fg-2)}
+.notes h3{font-size:12px;font-family:var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--fg-3);font-weight:500;margin:0 0 8px}
+.notes ul{margin:0;padding-left:18px}
+.notes li{margin-bottom:6px}
+.notes strong{color:var(--fg-1);font-weight:600}
+
+/* ---------- AppShell ---------- */
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100%}
+.sidebar{background:#fff;border-right:1px solid var(--border);padding:12px}
+.brand{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;margin-bottom:16px;font-weight:600;letter-spacing:-.015em}
+.brand-mark{width:22px;height:22px;border-radius:6px;background:var(--gray-900);display:grid;place-items:center}
+.brand-mark span{width:8px;height:8px;border-radius:2px;background:var(--accent)}
+.nav-label{font:500 11px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3);padding:0 8px;margin:8px 0 6px}
+.nav a{display:flex;align-items:center;gap:10px;height:34px;padding:0 8px;border-radius:6px;color:var(--fg-2);text-decoration:none;font:500 13px/1 var(--sans)}
+.nav a.on{background:var(--gray-50);color:var(--fg-1)}
+.nav a.on .i{color:var(--accent)}
+.main{min-width:0}
+.topbar{height:56px;border-bottom:1px solid var(--border);background:rgba(255,255,255,.88);display:flex;align-items:center;padding:0 24px;gap:8px;color:var(--fg-3);font-size:13px}
+.topbar b{color:var(--fg-1);font-weight:500}
+.page{padding:24px}
+.content-only .page{padding:24px}
+
+/* ---------- PageHeader + Tabs ---------- */
+.ph{margin-bottom:20px}
+.ph-row{display:flex;align-items:center;gap:10px}
+.ph h1{font-size:24px;line-height:1.25;font-weight:600;letter-spacing:-.015em;margin:0}
+.ph p{margin:4px 0 0;color:var(--fg-2);font-size:14px}
+.tabs{display:flex;gap:20px;border-bottom:1px solid var(--border);margin-top:16px}
+.tabs a{font:500 13px/1 var(--sans);color:var(--fg-2);text-decoration:none;padding:10px 0 12px;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs a.on{color:var(--fg-1);border-bottom-color:var(--accent)}
+
+/* ---------- Controls ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:6px;font:500 13px/1 var(--sans);border:1px solid transparent;white-space:nowrap;cursor:default;color:var(--fg-1);background:transparent}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}
+.btn.primary{background:var(--primary);color:var(--primary-fg)}
+.btn.secondary{background:#fff;border-color:var(--border-strong);box-shadow:var(--shadow-1)}
+.btn.danger{background:var(--danger);color:var(--fg-on-accent)}
+.btn.ghost{color:var(--fg-2)}
+.btn[disabled],.btn.disabled{opacity:1;color:var(--fg-disabled);background:var(--gray-50);border-color:var(--border-subtle);box-shadow:none}
+.btn.link{padding:0;height:auto;color:var(--fg-1);text-decoration:underline;text-decoration-color:var(--border-strong);text-underline-offset:3px}
+.badge{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:4px;font:500 12px/1 var(--sans);border:1px solid;white-space:nowrap}
+.badge.info{background:var(--info-subtle);color:var(--info-fg);border-color:var(--info-border)}
+.badge.warning{background:var(--warning-subtle);color:var(--warning-fg);border-color:var(--warning-border)}
+.badge.accent{background:var(--accent-subtle);color:var(--accent-subtle-fg);border-color:#FFE0D4}
+.badge.neutral{background:var(--neutral-subtle);color:var(--neutral-fg);border-color:var(--neutral-border)}
+.badge.success{background:var(--success-subtle);color:var(--success-fg);border-color:var(--success-border)}
+.badge .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.cb{width:16px;height:16px;border-radius:4px;border:1px solid var(--border-control);background:#fff;display:inline-grid;place-items:center;flex:none;vertical-align:middle}
+.cb.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.cb.mixed{background:var(--accent);border-color:var(--accent)}
+.cb.mixed::after{content:"";width:8px;height:2px;background:#fff;border-radius:1px}
+.cb.off{background:var(--gray-50);border-color:var(--gray-200)}
+.cb .i{width:12px;height:12px;stroke-width:3}
+.radio{width:16px;height:16px;border-radius:50%;border:1px solid var(--border-control);background:#fff;display:inline-grid;place-items:center;flex:none;margin-top:2px}
+.radio.on{border-color:var(--accent);border-width:5px}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label,.field .lab{font:500 13px/1.3 var(--sans);color:var(--fg-1)}
+.field .hint{font-size:12px;line-height:1.4;color:var(--fg-3)}
+.field .opt{color:var(--fg-3);font-weight:400}
+.input{height:32px;border:1px solid var(--border-control);border-radius:6px;background:#fff;box-shadow:var(--shadow-1);padding:0 10px;display:flex;align-items:center;gap:8px;font-size:14px;color:var(--fg-1)}
+.input.num{width:100%;justify-content:flex-end}
+.input.ph{color:var(--fg-3)}
+.input.focus{border-color:var(--accent);box-shadow:var(--focus-ring)}
+.input.ro{background:var(--gray-50);border-color:var(--border-strong);box-shadow:none;color:var(--fg-2)}
+.input.changed{border-color:var(--warning);}
+.select{justify-content:space-between;min-width:260px;cursor:default}
+.select .v{display:flex;align-items:center;gap:8px;min-width:0}
+.select .chev{color:var(--fg-3)}
+
+/* ---------- Card + DataTable ---------- */
+.card{background:#fff;border:1px solid var(--border);border-radius:8px}
+.card-h{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:16px 20px;border-bottom:1px solid var(--border)}
+.card-h h3{font:600 14px/1.4 var(--sans);margin:0}
+.card-h .sub{font-size:13px;line-height:1.45;color:var(--fg-2);margin-top:2px}
+.card-h .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.card-b{padding:20px}
+.dt{width:100%;border-collapse:collapse}
+.dt th{background:var(--surface-sunken);font:500 12px/1.3 var(--sans);color:var(--fg-2);text-align:left;padding:10px 12px;border-bottom:1px solid var(--border)}
+.dt td{padding:0 12px;height:52px;border-bottom:1px solid var(--border-subtle);vertical-align:middle}
+.dt tr:last-child td{border-bottom:0}
+.dt .r{text-align:right}
+.dt .c{width:44px;padding-left:20px}
+.dt td.muted{color:var(--fg-2)}
+.dt tr.sel td{background:var(--surface-selected)}
+.dt tr.hov td{background:var(--surface-hover)}
+.snap{display:flex;flex-direction:column;line-height:1.35}
+.snap .lab{font:500 13px/1.3 var(--sans)}
+.snap .nm{font-family:var(--mono);font-size:13px;color:var(--fg-1)}
+.snap .lab + .nm{font-size:12px;color:var(--fg-3)}
+.row-acts{display:inline-flex;gap:4px;justify-content:flex-end}
+.count{display:inline-flex;align-items:center;gap:6px;color:var(--fg-1);border-bottom:1px dashed var(--border-strong);padding-bottom:1px}
+.toolbar{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.toolbar .lab{font:500 13px/1.3 var(--sans);color:var(--fg-2)}
+
+/* ---------- Floating: menu, tooltip, dialog ---------- */
+.float{position:absolute;z-index:5}
+.menu{background:var(--surface-raised);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow-3);padding:4px;width:360px}
+.menu .opt{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border-radius:6px}
+.menu .opt .t{font:500 13px/1.3 var(--sans);color:var(--fg-1)}
+.menu .opt .d{font-size:12px;line-height:1.4;color:var(--fg-3);margin-top:2px}
+.menu .opt .ck{width:16px;color:var(--accent);margin-top:1px}
+.menu .opt.on{background:var(--gray-50)}
+.menu .opt.hl{background:var(--control-hover);outline:1px solid var(--border-subtle)}
+.menu .sep{height:1px;background:var(--border-subtle);margin:4px 6px}
+.tip{background:var(--surface-inverse);color:var(--fg-inverse);border-radius:4px;padding:8px 10px;font-size:12px;line-height:1.5;box-shadow:var(--shadow-3);width:max-content;max-width:280px}
+.tip .mono{font-size:12px}
+.tip::before{content:"";position:absolute;left:24px;top:-4px;width:8px;height:8px;background:var(--surface-inverse);transform:rotate(45deg)}
+.overlay{position:absolute;inset:0;background:var(--overlay);display:flex;align-items:center;justify-content:center;padding:32px;z-index:10}
+.dialog{background:#fff;border-radius:12px;box-shadow:var(--shadow-3);width:560px;max-width:100%}
+.dialog.w600{width:600px}
+.dialog-h{padding:20px 24px 0;display:flex;gap:12px}
+.dialog-h .ic{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;flex:none}
+.dialog-h .ic.danger{background:var(--danger-subtle);color:var(--danger)}
+.dialog-h .ic.warning{background:var(--warning-subtle);color:var(--warning-fg)}
+.dialog-h h4{font:600 16px/1.4 var(--sans);margin:4px 0 0}
+.dialog-h p{margin:4px 0 0;color:var(--fg-2);font-size:14px}
+.dialog-b{padding:20px 24px;display:flex;flex-direction:column;gap:16px}
+.dialog-f{padding:16px 24px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px;background:#fff;border-radius:0 0 12px 12px}
+.ghost-page{filter:saturate(.9)}
+
+/* ---------- Feedback ---------- */
+.alert{display:flex;gap:10px;border:1px solid;border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.45}
+.alert .t{font-weight:600;margin-bottom:2px}
+.alert.warning{background:var(--warning-subtle);border-color:var(--warning-border);color:var(--warning-fg)}
+.alert.danger{background:var(--danger-subtle);border-color:var(--danger-border);color:var(--danger-fg)}
+.alert.info{background:var(--info-subtle);border-color:var(--info-border);color:var(--info-fg)}
+.alert .i{margin-top:1px}
+.alert .body{color:var(--fg-1)}
+.list{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.list li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-bottom:1px solid var(--border-subtle);font-size:13px}
+.list li:last-child{border-bottom:0}
+.list .tg{display:flex;flex-direction:column;min-width:0}
+.list .tg .nm{font-family:var(--mono);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list .tg .ds{font-size:12px;color:var(--fg-3)}
+.sec-t{font:500 13px/1.3 var(--sans);color:var(--fg-1);margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.tick{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface-sunken)}
+.tick .t{font:500 13px/1.3 var(--sans)}
+.tick .d{font-size:12px;color:var(--fg-3);margin-top:2px}
+.empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:48px 24px;gap:6px}
+.empty .ic{width:40px;height:40px;border-radius:8px;background:var(--gray-50);border:1px solid var(--border);display:grid;place-items:center;color:var(--fg-2);margin-bottom:6px}
+.empty h5{font:600 14px/1.4 var(--sans);margin:0}
+.empty p{margin:0;color:var(--fg-2);font-size:13px;max-width:420px}
+.empty .acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:10px}
+.strip{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--info-subtle);border:1px solid var(--info-border);color:var(--info-fg);border-radius:8px;padding:8px 8px 8px 14px;margin-bottom:12px;font-size:13px}
+.strip .l{display:flex;align-items:center;gap:8px}
+.strip .mono{color:var(--fg-1)}
+.crumbs{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--fg-2)}
+.crumbs .cur{color:var(--fg-1);font-weight:500}
+.crumbs .i{color:var(--fg-3)}
+.fname{display:flex;align-items:center;gap:10px}
+.fname .i{color:var(--fg-3)}
+.fname.dir .i{color:var(--fg-2)}
+.dl{display:grid;grid-template-columns:200px minmax(0,1fr);border-top:1px solid var(--border-subtle)}
+.dl > div{padding:16px 0;border-bottom:1px solid var(--border-subtle)}
+.dl .k{font:500 13px/1.3 var(--sans);color:var(--fg-1)}
+.dl .k .hint{display:block;font-weight:400;color:var(--fg-3);font-size:12px;margin-top:4px}
+.ret-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.radio-row{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1px solid var(--border);border-radius:8px}
+.radio-row.on{border-color:var(--accent);background:#fff;box-shadow:0 0 0 1px var(--accent) inset}
+.radio-row .t{font:500 13px/1.3 var(--sans)}
+.radio-row .d{font-size:12.5px;color:var(--fg-2);margin-top:2px}
+.radio-group{display:flex;flex-direction:column;gap:8px}
+.arrow{color:var(--fg-3);font-size:12px}
+.kbd-old{color:var(--fg-3);text-decoration:line-through;margin-right:6px}
+</style>
+</head>
+<body>
+
+<!-- Lucide icons (stroke 1.75), inlined so the file loads nothing from outside. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-dash" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+    <symbol id="i-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+    <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></symbol>
+    <symbol id="i-chev-d" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+    <symbol id="i-arrow-r" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+    <symbol id="i-folder-x" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="m9.5 10.5 5 5"/><path d="m14.5 10.5-5 5"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+  </defs>
+</svg>
+
+<div class="doc">
+  <header class="doc-head">
+    <div class="over">NotLost · Design · Snapshots 0005 · Browse 0006</div>
+    <h1>Snapshots per dataset</h1>
+    <p>Each dataset gets its own snapshots and its own retention, as sanoid did. Disk › Snapshots works on the <strong>whole disk</strong> or on <strong>one dataset</strong>. Disk › Files can browse one dataset with that dataset's own snapshots, so the <code>autosnap_*</code> snapshots on the child datasets open again.</p>
+    <p>The example is the user's pool <code>external-backup</code>. Its root dataset is almost empty, and the data is in <code>backups</code> (with <code>backups/photos</code>), <code>multimedia</code>, <code>music</code> and <code>pve</code> (with the volume <code>pve/vm-101-disk-0</code>). The jobs <em>Home backups</em> and <em>Music library</em> target <code>backups</code> and <code>music</code>. Every screen uses <code>@notlost/design-system</code> components only: SelectMenu, DataTable, Badge, Tooltip, Dialog, RadioGroup, Checkbox, Alert, EmptyState, Breadcrumbs.</p>
+    <nav class="doc-toc">
+      <a href="#f1">1 · Snapshots, whole disk</a><a href="#f2">2 · Scope picker</a><a href="#f3">3 · Dataset scope</a><a href="#f4">4 · Edit retention</a><a href="#f5">5 · Remove with Other</a><a href="#f6">6 · Protect Other</a><a href="#f7">7 · Take snapshot</a><a href="#f8">8 · Files, whole disk</a><a href="#f9">9 · Files, dataset scope</a><a href="#f10">10 · Disk › Settings</a>
+    </nav>
+  </header>
+
+  <!-- ===================================================== 1 -->
+  <section class="frame" id="f1">
+    <div class="frame-head"><span class="n">01</span><h2>Disk › Snapshots, whole disk</h2></div>
+    <div class="frame-body">
+      <div class="screen">
+        <div class="app">
+          <aside class="sidebar">
+            <div class="brand"><span class="brand-mark"><span></span></span>NotLost</div>
+            <div class="nav-label">Backup</div>
+            <nav class="nav">
+              <a><svg class="i"><use href="#i-dash"/></svg>Overview</a>
+              <a class="on"><svg class="i"><use href="#i-drive"/></svg>Disks</a>
+              <a><svg class="i"><use href="#i-refresh"/></svg>Sync jobs</a>
+              <a><svg class="i"><use href="#i-activity"/></svg>Run history</a>
+              <a><svg class="i"><use href="#i-scroll"/></svg>Audit log</a>
+            </nav>
+          </aside>
+          <div class="main">
+            <div class="topbar">Disks <svg class="i sm"><use href="#i-chev-r"/></svg> <b>External backup</b></div>
+            <div class="page">
+              <div class="ph">
+                <div class="ph-row"><h1>External backup</h1><span class="badge success"><span class="dot"></span>Awake</span></div>
+                <p>WD Elements 12TB · Pool external-backup</p>
+                <nav class="tabs"><a>Overview</a><a>Sync jobs</a><a class="on">Snapshots</a><a>Files</a><a>Settings</a></nav>
+              </div>
+              <div class="toolbar">
+                <span class="lab">Scope</span>
+                <span class="input select"><span class="v"><svg class="i sm faint"><use href="#i-layers"/></svg>Whole disk</span><svg class="i sm chev"><use href="#i-chev-d"/></svg></span>
+              </div>
+              <div class="card">
+                <div class="card-h">
+                  <div><h3>Snapshots</h3><div class="sub">Disk retention: 7 days, 4 weeks, 6 months · 2 datasets have their own</div></div>
+                  <div class="acts">
+                    <button class="btn secondary">Edit retention</button>
+                    <button class="btn secondary">Protect selected</button>
+                    <button class="btn danger">Remove selected</button>
+                    <button class="btn primary">Take snapshot</button>
+                  </div>
+                </div>
+                <table class="dt">
+                  <thead><tr><th class="c"><span class="cb mixed"></span></th><th>Snapshot</th><th>Kind</th><th class="r">Datasets</th><th>Created</th><th class="r">Used</th><th class="r">Referenced</th><th>Status</th><th></th></tr></thead>
+                  <tbody>
+                    <tr><td class="c"><span class="cb"></span></td><td><div class="snap"><span class="nm">notlost-auto-20261207T020014Z</span></div></td><td class="muted">Automatic</td><td class="r"><span class="count">2</span></td><td class="muted">7 Dec, 02:00</td><td class="r">1.2 GB</td><td class="r">812 GB</td><td class="faint">—</td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Protect</button></span></td></tr>
+                    <tr><td class="c"><span class="cb"></span></td><td><div class="snap"><span class="nm">notlost-auto-20261207T013502Z</span></div></td><td class="muted">Automatic</td><td class="r"><span class="count">1</span></td><td class="muted">7 Dec, 01:35</td><td class="r">96 MB</td><td class="r">214 GB</td><td class="faint">—</td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Protect</button></span></td></tr>
+                    <tr><td class="c"><span class="cb off"></span></td><td><div class="snap"><span class="lab">Before photo reorg</span><span class="nm">notlost-manual-20261205T182240Z</span></div></td><td class="muted">Manual</td><td class="r"><span class="count">2</span></td><td class="muted">5 Dec, 18:22</td><td class="r">4.8 GB</td><td class="r">806 GB</td><td><span class="badge neutral"><svg class="i sm"><use href="#i-shield"/></svg>Partly protected</span></td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Protect</button></span></td></tr>
+                    <tr class="sel"><td class="c"><span class="cb on"><svg class="i"><use href="#i-check"/></svg></span></td><td><div class="snap"><span class="nm">autosnap_2026-12-01_00:00:01_monthly</span></div></td><td class="muted">Other</td><td class="r" style="position:relative"><span class="count">4</span>
+                      <div class="float" style="left:-6px;top:44px"><div class="tip" style="position:relative;text-align:left">Held by 4 datasets<br><span class="mono">external-backup/backups</span><br><span class="mono">external-backup/multimedia</span><br><span class="mono">external-backup/music</span><br><span class="mono">external-backup/pve</span></div></div>
+                    </td><td class="muted">1 Dec, 00:00</td><td class="r">23.6 GB</td><td class="r">2.71 TB</td><td class="faint">—</td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Protect</button></span></td></tr>
+                    <tr><td class="c"><span class="cb off"></span></td><td><div class="snap"><span class="nm">autosnap_2026-01-01_00:00:01_yearly</span></div></td><td class="muted">Other</td><td class="r"><span class="count">3</span></td><td class="muted">1 Jan, 00:00</td><td class="r">188 GB</td><td class="r">2.12 TB</td><td><span class="badge info"><svg class="i sm"><use href="#i-shield"/></svg>Protected</span></td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Unprotect</button></span></td></tr>
+                    <tr><td class="c"><span class="cb off"></span></td><td><div class="snap"><span class="nm">notlost-auto-20261130T020009Z</span></div></td><td class="muted">Automatic</td><td class="r"><span class="count">7</span></td><td class="muted">30 Nov, 02:00</td><td class="r">2.3 GB</td><td class="r">2.69 TB</td><td><span class="badge accent">Being viewed</span></td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Protect</button></span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>The <strong>Scope</strong> SelectMenu sits in a toolbar above the card, so the card's actions keep their place. Whole disk is the default and has no <code>dataset</code> in the address.</li>
+          <li><strong>Datasets</strong> counts how many datasets hold the name, right-aligned. A Tooltip lists their full names, shallowest first.</li>
+          <li><strong>Partly protected</strong> is a neutral Badge. Its Tooltip says "Protected on 1 of 2 datasets". The row can't be selected, but Protect still applies the hold where it's missing.</li>
+          <li>Other snapshots (<code>autosnap_*</code>) can be selected and protected. On the whole disk a name can be selected only when none of its datasets holds it or is viewing it.</li>
+          <li>The old recursive <code>notlost-auto-</code> snapshot from 30 Nov is on all 7 datasets. No migration is needed.</li>
+          <li>The subtitle names the disk's policy and how many datasets have their own.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 2 -->
+  <section class="frame" id="f2">
+    <div class="frame-head"><span class="n">02</span><h2>The Scope picker, open</h2></div>
+    <div class="frame-body">
+      <div class="screen content-only">
+        <div class="page" style="min-height:640px">
+          <div class="ph">
+            <div class="ph-row"><h1>External backup</h1><span class="badge success"><span class="dot"></span>Awake</span></div>
+            <p>WD Elements 12TB · Pool external-backup</p>
+            <nav class="tabs"><a>Overview</a><a>Sync jobs</a><a class="on">Snapshots</a><a>Files</a><a>Settings</a></nav>
+          </div>
+          <div class="toolbar" style="position:relative">
+            <span class="lab">Scope</span>
+            <span class="input select focus"><span class="v"><svg class="i sm faint"><use href="#i-layers"/></svg>Whole disk</span><svg class="i sm chev"><use href="#i-chev-d"/></svg></span>
+            <div class="float" style="left:50px;top:40px">
+              <div class="menu" role="listbox">
+                <div class="opt on"><span class="ck"><svg class="i sm"><use href="#i-check"/></svg></span><div><div class="t">Whole disk</div><div class="d">Every dataset, snapshots grouped by name</div></div></div>
+                <div class="sep"></div>
+                <div class="opt"><span class="ck"></span><div><div class="t">external-backup</div><div class="d">3 snapshots · Disk retention</div></div></div>
+                <div class="opt hl"><span class="ck"></span><div><div class="t">backups</div><div class="d">41 snapshots · Own retention · Home backups</div></div></div>
+                <div class="opt"><span class="ck"></span><div><div class="t">backups/photos</div><div class="d">38 snapshots · Retention from backups</div></div></div>
+                <div class="opt"><span class="ck"></span><div><div class="t">multimedia</div><div class="d">12 snapshots · Disk retention</div></div></div>
+                <div class="opt"><span class="ck"></span><div><div class="t">music</div><div class="d">29 snapshots · Disk retention · Music library</div></div></div>
+                <div class="opt"><span class="ck"></span><div><div class="t">pve</div><div class="d">14 snapshots · Own retention</div></div></div>
+                <div class="opt"><span class="ck"></span><div><div class="t">pve/vm-101-disk-0</div><div class="d">Volume · 14 snapshots · Retention from pve</div></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="card" style="opacity:.55">
+            <div class="card-h"><div><h3>Snapshots</h3><div class="sub">Disk retention: 7 days, 4 weeks, 6 months · 2 datasets have their own</div></div></div>
+            <div style="height:300px"></div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>Options follow <code>zfs list</code> order, parents before children. SelectMenu has no indentation, so the label is the <strong>path below the pool</strong>, and the pool's name stands for the root dataset.</li>
+          <li>The second line gives the snapshot count, where the retention comes from, and the jobs that target the dataset. A volume says "Volume".</li>
+          <li>The root dataset's retention is always the disk's.</li>
+          <li>While the disk is asleep the picker is disabled, with the hint "Wake the disk to choose a dataset".</li>
+          <li>Choosing a scope sets <code>?dataset=external-backup/backups</code>, so the scope survives a reload and can be linked.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 3 -->
+  <section class="frame" id="f3">
+    <div class="frame-head"><span class="n">03</span><h2>Disk › Snapshots, scope <code>backups</code></h2></div>
+    <div class="frame-body">
+      <div class="screen content-only">
+        <div class="page">
+          <div class="ph">
+            <div class="ph-row"><h1>External backup</h1><span class="badge success"><span class="dot"></span>Awake</span></div>
+            <p>WD Elements 12TB · Pool external-backup</p>
+            <nav class="tabs"><a>Overview</a><a>Sync jobs</a><a class="on">Snapshots</a><a>Files</a><a>Settings</a></nav>
+          </div>
+          <div class="toolbar">
+            <span class="lab">Scope</span>
+            <span class="input select"><span class="v">backups</span><svg class="i sm chev"><use href="#i-chev-d"/></svg></span>
+            <span class="cap faint">Target of Home backups</span>
+          </div>
+          <div class="card">
+            <div class="card-h">
+              <div><h3>Snapshots of backups</h3><div class="sub">Keeps 7 days, 4 weeks, 12 months, 3 years · own retention</div></div>
+              <div class="acts">
+                <button class="btn secondary">Edit retention</button>
+                <button class="btn secondary">Protect selected</button>
+                <button class="btn danger">Remove selected</button>
+                <button class="btn primary">Take snapshot</button>
+              </div>
+            </div>
+            <table class="dt">
+              <thead><tr><th class="c"><span class="cb mixed"></span></th><th>Snapshot</th><th>Kind</th><th>Created</th><th class="r">Used</th><th class="r">Referenced</th><th>Status</th><th></th></tr></thead>
+              <tbody>
+                <tr><td class="c"><span class="cb"></span></td><td><div class="snap"><span class="nm">notlost-auto-20261207T020014Z</span></div></td><td class="muted">Automatic</td><td class="muted">7 Dec, 02:00</td><td class="r">640 MB</td><td class="r">602 GB</td><td class="faint">—</td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Protect</button></span></td></tr>
+                <tr><td class="c"><span class="cb"></span></td><td><div class="snap"><span class="lab">Before photo reorg</span><span class="nm">notlost-manual-20261205T182240Z</span></div></td><td class="muted">Manual</td><td class="muted">5 Dec, 18:22</td><td class="r">3.1 GB</td><td class="r">598 GB</td><td class="faint">—</td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Protect</button></span></td></tr>
+                <tr class="sel"><td class="c"><span class="cb on"><svg class="i"><use href="#i-check"/></svg></span></td><td><div class="snap"><span class="nm">autosnap_2026-12-06_00:00:01_daily</span></div></td><td class="muted">Other</td><td class="muted">6 Dec, 00:00</td><td class="r">212 MB</td><td class="r">601 GB</td><td class="faint">—</td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Protect</button></span></td></tr>
+                <tr class="sel"><td class="c"><span class="cb on"><svg class="i"><use href="#i-check"/></svg></span></td><td><div class="snap"><span class="nm">autosnap_2026-12-05_00:00:01_daily</span></div></td><td class="muted">Other</td><td class="muted">5 Dec, 00:00</td><td class="r">188 MB</td><td class="r">600 GB</td><td class="faint">—</td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Protect</button></span></td></tr>
+                <tr class="hov"><td class="c"><span class="cb"></span></td><td><div class="snap"><span class="nm">autosnap_2026-12-01_00:00:01_monthly</span></div></td><td class="muted">Other</td><td class="muted">1 Dec, 00:00</td><td class="r">4.4 GB</td><td class="r">596 GB</td><td class="faint">—</td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Protect</button></span></td></tr>
+                <tr><td class="c"><span class="cb off"></span></td><td><div class="snap"><span class="nm">autosnap_2026-01-01_00:00:01_yearly</span></div></td><td class="muted">Other</td><td class="muted">1 Jan, 00:00</td><td class="r">61 GB</td><td class="r">540 GB</td><td><span class="badge info"><svg class="i sm"><use href="#i-shield"/></svg>Protected</span></td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button><button class="btn secondary sm">Unprotect</button></span></td></tr>
+                <tr><td class="c"><span class="cb off"></span></td><td><div class="snap"><span class="nm">autosnap_2025-01-01_00:00:01_yearly</span></div></td><td class="muted">Other</td><td class="muted">1 Jan 2025, 00:00</td><td class="r">74 GB</td><td class="r">471 GB</td><td><span class="badge warning">Another tag, can't release</span></td><td class="r"><span class="row-acts"><button class="btn secondary sm">Browse</button></span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>Only the snapshots of <code>external-backup/backups</code> itself are listed, not those of <code>backups/photos</code>. There is no Datasets column. Used, Referenced and holds are this dataset's own.</li>
+          <li>The card title names the scope, and the subtitle gives the <strong>effective policy</strong> and where it comes from: "own retention", "from <code>backups</code>" or "disk retention".</li>
+          <li>Other snapshots are listed, browsable and selectable. Protect, Remove and Unprotect on them always ask first (frames 5 and 6).</li>
+          <li>"Another tag, can't release" is a hold that sanoid or the user made by hand. NotLost never releases it.</li>
+          <li>Each action acts on <code>backups@name</code> only. Take snapshot fills in <code>backups</code> as the dataset.</li>
+          <li>For a volume such as <code>pve/vm-101-disk-0</code>, the rows have no Browse.</li>
+          <li>Empty: "No snapshots of <code>backups</code> yet", with Take snapshot. If the dataset is gone from the pool, an Alert offers <strong>Show the whole disk</strong>.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 4 -->
+  <section class="frame" id="f4">
+    <div class="frame-head"><span class="n">04</span><h2>Edit retention of a dataset, lowering a count</h2></div>
+    <div class="frame-body">
+      <div class="screen content-only" style="min-height:860px">
+        <div class="page ghost-page">
+          <div class="ph"><div class="ph-row"><h1>External backup</h1></div><p>WD Elements 12TB · Pool external-backup</p><nav class="tabs"><a>Overview</a><a>Sync jobs</a><a class="on">Snapshots</a><a>Files</a><a>Settings</a></nav></div>
+          <div class="card" style="height:600px"></div>
+        </div>
+        <div class="overlay">
+          <div class="dialog w600" role="dialog">
+            <div class="dialog-h"><div><h4>Edit retention of <code>backups</code></h4><p>How many automatic snapshots <code>backups</code> keeps: the newest of each day, week, month and year. Datasets below it that have no retention of their own use the same. Manual, protected and Other snapshots are always kept.</p></div></div>
+            <div class="dialog-b">
+              <div class="radio-group" role="radiogroup" aria-label="Retention of backups">
+                <div class="radio-row"><span class="radio"></span><div><div class="t">Use the parent's</div><div class="d">Disk retention: 7 days, 4 weeks, 6 months, 0 years</div></div></div>
+                <div class="radio-row on"><span class="radio on"></span><div style="flex:1"><div class="t">Its own</div><div class="d">Also used by <code>backups/photos</code>, which has none of its own.</div>
+                  <div class="ret-grid" style="margin-top:12px">
+                    <div class="field"><label>Days</label><span class="input num">7</span></div>
+                    <div class="field"><label>Weeks</label><span class="input num">4</span></div>
+                    <div class="field"><label>Months</label><span class="input num focus">6</span><span class="hint">Was 12</span></div>
+                    <div class="field"><label>Years</label><span class="input num">3</span></div>
+                  </div>
+                </div></div>
+              </div>
+              <div class="alert warning"><svg class="i"><use href="#i-alert"/></svg><div><div class="t">The next prune removes 6 snapshots</div><div class="body">Months went down from 12 to 6, so <code>backups</code> and <code>backups/photos</code> keep fewer monthly snapshots.</div></div></div>
+              <ul class="list">
+                <li><span class="tg"><span class="nm">external-backup/backups@notlost-auto-20260601T020011Z</span><span class="ds">1 Jun 2026, 02:00</span></span><span class="cap muted">9.2 GB</span></li>
+                <li><span class="tg"><span class="nm">external-backup/backups@notlost-auto-20260501T020010Z</span><span class="ds">1 May 2026, 02:00</span></span><span class="cap muted">7.8 GB</span></li>
+                <li><span class="tg"><span class="nm">external-backup/backups@notlost-auto-20260401T020012Z</span><span class="ds">1 Apr 2026, 02:00</span></span><span class="cap muted">6.1 GB</span></li>
+                <li><span class="tg"><span class="nm">external-backup/backups/photos@notlost-auto-20260601T020011Z</span><span class="ds">1 Jun 2026, 02:00 · inherits from backups</span></span><span class="cap muted">2.4 GB</span></li>
+                <li><span class="tg"><span class="nm">external-backup/backups/photos@notlost-auto-20260501T020010Z</span><span class="ds">1 May 2026, 02:00 · inherits from backups</span></span><span class="cap muted">1.9 GB</span></li>
+                <li><span class="tg"><span class="nm">external-backup/backups/photos@notlost-auto-20260401T020012Z</span><span class="ds">1 Apr 2026, 02:00 · inherits from backups</span></span><span class="cap muted">1.3 GB</span></li>
+              </ul>
+              <div class="cap muted">Space freed: 28.7 GB</div>
+            </div>
+            <div class="dialog-f"><button class="btn secondary">Cancel</button><button class="btn danger">Save and remove 6</button></div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>A <strong>RadioGroup</strong> chooses between <strong>Use the parent's</strong> (read-only, naming the source and its counts) and <strong>Its own</strong>. Its own starts from the inherited counts.</li>
+          <li>Four counts, with <strong>Years</strong> new. Each is 0 to 999, and at least one must be 1 or more.</li>
+          <li>Lowering any count, or going back to a parent's policy that has lower counts, shows the dry-run list, one <code>dataset@name</code> per row. It covers this dataset and every dataset below it that inherits, and gives the space freed. Save then becomes a danger button that says how many go.</li>
+          <li>In the Whole disk scope the same dialog edits the <strong>disk's</strong> policy, with no RadioGroup. It works while the disk is asleep, and then says the list can't be shown.</li>
+          <li>A dataset's own policy needs the disk awake. The root dataset's dialog is the disk's.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 5 -->
+  <section class="frame" id="f5">
+    <div class="frame-head"><span class="n">05</span><h2>Remove snapshots, with Other snapshots in the selection</h2></div>
+    <div class="frame-body">
+      <div class="screen content-only" style="min-height:780px">
+        <div class="page ghost-page">
+          <div class="ph"><div class="ph-row"><h1>External backup</h1></div><p>WD Elements 12TB · Pool external-backup</p><nav class="tabs"><a>Overview</a><a>Sync jobs</a><a class="on">Snapshots</a><a>Files</a><a>Settings</a></nav></div>
+          <div class="card" style="height:560px"></div>
+        </div>
+        <div class="overlay">
+          <div class="dialog" role="dialog">
+            <div class="dialog-h"><span class="ic danger"><svg class="i"><use href="#i-alert"/></svg></span><div><h4>Remove 3 snapshots from <code>backups</code>?</h4><p>Removed snapshots can't be brought back. This action is recorded in the audit log.</p></div></div>
+            <div class="dialog-b">
+              <section>
+                <h5 class="sec-t">Removes 3 snapshots</h5>
+                <ul class="list">
+                  <li><span class="tg"><span class="nm">external-backup/backups@notlost-auto-20261130T020009Z</span><span class="ds">Automatic · 30 Nov, 02:00</span></span><span class="cap muted">1.1 GB</span></li>
+                  <li><span class="tg"><span class="nm">external-backup/backups@autosnap_2026-12-06_00:00:01_daily</span><span class="ds">Other · 6 Dec, 00:00</span></span><span class="cap muted">212 MB</span></li>
+                  <li><span class="tg"><span class="nm">external-backup/backups@autosnap_2026-12-05_00:00:01_daily</span><span class="ds">Other · 5 Dec, 00:00</span></span><span class="cap muted">188 MB</span></li>
+                </ul>
+                <div class="cap muted" style="margin-top:8px">Space freed: 1.6 GB</div>
+              </section>
+              <div class="alert warning"><svg class="i"><use href="#i-alert"/></svg><div><div class="t">2 of them were not made by NotLost</div><div class="body"><code>autosnap_2026-12-06_00:00:01_daily</code> and <code>autosnap_2026-12-05_00:00:01_daily</code> were made by another tool, such as sanoid, which may rely on them.</div></div></div>
+              <label class="tick"><span class="cb"></span><span><span class="t">Remove snapshots NotLost didn't make</span><span class="d" style="display:block">Needed to remove the 2 Other snapshots above.</span></span></label>
+            </div>
+            <div class="dialog-f"><button class="btn secondary">Cancel</button><button class="btn danger disabled" disabled>Remove snapshots</button></div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>The list comes from the dry run, with one row per <code>dataset@name</code> and the real space freed.</li>
+          <li>When the selection holds any Other snapshot, a warning names them, and <strong>Remove snapshots</strong> stays disabled until the tick is set. The request then carries <code>confirmOther: true</code>. Without it the server answers 409 <code>confirmation-required</code>.</li>
+          <li>The title names the scope: "from <code>backups</code>", or "from 4 datasets" on the whole disk.</li>
+          <li>On the whole disk, a name goes from all its datasets or not at all. A refused target is listed under "Can't remove", with its reason (protected, being viewed, or ZFS's own message) and the hint "Remove it dataset by dataset".</li>
+          <li>Each target is destroyed on its own, as <code>zfs destroy external-backup/backups@&lt;name&gt;</code>, never with <code>-r</code> or <code>-R</code>.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 6 -->
+  <section class="frame" id="f6">
+    <div class="frame-head"><span class="n">06</span><h2>Protect an Other snapshot</h2></div>
+    <div class="frame-body">
+      <div class="screen content-only" style="min-height:520px">
+        <div class="page ghost-page">
+          <div class="ph"><div class="ph-row"><h1>External backup</h1></div><p>WD Elements 12TB · Pool external-backup</p><nav class="tabs"><a>Overview</a><a>Sync jobs</a><a class="on">Snapshots</a><a>Files</a><a>Settings</a></nav></div>
+          <div class="card" style="height:320px"></div>
+        </div>
+        <div class="overlay">
+          <div class="dialog" role="dialog" style="width:520px">
+            <div class="dialog-h"><span class="ic warning"><svg class="i"><use href="#i-shield"/></svg></span><div><h4>Protect <code>autosnap_2026-12-01_00:00:01_monthly</code>?</h4><p>NotLost didn't make this snapshot of <code>backups</code>. While it's protected, neither NotLost nor the tool that made it, such as sanoid, can remove it. Unprotect it to let them again.</p></div></div>
+            <div class="dialog-b" style="padding-top:12px">
+              <ul class="list">
+                <li><span class="tg"><span class="nm">external-backup/backups@autosnap_2026-12-01_00:00:01_monthly</span><span class="ds">Other · 1 Dec, 00:00 · 4.4 GB used</span></span></li>
+              </ul>
+            </div>
+            <div class="dialog-f"><button class="btn secondary">Cancel</button><button class="btn primary">Protect snapshot</button></div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>Protect and Unprotect apply to NotLost's own snapshots at once, as today. For an Other snapshot they always ask first, and the request carries <code>confirmOther: true</code>.</li>
+          <li>Unprotect of an Other snapshot reads "Unprotect <code>autosnap_…</code>?" and says that the tool that made it may then remove it.</li>
+          <li>Protect selected with Other snapshots in the selection uses this dialog. The title becomes "Protect 3 snapshots?" and every Other one is listed.</li>
+          <li>It runs <code>zfs hold notlost external-backup/backups@&lt;name&gt;</code>, one per target, never <code>-r</code>.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 7 -->
+  <section class="frame" id="f7">
+    <div class="frame-head"><span class="n">07</span><h2>Take snapshot, from the whole disk</h2></div>
+    <div class="frame-body">
+      <div class="screen content-only" style="min-height:560px">
+        <div class="page ghost-page">
+          <div class="ph"><div class="ph-row"><h1>External backup</h1></div><p>WD Elements 12TB · Pool external-backup</p><nav class="tabs"><a>Overview</a><a>Sync jobs</a><a class="on">Snapshots</a><a>Files</a><a>Settings</a></nav></div>
+          <div class="card" style="height:360px"></div>
+        </div>
+        <div class="overlay">
+          <div class="dialog" role="dialog" style="width:500px">
+            <div class="dialog-h"><div><h4>Take snapshot</h4><p>A snapshot of one dataset and the datasets below it, as they are now. Retention never removes it.</p></div></div>
+            <div class="dialog-b">
+              <div class="field"><label>Dataset</label><span class="input select ph"><span class="v">Choose a dataset</span><svg class="i sm chev"><use href="#i-chev-d"/></svg></span><span class="hint">The pool itself, <code>external-backup</code>, covers all 7 datasets.</span></div>
+              <div class="field"><label>Label <span class="opt">(optional)</span></label><span class="input ph">For example, Before photo reorg</span></div>
+            </div>
+            <div class="dialog-f"><button class="btn secondary">Cancel</button><button class="btn primary disabled" disabled>Take snapshot</button></div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>There is no whole-disk snapshot of its own. From the Whole disk scope the <strong>Dataset</strong> field starts empty and is required. From a dataset scope it is filled in with that dataset.</li>
+          <li>Once a dataset is chosen, the hint counts what it covers: "Also covers 1 dataset below it: <code>backups/photos</code>". For the root it reads "Covers all 7 datasets".</li>
+          <li>The dialog runs <code>zfs snapshot -r [-o notlost:label=…] &lt;dataset&gt;@notlost-manual-&lt;UTC time&gt;</code> as one atomic command. It needs the disk awake.</li>
+          <li>Toast: "Snapshot taken on <code>backups</code>".</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 8 -->
+  <section class="frame" id="f8">
+    <div class="frame-head"><span class="n">08</span><h2>Disk › Files, whole disk in a snapshot the root doesn't hold</h2></div>
+    <div class="frame-body">
+      <div class="screen content-only">
+        <div class="page">
+          <div class="ph">
+            <div class="ph-row"><h1>External backup</h1><span class="badge success"><span class="dot"></span>Awake</span></div>
+            <p>WD Elements 12TB · Pool external-backup</p>
+            <nav class="tabs"><a>Overview</a><a>Sync jobs</a><a>Snapshots</a><a class="on">Files</a><a>Settings</a></nav>
+          </div>
+          <div class="toolbar">
+            <span class="lab">Scope</span>
+            <span class="input select" style="min-width:200px"><span class="v"><svg class="i sm faint"><use href="#i-layers"/></svg>Whole disk</span><svg class="i sm chev"><use href="#i-chev-d"/></svg></span>
+            <span class="lab" style="margin-left:8px">View</span>
+            <span class="input select" style="min-width:340px"><span class="v"><svg class="i sm faint"><use href="#i-history"/></svg><span class="mono">autosnap_2026-12-01_00:00:01_monthly</span></span><svg class="i sm chev"><use href="#i-chev-d"/></svg></span>
+          </div>
+          <div class="strip"><span class="l"><svg class="i"><use href="#i-history"/></svg>Snapshot view · <span class="mono">autosnap_2026-12-01_00:00:01_monthly</span> · 1 Dec, 00:00</span><button class="btn secondary sm">Back to live</button></div>
+          <div class="card">
+            <div class="card-h"><nav class="crumbs" aria-label="Path"><span class="cur">external-backup</span></nav></div>
+            <div class="empty">
+              <span class="ic"><svg class="i lg"><use href="#i-folder-x"/></svg></span>
+              <h5>Not in this snapshot</h5>
+              <p><code>external-backup</code> has no snapshot of this name. These datasets below it do:</p>
+              <div class="acts">
+                <button class="btn secondary"><svg class="i sm"><use href="#i-folder"/></svg>backups</button>
+                <button class="btn secondary"><svg class="i sm"><use href="#i-folder"/></svg>multimedia</button>
+                <button class="btn secondary"><svg class="i sm"><use href="#i-folder"/></svg>music</button>
+                <button class="btn secondary"><svg class="i sm"><use href="#i-folder"/></svg>pve</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>On the whole disk, the View menu lists every name on the pool, Other names included.</li>
+          <li>A dataset without the name shows the "Not in this snapshot" EmptyState. It lists the datasets below that hold the name (<code>inSnapshotBelow</code>), each a button that opens it at its own path, still in that snapshot. Volumes are never listed, since they can't be browsed. Before this change, this screen was an empty top level with no way down.</li>
+          <li>If no dataset below holds the name either, it says "No dataset below it has this snapshot either", with Back to live.</li>
+          <li>Live view and NotLost's own <code>notlost-*</code> snapshots browse exactly as they do today.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 9 -->
+  <section class="frame" id="f9">
+    <div class="frame-head"><span class="n">09</span><h2>Disk › Files, scope <code>backups</code>, inside an <code>autosnap</code></h2></div>
+    <div class="frame-body">
+      <div class="screen content-only">
+        <div class="page">
+          <div class="ph">
+            <div class="ph-row"><h1>External backup</h1><span class="badge success"><span class="dot"></span>Awake</span></div>
+            <p>WD Elements 12TB · Pool external-backup</p>
+            <nav class="tabs"><a>Overview</a><a>Sync jobs</a><a>Snapshots</a><a class="on">Files</a><a>Settings</a></nav>
+          </div>
+          <div class="toolbar">
+            <span class="lab">Scope</span>
+            <span class="input select" style="min-width:200px"><span class="v">backups</span><svg class="i sm chev"><use href="#i-chev-d"/></svg></span>
+            <span class="lab" style="margin-left:8px">View</span>
+            <span class="input select" style="min-width:340px"><span class="v"><svg class="i sm faint"><use href="#i-history"/></svg><span class="mono">autosnap_2026-12-01_00:00:01_monthly</span></span><svg class="i sm chev"><use href="#i-chev-d"/></svg></span>
+          </div>
+          <div class="strip"><span class="l"><svg class="i"><use href="#i-history"/></svg>Snapshot view · <span class="mono">external-backup/backups@autosnap_2026-12-01_00:00:01_monthly</span></span><button class="btn secondary sm">Back to live</button></div>
+          <div class="card">
+            <div class="card-h"><nav class="crumbs" aria-label="Path"><span>backups</span><svg class="i sm"><use href="#i-chev-r"/></svg><span class="cur">home</span></nav></div>
+            <table class="dt">
+              <thead><tr><th style="padding-left:20px">Name</th><th>Type</th><th class="r">Size</th><th>Modified</th><th></th></tr></thead>
+              <tbody>
+                <tr><td style="padding-left:20px"><span class="fname dir"><svg class="i"><use href="#i-folder"/></svg>Documents</span></td><td class="muted">Folder</td><td class="r faint">—</td><td class="muted">28 Nov, 21:14</td><td></td></tr>
+                <tr><td style="padding-left:20px"><span class="fname dir"><svg class="i"><use href="#i-folder"/></svg>Projects</span></td><td class="muted">Folder</td><td class="r faint">—</td><td class="muted">30 Nov, 09:02</td><td></td></tr>
+                <tr><td style="padding-left:20px"><span class="fname"><svg class="i"><use href="#i-file"/></svg>contracts-2026.pdf</span></td><td class="muted">File</td><td class="r">2.4 MB</td><td class="muted">14 Nov, 16:40</td><td class="r"><button class="btn ghost sm"><svg class="i sm"><use href="#i-download"/></svg>Download</button></td></tr>
+                <tr><td style="padding-left:20px"><span class="fname"><svg class="i"><use href="#i-file"/></svg>tax-return-2025.zip</span></td><td class="muted">File</td><td class="r">48.1 MB</td><td class="muted">2 Oct, 11:27</td><td class="r"><button class="btn ghost sm"><svg class="i sm"><use href="#i-download"/></svg>Download</button></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="card" style="margin-top:16px">
+            <div class="card-h"><nav class="crumbs" aria-label="Path"><span>external-backup</span><svg class="i sm"><use href="#i-chev-r"/></svg><span class="cur">backups</span></nav><span class="cap faint">Whole disk scope, live</span></div>
+            <table class="dt">
+              <thead><tr><th style="padding-left:20px">Name</th><th>Type</th><th class="r">Size</th><th>Modified</th><th></th></tr></thead>
+              <tbody>
+                <tr><td style="padding-left:20px"><span class="fname dir"><svg class="i"><use href="#i-folder"/></svg>photos <span class="badge neutral">Dataset</span></span></td><td class="muted">Folder</td><td class="r faint">—</td><td class="muted">1 Dec, 00:00</td><td class="r"><button class="btn secondary sm">Browse dataset<svg class="i sm"><use href="#i-arrow-r"/></svg></button></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>The tree starts at the dataset's mountpoint. The breadcrumbs start at <code>backups</code>, and the address is <code>?dataset=external-backup/backups&amp;snapshot=…&amp;path=home</code>.</li>
+          <li>The View menu lists only this dataset's own snapshots, newest first, Other ones included. The strip names the full <code>dataset@name</code>.</li>
+          <li>The Scope picker here offers only mounted, unencrypted filesystems. Volumes such as <code>pve/vm-101-disk-0</code> are left out.</li>
+          <li>Switching scope opens its root in the live view. Snapshots › Browse on a dataset row lands here directly, in that snapshot.</li>
+          <li>The lower card shows a dataset folder on the whole disk. It has a Dataset Badge and <strong>Browse dataset</strong>, which switches to that dataset's scope and keeps the snapshot if the dataset holds it.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ===================================================== 10 -->
+  <section class="frame" id="f10">
+    <div class="frame-head"><span class="n">10</span><h2>Disk › Settings, the Retention row</h2></div>
+    <div class="frame-body">
+      <div class="screen content-only">
+        <div class="page">
+          <div class="ph">
+            <div class="ph-row"><h1>External backup</h1><span class="badge success"><span class="dot"></span>Awake</span></div>
+            <p>WD Elements 12TB · Pool external-backup</p>
+            <nav class="tabs"><a>Overview</a><a>Sync jobs</a><a>Snapshots</a><a>Files</a><a class="on">Settings</a></nav>
+          </div>
+          <div class="card">
+            <div class="card-h"><div><h3>Disk settings</h3></div></div>
+            <div class="card-b" style="padding-top:0">
+              <div class="dl" style="border-top:0">
+                <div class="k">Label</div><div><span class="input" style="max-width:360px">External backup</span></div>
+                <div class="k">Sleep when the queue is empty</div><div class="muted">On</div>
+                <div class="k">Retention<span class="hint">Edited in Snapshots, per disk and per dataset.</span></div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><div><div>7 days, 4 weeks, 6 months, 0 years</div><div class="cap muted">2 datasets have their own: <code>backups</code>, <code>pve</code></div></div><button class="btn secondary">Edit in Snapshots</button></div>
+                <div class="k">Pool</div><div class="mono">external-backup</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="notes">
+        <h3>What it shows</h3>
+        <ul>
+          <li>Retention is read-only here: the disk's policy and which datasets have their own. <strong>Edit in Snapshots</strong> opens Disk › Snapshots in the Whole disk scope.</li>
+          <li>It is a label-left, controls-right row, like the rest of Settings.</li>
+          <li>The Run page names the target as <code>external-backup/backups@notlost-auto-…</code>. Audit entries list each <code>dataset@name</code> with its result.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+</div>
+</body>
+</html>

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DiskDevices, DiskLeases, LeaseId } from "../disks/index.ts";
 import type { Timers, TimerHandle } from "../sync/runs/env.ts";
-import type { Listing } from "./listing.ts";
+import type { Dataset, Listing } from "./listing.ts";
 import { BrowseError } from "./types.ts";
 
 /** How often an open download touches its session's lease, so a long download keeps the disk awake. */
@@ -48,12 +48,13 @@ export interface BrowseSession {
   readonly leaseId: LeaseId;
   /** Set when the lease ended: reads in it are refused with `session-ended`. */
   closed: boolean;
+  /** Each snapshot read in a snapshot view, as `dataset@name` (browse 0006). */
   readonly viewedSnapshots: Set<string>;
   /** Every helper call and download in flight; aborted when the session ends. */
   readonly open: Set<AbortController>;
   readonly listings: ListingCache;
-  /** Where the pool's child datasets sit in the view, read once per session. */
-  datasetPaths: Promise<ReadonlySet<string>> | null;
+  /** The pool's datasets, read again by each first page of a listing and used by the requests in between. */
+  datasets: Promise<readonly Dataset[]> | null;
 }
 
 const sessionEnded = (): BrowseError => new BrowseError("session-ended", "The browse session ended. Open the folder again.");
@@ -90,7 +91,7 @@ export class BrowseSessions {
     return session;
   }
 
-  /** The snapshots listed or downloaded in the disk's open session. */
+  /** The snapshots read in the disk's open session, as `dataset@name`. */
   viewed(diskId: string): ReadonlySet<string> {
     return this.#sessions.get(diskId)?.viewedSnapshots ?? new Set();
   }
@@ -164,7 +165,7 @@ export class BrowseSessions {
       viewedSnapshots: new Set(),
       open: new Set(),
       listings: new ListingCache(),
-      datasetPaths: null,
+      datasets: null,
     };
     this.#sessions.set(diskId, session);
     return session;
@@ -178,7 +179,7 @@ export class BrowseSessions {
     session.open.clear();
     session.listings.clear();
     session.viewedSnapshots.clear();
-    session.datasetPaths = null;
+    session.datasets = null;
     for (const controller of controllers) controller.abort(sessionEnded());
   }
 }

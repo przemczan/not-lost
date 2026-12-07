@@ -9,12 +9,12 @@ import { createSnapshotService } from "./snapshot-service.ts";
 const AUTO_NAME = /^notlost-auto-\d{8}T\d{6}Z$/;
 
 let harness: RunHarness;
-/** The real destroys, by name, in the order they started; and how many ran at once at most. */
+/** The real destroys, each as its `dataset@name` targets, in the order they started; and how many ran at once at most. */
 let destroys: string[];
 let mostAtOnce: number;
 let failDestroyOf: string | undefined;
 
-/** The snapshot service's helper: records the real destroys and fails the one named in `failDestroyOf`. */
+/** The snapshot service's helper: records the real destroys and fails the one whose `dataset@name` is `failDestroyOf`. */
 function recording(client: HelperClient): HelperClient {
   let running = 0;
   return {
@@ -22,13 +22,15 @@ function recording(client: HelperClient): HelperClient {
     async call(operation, args, options) {
       const real = operation === "zfs.destroySnapshots" && !Reflect.get(args, "dryRun");
       if (!real) return client.call(operation, args, options);
-      const names: unknown = Reflect.get(args, "names");
-      const name = Array.isArray(names) ? names.join(",") : "";
-      destroys.push(name);
+      const targets: unknown = Reflect.get(args, "targets");
+      const target = Array.isArray(targets)
+        ? targets.map((one: object) => `${String(Reflect.get(one, "dataset"))}@${String(Reflect.get(one, "name"))}`).join(",")
+        : "";
+      destroys.push(target);
       running += 1;
       mostAtOnce = Math.max(mostAtOnce, running);
       try {
-        if (name === failDestroyOf) throw new HelperError("CommandFailed", `cannot destroy snapshot tank@${name}: dataset is busy`);
+        if (target === failDestroyOf) throw new HelperError("CommandFailed", `cannot destroy snapshot ${target}: dataset is busy`);
         return await client.call(operation, args, options);
       } finally {
         running -= 1;
@@ -43,6 +45,9 @@ beforeEach(async () => {
   failDestroyOf = undefined;
   harness = await RunHarness.start();
   harness.addDisk("d1", "tank");
+  harness.addDataset("tank", "backups");
+  harness.addDataset("tank", "backups/photos");
+  harness.addDataset("tank", "media");
   createSnapshotService({
     database: harness.database,
     helper: recording(harness.client),
@@ -62,81 +67,102 @@ afterEach(async () => {
   await harness.close();
 });
 
-const names = async (): Promise<string[]> => [...new Set((await harness.helper.fakes.zfs.listSnapshots("tank")).map((one) => one.name))];
+/** One dataset's own snapshots, oldest first. */
+const namesOn = async (dataset: string): Promise<string[]> =>
+  (await harness.helper.fakes.zfs.listSnapshots("tank")).filter((one) => one.dataset === dataset).map((one) => one.name);
 
-function seedOld(...dates: string[]): string[] {
-  return dates.map((date) => {
+/** Old automatic snapshots of these days on each dataset, as `dataset@name`. */
+function seedOld(datasets: readonly string[], ...dates: string[]): string[] {
+  return dates.flatMap((date) => {
     const name = `notlost-auto-${date}T000000Z`;
     const iso = `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T00:00:00Z`;
-    harness.helper.fakes.zfs.addSnapshot({ dataset: "tank", name, createdAtEpochSeconds: Date.parse(iso) / 1000, usedBytes: 10 });
-    return name;
+    return datasets.map((dataset) => {
+      harness.helper.fakes.zfs.addSnapshot({ dataset, name, createdAtEpochSeconds: Date.parse(iso) / 1000, usedBytes: 10 });
+      return `${dataset}@${name}`;
+    });
   });
 }
 
+const ONE_DAY = { days: 1, weeks: 0, months: 0, years: 0 };
+
 describe("the snapshot after a run", () => {
-  it("is taken after a succeeded run, and its name is stored on the run", async () => {
-    const { run } = await harness.runs.start(harness.addJob(), { trigger: "manual" });
+  it("is taken on the dataset holding the destination and those below it, and its dataset and name are stored on the run", async () => {
+    const { run } = await harness.runs.start(harness.addJob({ destinationPath: "backups/docs" }), { trigger: "manual" });
 
     const ended = await harness.ended(run.id);
     expect(ended).toMatchObject({
       status: "succeeded",
       warning: null,
       snapshotName: expect.stringMatching(AUTO_NAME),
+      snapshotDataset: "tank/backups",
       plannedSteps: ["waking", "mounting", "copying", "snapshot", "pruning", "finishing"],
     });
-    expect(harness.row(run.id).snapshotName).toBe(ended.snapshotName);
-    expect(await names()).toEqual([ended.snapshotName]);
+    expect(harness.row(run.id)).toMatchObject({ snapshotName: ended.snapshotName, snapshotDataset: "tank/backups" });
+    expect(await namesOn("tank/backups")).toEqual([ended.snapshotName]);
+    expect(await namesOn("tank/backups/photos")).toEqual([ended.snapshotName]);
+    expect(await namesOn("tank")).toEqual([]);
+    expect(await namesOn("tank/media")).toEqual([]);
     expect(harness.audit).toEqual([]);
+  });
+
+  it("is taken on the root dataset for a destination in the root's own folders", async () => {
+    const { run } = await harness.runs.start(harness.addJob({ destinationPath: "photos" }), { trigger: "manual" });
+    await expect(harness.ended(run.id)).resolves.toMatchObject({ status: "succeeded", snapshotDataset: "tank" });
   });
 
   it("is not taken after a dry run, a failed run or a cancelled one", async () => {
     const { run: dry } = await harness.runs.start(harness.addJob(), { trigger: "manual", dryRun: true });
-    await expect(harness.ended(dry.id)).resolves.toMatchObject({ status: "succeeded", snapshotName: null });
+    await expect(harness.ended(dry.id)).resolves.toMatchObject({ status: "succeeded", snapshotName: null, snapshotDataset: null });
 
     harness.helper.fakes.rsync.failNext({ exitCode: 23, errors: [] });
     const { run: failed } = await harness.runs.start(harness.addJob(), { trigger: "manual" });
-    await expect(harness.ended(failed.id)).resolves.toMatchObject({ status: "failed", snapshotName: null });
+    await expect(harness.ended(failed.id)).resolves.toMatchObject({ status: "failed", snapshotName: null, snapshotDataset: null });
 
     harness.holdCopies();
     const { run: cancelled } = await harness.runs.start(harness.addJob(), { trigger: "manual" });
     await harness.copy();
     await harness.runs.cancel(cancelled.id);
-    await expect(harness.ended(cancelled.id)).resolves.toMatchObject({ status: "cancelled", snapshotName: null });
+    await expect(harness.ended(cancelled.id)).resolves.toMatchObject({ status: "cancelled", snapshotName: null, snapshotDataset: null });
 
-    expect(await names()).toEqual([]);
+    expect((await harness.helper.fakes.zfs.listSnapshots("tank")).map((one) => one.name)).toEqual([]);
   });
 
   it("warns when it fails, and then does not prune", async () => {
-    const old = seedOld("20200101");
-    saveRetention(harness.database.db, "d1", { days: 1, weeks: 0, months: 0 });
+    const old = seedOld(["tank/backups"], "20200101");
+    saveRetention(harness.database.db, "d1", ONE_DAY);
     harness.helper.fakes.zfs.failures.failNext("createSnapshot", new ZfsOperationFailed("unknown", "cannot create snapshot: out of space"));
     const { run } = await harness.runs.start(harness.addJob(), { trigger: "manual" });
 
     await expect(harness.ended(run.id)).resolves.toMatchObject({
       status: "succeeded",
       snapshotName: null,
+      snapshotDataset: null,
       warning: { code: "snapshot-failed", message: expect.stringContaining("out of space") },
     });
-    expect(await names()).toEqual(old);
+    expect((await namesOn("tank/backups")).map((name) => `tank/backups@${name}`)).toEqual(old);
     expect(destroys).toEqual([]);
     expect(harness.audit).toEqual([]);
   });
 
-  it("prunes one snapshot at a time, past a failure, with one audit entry and a warning", async () => {
-    const old = seedOld("20200101", "20200102", "20200103");
-    saveRetention(harness.database.db, "d1", { days: 1, weeks: 0, months: 0 });
+  it("prunes only the target's datasets, one dataset@name at a time, past a failure, with one audit entry and a warning", async () => {
+    const old = seedOld(["tank/backups", "tank/backups/photos"], "20200101", "20200102");
+    const untouched = seedOld(["tank", "tank/media"], "20200101");
+    saveRetention(harness.database.db, "d1", ONE_DAY);
     failDestroyOf = old[1];
-    const { run } = await harness.runs.start(harness.addJob(), { trigger: "manual" });
+    const { run } = await harness.runs.start(harness.addJob({ destinationPath: "backups/docs" }), { trigger: "manual" });
 
     const ended = await harness.ended(run.id);
     expect(ended).toMatchObject({
       status: "succeeded",
       snapshotName: expect.stringMatching(AUTO_NAME),
+      snapshotDataset: "tank/backups",
       warning: { code: "prune-failed", message: expect.stringContaining("dataset is busy") },
     });
     expect(destroys).toEqual(old);
     expect(mostAtOnce).toBe(1);
-    expect(await names()).toEqual([old[1], ended.snapshotName]);
+    expect(await namesOn("tank/backups")).toEqual([ended.snapshotName]);
+    expect(await namesOn("tank/backups/photos")).toEqual(["notlost-auto-20200101T000000Z", ended.snapshotName]);
+    expect([...(await namesOn("tank")), ...(await namesOn("tank/media"))]).toHaveLength(untouched.length);
     expect(harness.audit).toEqual([
       {
         action: "snapshot-prune",
@@ -146,7 +172,7 @@ describe("the snapshot after a run", () => {
       },
     ]);
     const log = harness.runs.log(run.id, { limit: 1000, errorsOnly: false }).lines.map((line) => line.text);
-    expect(log).toContain(`Removed ${old[2]}.`);
+    expect(log).toContain(`Removed ${old[3]}.`);
     expect(ended.steps.map((step) => step.step)).toEqual(["queued", "waking", "mounting", "copying", "snapshot", "pruning", "finishing"]);
   });
 });

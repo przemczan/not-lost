@@ -103,6 +103,7 @@ describe("sync jobs and runs on a real helper", () => {
       error: null,
       warning: null,
       snapshotName: expect.stringMatching(/^notlost-auto-\d{8}T\d{6}Z$/),
+      snapshotDataset: "tank",
     });
     expect(run.steps.map((step) => step.step)).toEqual(["queued", "waking", "mounting", "copying", "snapshot", "pruning", "finishing"]);
 

@@ -13,7 +13,8 @@ Browsing files on a USB disk, live and inside a snapshot. Read it for the domain
 - [0002: Waking, leases and open streams](decisions/0002-waking-leases-and-open-streams.md): browsing does not wake a disk; 10-minute lease; streams aborted when browsing ends.
 - [0003: Downloads and read-only browsing](decisions/0003-downloads-and-read-only.md): single-file download only; no preview, restore, comparing or file history.
 - [0004: Listing, symlinks and unreadable entries](decisions/0004-listing-symlinks-and-unreadable-entries.md): sorted pages, 50,000 entry cap, symlinks never followed.
-- [0005: Encrypted disks and the snapshot view](decisions/0005-encrypted-disks-and-snapshot-view.md): encrypted disks locked; snapshot view across the pool's datasets.
+- [0005: Encrypted disks and the snapshot view](decisions/0005-encrypted-disks-and-snapshot-view.md): encrypted disks locked; snapshot view across the pool's datasets. Amended by 0006.
+- [0006: The dataset scope](decisions/0006-dataset-scope.md): browse the whole disk or one dataset with its own snapshots; a dataset without the snapshot points to the datasets below it that hold it.
 
 ## Open questions
 

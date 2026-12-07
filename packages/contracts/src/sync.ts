@@ -243,6 +243,8 @@ export const runDetailSchema = runSummarySchema.extend({
   settings: runSettingsSchema.nullable(),
   exitCode: z.number().int().nullable(),
   snapshotName: z.string().nullable(),
+  /** The full name of the dataset the run's snapshot was taken on, recursive below it (snapshots 0005). */
+  snapshotDataset: z.string().nullable(),
   /** The seq of the newest stored log line, 0 before the first. */
   logSeq: z.number().int().nonnegative(),
   /** How many lines the 20,000-line cap dropped. */

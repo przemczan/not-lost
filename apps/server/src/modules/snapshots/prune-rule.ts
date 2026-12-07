@@ -36,6 +36,11 @@ export function utcMonthStart(t: number): number {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
 }
 
+/** Start (ms, UTC) of the calendar year containing `t`. */
+export function utcYearStart(t: number): number {
+  return Date.UTC(new Date(t).getUTCFullYear(), 0, 1);
+}
+
 interface Rule {
   readonly startOf: (t: number) => number;
   /** Start of the period `i` periods before the one starting at `start`. */
@@ -52,6 +57,7 @@ const RULES: readonly Rule[] = [
       return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1);
     },
   },
+  { startOf: utcYearStart, back: (s, i) => Date.UTC(new Date(s).getUTCFullYear() - i, 0, 1) },
 ];
 
 /** Newer first; on equal times the greater name first. */
@@ -60,8 +66,8 @@ function newestFirst(a: { time: number; name: string }, b: { time: number; name:
 }
 
 /**
- * Which unheld automatic snapshots a prune keeps, destroys or leaves because they are being viewed
- * (snapshots 0002). Pure: `now` and `viewed` are given.
+ * Which unheld automatic snapshots of one dataset a prune keeps, destroys or leaves because they are being viewed
+ * (snapshots 0002, 0005). Pure: `now` and `viewed`, the dataset's names being viewed, are given.
  */
 export function selectPrune(
   snapshots: readonly PruneCandidate[],
@@ -76,7 +82,7 @@ export function selectPrune(
     .map((snapshot) => ({ name: snapshot.name, time: Math.min(snapshot.createdAt.getTime(), nowMs) }))
     .toSorted(newestFirst);
 
-  const counts = [policy.days, policy.weeks, policy.months];
+  const counts = [policy.days, policy.weeks, policy.months, policy.years];
   const kept = new Set<string>();
   RULES.forEach((rule, r) => {
     const wanted = new Set<number>();

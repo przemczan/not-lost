@@ -82,7 +82,7 @@ export function createFilesHandlers(context: HelperContext, options: FilesOption
         const start = args.range?.start ?? 0;
         if (start > size) throw invalidArguments("The range starts after the end of the file.");
         const length = Math.min(args.range?.length ?? size - start, size - start);
-        const endUse = context.poolUse.begin(args.pool, "files");
+        const endUse = context.poolUse.begin(target.pool, "files");
         const body = createBodyStream({
           handle,
           start,

@@ -3,24 +3,30 @@ import {
   diskIdParamsSchema,
   errorBodySchema,
   getRetentionRoute,
+  listDatasetsRoute,
   listSnapshotsRoute,
   previewRetentionRoute,
   previewSnapshotRemovalRoute,
   protectSnapshotsRoute,
   removeSnapshotsRoute,
+  saveDatasetRetentionRoute,
   saveRetentionRoute,
   unprotectSnapshotsRoute,
+  type SnapshotNamesBody,
 } from "@notlost/contracts";
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { answerRequestError } from "../../request-error.ts";
 import { SnapshotError, type SnapshotService, type SnapshotServiceErrorCode } from "./types.ts";
 
-type ErrorStatus = 404 | 409 | 502 | 503;
+type ErrorStatus = 400 | 404 | 409 | 502 | 503;
 
 /** Every other code is a disk that isn't usable now, such as `locked`: 409. */
 const refusalStatus: Partial<Record<SnapshotServiceErrorCode, ErrorStatus>> = {
+  "invalid-request": 400,
+  "root-dataset": 400,
   "not-found": 404,
+  "dataset-not-found": 404,
   "zfs-failed": 502,
   "helper-unavailable": 503,
 };
@@ -51,13 +57,32 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
   typed.route({
-    method: listSnapshotsRoute.method,
-    url: listSnapshotsRoute.path,
-    schema: { params: diskIdParamsSchema, response: { 200: listSnapshotsRoute.response, ...errorSchemas } },
+    method: listDatasetsRoute.method,
+    url: listDatasetsRoute.path,
+    schema: { params: diskIdParamsSchema, response: { 200: listDatasetsRoute.response, ...errorSchemas } },
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        return await snapshots.list(request.params.diskId);
+        return { datasets: await snapshots.listDatasets(request.params.diskId) };
+      } catch (error) {
+        return refuse(reply, error);
+      }
+    },
+  });
+
+  typed.route({
+    method: listSnapshotsRoute.method,
+    url: listSnapshotsRoute.path,
+    schema: {
+      params: diskIdParamsSchema,
+      querystring: listSnapshotsRoute.query,
+      response: { 200: listSnapshotsRoute.response, ...errorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        const { dataset } = request.query;
+        return await snapshots.list(request.params.diskId, dataset === undefined ? {} : { dataset });
       } catch (error) {
         return refuse(reply, error);
       }
@@ -95,19 +120,19 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        return await snapshots.previewRemoval(request.params.diskId, request.body.names);
+        return await snapshots.previewRemoval(request.params.diskId, request.body);
       } catch (error) {
         return refuse(reply, error);
       }
     },
   });
 
-  const perName = [
-    [removeSnapshotsRoute, (diskId: string, names: readonly string[]) => snapshots.remove(diskId, names)],
-    [protectSnapshotsRoute, (diskId: string, names: readonly string[]) => snapshots.protect(diskId, names)],
-    [unprotectSnapshotsRoute, (diskId: string, names: readonly string[]) => snapshots.unprotect(diskId, names)],
+  const perTarget = [
+    [removeSnapshotsRoute, (diskId: string, body: SnapshotNamesBody) => snapshots.remove(diskId, body)],
+    [protectSnapshotsRoute, (diskId: string, body: SnapshotNamesBody) => snapshots.protect(diskId, body)],
+    [unprotectSnapshotsRoute, (diskId: string, body: SnapshotNamesBody) => snapshots.unprotect(diskId, body)],
   ] as const;
-  for (const [route, act] of perName) {
+  for (const [route, act] of perTarget) {
     typed.route({
       method: route.method,
       url: route.path,
@@ -115,7 +140,7 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
       errorHandler: answerValidation,
       handler: async (request, reply) => {
         try {
-          return { results: await act(request.params.diskId, request.body.names) };
+          return { results: await act(request.params.diskId, request.body) };
         } catch (error) {
           return refuse(reply, error);
         }
@@ -146,6 +171,30 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
       const { confirmLowering, ...policy } = request.body;
       try {
         return snapshots.retention.save(request.params.diskId, policy, confirmLowering === undefined ? {} : { confirmLowering });
+      } catch (error) {
+        return refuse(reply, error);
+      }
+    },
+  });
+
+  typed.route({
+    method: saveDatasetRetentionRoute.method,
+    url: saveDatasetRetentionRoute.path,
+    schema: {
+      params: diskIdParamsSchema,
+      body: saveDatasetRetentionRoute.body,
+      response: { 200: saveDatasetRetentionRoute.response, ...errorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      const { dataset, policy, confirmLowering } = request.body;
+      try {
+        return await snapshots.retention.saveDataset(
+          request.params.diskId,
+          dataset,
+          policy,
+          confirmLowering === undefined ? {} : { confirmLowering },
+        );
       } catch (error) {
         return refuse(reply, error);
       }

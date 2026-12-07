@@ -32,12 +32,33 @@ export const isFolder = (entry: BrowseEntry) => entry.type === "directory" || en
 /** A folder opens unless its name isn't UTF-8: such a path can't be written in a request. */
 export const opens = (entry: BrowseEntry) => isFolder(entry) && entry.reason !== "not-utf8";
 
-/** The path of an entry of the folder at `path` (`""` is the pool's root). */
+/** The path of an entry of the folder at `path` (`""` is the scope's root). */
 export const childPath = (path: string, name: string) => (path === "" ? name : `${path}/${name}`);
 
-/** The folders of a path from the pool's root, each with its own path: "a/b" is a, then a/b. */
+/** The folders of a path from the scope's root, each with its own path: "a/b" is a, then a/b. */
 export function pathCrumbs(path: string): { name: string; path: string }[] {
   if (path === "") return [];
   const names = path.split("/");
   return names.map((name, index) => ({ name, path: names.slice(0, index + 1).join("/") }));
 }
+
+/**
+ * How a dataset is named on screen: its path below the pool, or the pool's name for the root dataset. Lists of
+ * datasets have no indentation, so the path shows where each one is.
+ */
+export function datasetLabel(name: string): string {
+  const slash = name.indexOf("/");
+  return slash === -1 ? name : name.slice(slash + 1);
+}
+
+/** The codes a dataset scope answers when the dataset itself can't be browsed: Show the whole disk is the way on. */
+export const datasetErrors: Partial<Record<string, { title: string; message: (dataset: string) => string }>> = {
+  "dataset-not-found": {
+    title: "The dataset is gone",
+    message: (dataset) => `The pool has no dataset named ${dataset}: it may have been renamed or destroyed.`,
+  },
+  "not-browsable": {
+    title: "The dataset can't be browsed",
+    message: (dataset) => `${dataset} isn't a mounted filesystem now: only mounted, unencrypted filesystems can be browsed.`,
+  },
+};

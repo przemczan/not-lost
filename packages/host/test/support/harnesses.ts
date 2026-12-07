@@ -87,7 +87,8 @@ export async function fakeZfsHarness(): Promise<ZfsHarness> {
   let counter = 0;
   const createPool = (heldElsewhere: boolean) => {
     const name = `pool${++counter}`;
-    return { name, guid: port.addPool({ name, heldElsewhere, datasets: [{ name: "data" }] }) };
+    const datasets = [{ name: "data" }, { name: "data/child" }, { name: "other" }, { name: "vol", type: "volume" as const }];
+    return { name, guid: port.addPool({ name, heldElsewhere, datasets }) };
   };
   return {
     port,

@@ -80,13 +80,14 @@ describe("the browse session", () => {
 
   it("ends 10 minutes after the last request, and the next request opens a new one", async () => {
     const disk = await b.awakeDisk();
+    b.s.seed(disk.poolName, { name: SNAPSHOT, createdAt: "2026-03-01T00:00:00Z" });
     b.folder("", { entries: [fileEntry("a")] }, SNAPSHOT);
     b.folder("", { entries: [] });
     // A run keeps the disk awake once the browse lease ends.
     b.s.h.disks.leases.acquireRun(disk.id, { runId: "r1", keepAwake: false });
     await b.browse.listFiles(disk.id, inSnapshot());
     const [first] = browseLeases(disk);
-    expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set([SNAPSHOT]));
+    expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set([`${disk.poolName}@${SNAPSHOT}`]));
 
     await tick(10 * MINUTE);
 
@@ -171,19 +172,23 @@ describe("the browse session", () => {
     expect(b.reads[0]?.body.destroyed).toBe(true);
   });
 
-  it("reports the snapshots viewed until the session ends, and the snapshots service refuses to remove them", async () => {
+  it("reports each dataset@name read until the session ends, to the snapshots service", async () => {
+    const register = vi.spyOn(b.s.snapshots, "registerViewedProvider");
     const disk = await b.awakeDisk();
     b.s.seed(disk.poolName, { name: SNAPSHOT, createdAt: "2026-03-01T00:00:00Z" });
     b.stats.set("f", fileEntry("f"));
+    b.stats.set("data/g", fileEntry("g"));
     await b.browse.statFile(disk.id, { snapshot: SNAPSHOT, path: "f" });
-    expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set([SNAPSHOT]));
-
-    const refused = await b.s.snapshots.remove(disk.id, [SNAPSHOT]);
-    expect(refused).toMatchObject([{ name: SNAPSHOT, ok: false, message: expect.stringContaining("open in Browse") }]);
+    expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set([`${disk.poolName}@${SNAPSHOT}`]));
+    await b.browse.statFile(disk.id, { snapshot: SNAPSHOT, path: "data/g" });
+    const both = new Set([`${disk.poolName}@${SNAPSHOT}`, `${disk.poolName}/data@${SNAPSHOT}`]);
+    expect(b.browse.viewedSnapshots(disk.id)).toEqual(both);
+    const [provider] = register.mock.calls.map(([registered]) => registered);
+    expect(provider?.(disk.id)).toEqual(both);
 
     b.browse.endBrowsing(disk.id);
     expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set());
-    expect(await b.s.snapshots.remove(disk.id, [SNAPSHOT])).toMatchObject([{ name: SNAPSHOT, ok: true }]);
+    expect(provider?.(disk.id)).toEqual(new Set());
   });
 });
 
@@ -216,7 +221,10 @@ describe("the disk's state", () => {
     const disk = await b.awakeDisk();
     const anyMessage = expect.any(String);
     const cases: [HelperError | HelperUnavailable, string][] = [
-      [new HelperError("NotFound", `Pool ${disk.poolName} has no snapshot nope.`), "snapshot-not-found"],
+      [new HelperError("NotFound", `Dataset ${disk.poolName} has no snapshot nope.`), "snapshot-not-found"],
+      [new HelperError("NotFound", `Dataset ${disk.poolName}/gone does not exist.`), "dataset-not-found"],
+      [new HelperError("NotAllowed", `Dataset ${disk.poolName}/vol is a volume: it has no files.`), "not-browsable"],
+      [new HelperError("NotAllowed", `Dataset ${disk.poolName}/data is not mounted.`), "not-browsable"],
       [new HelperError("NotFound", "No such file or directory."), "not-found"],
       [new HelperError("NotFound", `Pool ${disk.poolName} is not imported.`), "asleep"],
       [new HelperError("CommandFailed", "The snapshot directory can't be opened (ENOENT)."), "host-error"],
@@ -250,7 +258,17 @@ describe("listing", () => {
 
     const first = await b.browse.listFiles(disk.id, live());
 
-    expect(first).toMatchObject({ view: {}, path: "", page: 1, pageCount: 3, total: 1005, truncated: false, notInSnapshot: false });
+    expect(first).toMatchObject({
+      scope: { dataset: null },
+      view: {},
+      path: "",
+      page: 1,
+      pageCount: 3,
+      total: 1005,
+      truncated: false,
+      notInSnapshot: false,
+      inSnapshotBelow: [],
+    });
     expect(first.entries).toHaveLength(BROWSE_PAGE_SIZE);
     expect(names(first.entries.slice(0, 6))).toEqual(["data", "Zed", "B", "b", "file0", "file1"]);
     expect(first.entries[0]?.type).toBe("dataset");
@@ -270,11 +288,11 @@ describe("listing", () => {
     b.folder("", { entries: [fileEntry("a-new-one"), ...entries] });
 
     const second = await b.browse.listFiles(disk.id, live("", 2));
-    expect(b.listings).toEqual(["live:"]);
+    expect(b.listings).toEqual([`${disk.poolName} live:`]);
     expect(second.total).toBe(600);
 
     const again = await b.browse.listFiles(disk.id, live());
-    expect(b.listings).toEqual(["live:", "live:"]);
+    expect(b.listings).toEqual([`${disk.poolName} live:`, `${disk.poolName} live:`]);
     expect(again.entries[0]?.name).toBe("a-new-one");
   });
 
@@ -287,7 +305,7 @@ describe("listing", () => {
     b.listings.length = 0;
     await b.browse.listFiles(disk.id, live("b", 2));
     await b.browse.listFiles(disk.id, live("a", 2));
-    expect(b.listings).toEqual(["live:a"]);
+    expect(b.listings).toEqual([`${disk.poolName} live:a`]);
   });
 
   it("keeps the disk's order for a folder over the cap, with truncated", async () => {
@@ -302,11 +320,20 @@ describe("listing", () => {
 
   it("marks a folder of a dataset without that snapshot", async () => {
     const disk = await b.awakeDisk();
+    b.s.h.zfs.addSnapshot({ dataset: disk.poolName, name: SNAPSHOT });
     b.folder("data", { entries: [], notInSnapshot: true }, SNAPSHOT);
 
     const page = await b.browse.listFiles(disk.id, inSnapshot("data"));
 
-    expect(page).toMatchObject({ view: { snapshot: SNAPSHOT }, entries: [], notInSnapshot: true, pageCount: 1, total: 0 });
+    expect(page).toMatchObject({
+      view: { snapshot: SNAPSHOT },
+      entries: [],
+      notInSnapshot: true,
+      inSnapshotBelow: [],
+      pageCount: 1,
+      total: 0,
+    });
+    expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set());
   });
 
   it("answers timed-out when the disk doesn't finish a listing within a minute", async () => {
@@ -318,6 +345,129 @@ describe("listing", () => {
     await tick(1);
 
     expect((await pending).code).toBe("timed-out");
+  });
+});
+
+const AUTOSNAP = "autosnap_2026-03-01_00:00:00_daily";
+
+/** A pool like sanoid's: `backups` with `backups/vm` below it, `backups2` beside it, a volume and an unmounted one. */
+async function sanoidDisk(): Promise<{ disk: KnownDisk; backups: string; vm: string }> {
+  const disk = await b.awakeDisk({
+    datasets: [
+      { name: "backups" },
+      { name: "backups/vm" },
+      { name: "backups2" },
+      { name: "vol", type: "volume" },
+      { name: "off", canMount: "off" },
+    ],
+  });
+  return { disk, backups: `${disk.poolName}/backups`, vm: `${disk.poolName}/backups/vm` };
+}
+
+describe("the dataset scope", () => {
+  it("browses a child dataset live from its own root", async () => {
+    const { disk, backups } = await sanoidDisk();
+    b.folder(
+      "",
+      { entries: [fileEntry("vm", { kind: "directory" }), fileEntry("plain", { kind: "directory" }), fileEntry("a")] },
+      "live",
+      backups,
+    );
+
+    const page = await b.browse.listFiles(disk.id, { dataset: backups, path: "", page: 1 });
+
+    expect(page).toMatchObject({ scope: { dataset: backups }, view: {}, path: "", notInSnapshot: false, inSnapshotBelow: [] });
+    expect(page.entries.map(({ name, type }) => [name, type])).toEqual([
+      ["plain", "directory"],
+      ["vm", "dataset"],
+      ["a", "file"],
+    ]);
+    expect(b.listings).toEqual([`${backups} live:`]);
+  });
+
+  it("browses a dataset in its own Other snapshot, and records only the dataset read", async () => {
+    const { disk, backups, vm } = await sanoidDisk();
+    b.s.h.zfs.addSnapshot({ dataset: backups, name: AUTOSNAP });
+    b.folder("", { entries: [fileEntry("old.txt")] }, AUTOSNAP, backups);
+    b.folder("vm", { entries: [], notInSnapshot: true }, AUTOSNAP, backups);
+
+    const root = await b.browse.listFiles(disk.id, { dataset: backups, snapshot: AUTOSNAP, path: "", page: 1 });
+    expect(root).toMatchObject({ scope: { dataset: backups }, view: { snapshot: AUTOSNAP }, notInSnapshot: false });
+    expect(names(root.entries)).toEqual(["old.txt"]);
+    const child = await b.browse.listFiles(disk.id, { dataset: backups, snapshot: AUTOSNAP, path: "vm", page: 1 });
+    expect(child).toMatchObject({ notInSnapshot: true, inSnapshotBelow: [] });
+
+    expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set([`${backups}@${AUTOSNAP}`]));
+    expect(b.browse.viewedSnapshots(disk.id).has(`${vm}@${AUTOSNAP}`)).toBe(false);
+  });
+
+  it("points a whole-disk root without the snapshot to the datasets below that hold it", async () => {
+    const { disk, backups, vm } = await sanoidDisk();
+    for (const dataset of [backups, vm]) b.s.h.zfs.addSnapshot({ dataset, name: AUTOSNAP });
+    b.folder("", { entries: [], notInSnapshot: true }, AUTOSNAP);
+    b.folder("backups/vm", { entries: [fileEntry("disk.img")] }, AUTOSNAP);
+
+    const root = await b.browse.listFiles(disk.id, { snapshot: AUTOSNAP, path: "", page: 1 });
+
+    expect(root).toMatchObject({ scope: { dataset: null }, notInSnapshot: true, entries: [] });
+    expect(root.inSnapshotBelow).toEqual([
+      { dataset: backups, path: "backups" },
+      { dataset: vm, path: "backups/vm" },
+    ]);
+    expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set());
+
+    await b.browse.listFiles(disk.id, { snapshot: AUTOSNAP, path: "backups/vm", page: 1 });
+    expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set([`${vm}@${AUTOSNAP}`]));
+  });
+
+  it("refuses a dataset the pool doesn't have, a volume, an unmounted one, and a snapshot no dataset in the scope has", async () => {
+    const { disk, backups } = await sanoidDisk();
+    b.s.h.zfs.addSnapshot({ dataset: disk.poolName, name: SNAPSHOT });
+    b.s.h.zfs.addSnapshot({ dataset: `${disk.poolName}/backups2`, name: AUTOSNAP });
+    const listIn = (dataset: string, snapshot?: string) => failure(b.browse.listFiles(disk.id, { dataset, snapshot, path: "", page: 1 }));
+
+    expect((await listIn(`${disk.poolName}/nope`)).code).toBe("dataset-not-found");
+    expect((await listIn("other/backups")).code).toBe("dataset-not-found");
+    expect((await failure(b.browse.statFile(disk.id, { dataset: `${disk.poolName}/nope`, path: "f" }))).code).toBe("dataset-not-found");
+    expect(await listIn(`${disk.poolName}/vol`)).toMatchObject({ code: "not-browsable", message: expect.stringContaining("volume") });
+    expect(await listIn(`${disk.poolName}/off`)).toMatchObject({ code: "not-browsable", message: expect.stringContaining("not mounted") });
+    // The root's snapshot isn't below `backups`, and `backups2` only starts with the same name.
+    expect((await listIn(backups, SNAPSHOT)).code).toBe("snapshot-not-found");
+    expect((await listIn(backups, AUTOSNAP)).code).toBe("snapshot-not-found");
+    expect((await failure(b.browse.listFiles(disk.id, { snapshot: "notlost-nope", path: "", page: 1 }))).code).toBe("snapshot-not-found");
+    expect(b.listings).toEqual([]);
+    expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set());
+  });
+
+  it("keeps the listings of each scope apart", async () => {
+    const { disk, backups } = await sanoidDisk();
+    b.folder("", { entries: [fileEntry("whole")] });
+    b.folder("", { entries: [fileEntry("scoped")] }, "live", backups);
+    await b.browse.listFiles(disk.id, live());
+
+    const second = await b.browse.listFiles(disk.id, { dataset: backups, path: "", page: 2 });
+
+    expect(second).toMatchObject({ scope: { dataset: backups }, total: 1 });
+    expect(b.listings).toEqual([`${disk.poolName} live:`, `${backups} live:`]);
+  });
+
+  it("downloads from a dataset scope's snapshot, and records the dataset the file is in", async () => {
+    const { disk, backups, vm } = await sanoidDisk();
+    b.stats.set("vm/disk.img", fileEntry("disk.img", { size: 4 }));
+
+    const target = { dataset: backups, snapshot: AUTOSNAP, path: "vm/disk.img" };
+    expect(await b.browse.statFile(disk.id, target)).toMatchObject({ name: "disk.img", sizeBytes: 4 });
+    const read = await b.browse.readFile(disk.id, target, { start: 0, length: 4 }, new AbortController().signal);
+    read.stream.resume();
+
+    expect(b.reads[0]?.args).toEqual({
+      dataset: backups,
+      view: { snapshot: AUTOSNAP },
+      path: "vm/disk.img",
+      range: { start: 0, length: 4 },
+    });
+    expect(b.browse.viewedSnapshots(disk.id)).toEqual(new Set([`${vm}@${AUTOSNAP}`]));
+    b.reads[0]?.body.end();
   });
 });
 

@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileListingPageSchema, type FileListingPage } from "@notlost/contracts";
+import { downloadFileUrl, fileListingPageSchema, type FileListingPage } from "@notlost/contracts";
 import { insertDisk } from "@notlost/core";
 import { relocateMountpoints, startTestHelper, type TestHelper } from "@notlost/helper/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import { createHelperClient } from "../../helper/index.ts";
 import { HOST, startTestServer, type TestServer } from "../../test-support.ts";
 
 const SNAPSHOT = "notlost-manual-20260101T000000Z";
+const AUTOSNAP = "autosnap_2026-01-01_00:00:00_daily";
 
 let tmpDir: string;
 let root: string;
@@ -89,8 +90,7 @@ const ended = (response: IncomingMessage): Promise<boolean> =>
   });
 
 const filesUrl = (query: Record<string, string>): string => `/api/disks/d1/files?${new URLSearchParams(query).toString()}`;
-const downloadUrl = (path: string, snapshot?: string): string =>
-  `/api/disks/d1/files/download?${new URLSearchParams({ ...(snapshot === undefined ? {} : { snapshot }), path }).toString()}`;
+const downloadUrl = (path: string, snapshot?: string, dataset?: string): string => downloadFileUrl("d1", { dataset, snapshot, path });
 
 async function list(query: Record<string, string> = {}): Promise<FileListingPage> {
   const response = await server.request({ method: "GET", url: filesUrl(query) });
@@ -163,6 +163,7 @@ describe("the browse routes", () => {
       expect(page.entries.find((entry) => entry.name === "link")?.linkTarget).toBe("/etc/passwd");
       expect(page.entries.find((entry) => entry.name === "file2.txt")).toMatchObject({ sizeBytes: 3, modifiedAt: expect.any(String) });
       expect(page).toMatchObject({
+        scope: { dataset: null },
         view: {},
         path: "",
         page: 1,
@@ -210,8 +211,13 @@ describe("the browse routes", () => {
         ["data", "dataset"],
         ["old.txt", "file"],
       ]);
-      expect(await list({ snapshot: SNAPSHOT, path: "data" })).toMatchObject({ entries: [], notInSnapshot: true, pageCount: 1 });
-      expect(server.app.services.browse.viewedSnapshots("d1")).toEqual(new Set([SNAPSHOT]));
+      expect(await list({ snapshot: SNAPSHOT, path: "data" })).toMatchObject({
+        entries: [],
+        notInSnapshot: true,
+        inSnapshotBelow: [],
+        pageCount: 1,
+      });
+      expect(server.app.services.browse.viewedSnapshots("d1")).toEqual(new Set([`tank@${SNAPSHOT}`]));
       const downloaded = await server.request({ method: "GET", url: downloadUrl("old.txt", SNAPSHOT) });
       expect([downloaded.statusCode, downloaded.body]).toEqual([200, "old"]);
 
@@ -219,6 +225,70 @@ describe("the browse routes", () => {
       helper.fakes.zfs.addSnapshot({ dataset: "tank", name: "notlost-hidden" });
       const disabled = await errorOf(filesUrl({ snapshot: "notlost-hidden" }));
       expect(disabled).toMatchObject({ status: 502, code: "host-error", message: expect.stringContaining("snapdir") });
+    });
+
+    it("browses a child dataset live and in its own Other snapshot, and downloads from it", async () => {
+      helper.fakes.zfs.addDataset("tank", { name: "data/vm" });
+      mkdirSync(join(root, "data", "vm"));
+      writeFileSync(join(root, "data", "live.txt"), "live");
+
+      const livePage = await list({ dataset: "tank/data" });
+      expect(livePage).toMatchObject({ scope: { dataset: "tank/data" }, view: {}, path: "" });
+      expect(livePage.entries.map((entry) => [entry.name, entry.type])).toEqual([
+        ["vm", "dataset"],
+        ["live.txt", "file"],
+      ]);
+
+      helper.fakes.zfs.addSnapshot({ dataset: "tank/data", name: AUTOSNAP });
+      const snapshotRoot = join(root, "data", ".zfs", "snapshot", AUTOSNAP);
+      mkdirSync(join(snapshotRoot, "vm"), { recursive: true });
+      writeFileSync(join(snapshotRoot, "old.txt"), "old");
+
+      const snapshotPage = await list({ dataset: "tank/data", snapshot: AUTOSNAP });
+      expect(snapshotPage).toMatchObject({ scope: { dataset: "tank/data" }, view: { snapshot: AUTOSNAP }, notInSnapshot: false });
+      expect(snapshotPage.entries.map((entry) => [entry.name, entry.type])).toEqual([
+        ["vm", "dataset"],
+        ["old.txt", "file"],
+      ]);
+      expect(await list({ dataset: "tank/data", snapshot: AUTOSNAP, path: "vm" })).toMatchObject({
+        notInSnapshot: true,
+        inSnapshotBelow: [],
+      });
+      const downloaded = await server.request({ method: "GET", url: downloadUrl("old.txt", AUTOSNAP, "tank/data") });
+      expect([downloaded.statusCode, downloaded.body]).toEqual([200, "old"]);
+      expect(server.app.services.browse.viewedSnapshots("d1")).toEqual(new Set([`tank/data@${AUTOSNAP}`]));
+    });
+
+    it("leads from a whole-disk root without the snapshot to the child datasets that hold it", async () => {
+      helper.fakes.zfs.addDataset("tank", { name: "data/vm" });
+      for (const dataset of ["tank/data", "tank/data/vm"]) helper.fakes.zfs.addSnapshot({ dataset, name: AUTOSNAP });
+      mkdirSync(join(root, "data", "vm", ".zfs", "snapshot", AUTOSNAP), { recursive: true });
+      writeFileSync(join(root, "data", "vm", ".zfs", "snapshot", AUTOSNAP, "disk.img"), "img");
+
+      const top = await list({ snapshot: AUTOSNAP });
+      expect(top).toMatchObject({ scope: { dataset: null }, entries: [], notInSnapshot: true });
+      expect(top.inSnapshotBelow).toEqual([
+        { dataset: "tank/data", path: "data" },
+        { dataset: "tank/data/vm", path: "data/vm" },
+      ]);
+      expect(server.app.services.browse.viewedSnapshots("d1")).toEqual(new Set());
+
+      expect((await list({ snapshot: AUTOSNAP, path: "data/vm" })).entries.map((entry) => entry.name)).toEqual(["disk.img"]);
+      expect(server.app.services.browse.viewedSnapshots("d1")).toEqual(new Set([`tank/data/vm@${AUTOSNAP}`]));
+    });
+
+    it("refuses an unknown dataset, a volume, and a snapshot no dataset in the scope has", async () => {
+      helper.fakes.zfs.addDataset("tank", { name: "vol", type: "volume" });
+      helper.fakes.zfs.addSnapshot({ dataset: "tank", name: SNAPSHOT });
+      expect(await errorOf(filesUrl({ dataset: "tank/nope" }))).toMatchObject({ status: 404, code: "dataset-not-found" });
+      expect(await errorOf(downloadUrl("f", undefined, "tank/nope"))).toMatchObject({ status: 404, code: "dataset-not-found" });
+      expect(await errorOf(filesUrl({ dataset: "tank/vol" }))).toMatchObject({ status: 409, code: "not-browsable" });
+      expect(await errorOf(filesUrl({ dataset: "tank/data", snapshot: SNAPSHOT }))).toMatchObject({
+        status: 404,
+        code: "snapshot-not-found",
+      });
+      expect(await errorOf(downloadUrl("f", SNAPSHOT, "tank/data"))).toMatchObject({ status: 404, code: "snapshot-not-found" });
+      expect(await errorOf(filesUrl({ dataset: "bad name" }))).toMatchObject({ status: 400, code: "invalid-request" });
     });
 
     it("downloads a file whole, by range, by suffix, and ignores several ranges or a stale If-Range", async () => {

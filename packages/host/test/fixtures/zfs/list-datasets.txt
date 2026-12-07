@@ -1,7 +1,9 @@
-# source: `zfs list -Hp -r -t filesystem -o name,mounted,mountpoint,canmount,encryption tank`
-# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
-tank	yes	/tank	on	off
-tank/archive	no	/tank/archive	noauto	off
-tank/vault	yes	/tank/vault	on	aes-256-gcm
-tank/legacy	no	legacy	on	off
-tank/container	no	none	off	off
+# source: `zfs list -Hp -r -t filesystem,volume -o name,type,mounted,mountpoint,canmount,encryption tank`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS. A volume has `-` for mounted,
+# mountpoint and canmount.
+tank	filesystem	yes	/tank	on	off
+tank/archive	filesystem	no	/tank/archive	noauto	off
+tank/vault	filesystem	yes	/tank/vault	on	aes-256-gcm
+tank/legacy	filesystem	no	legacy	on	off
+tank/container	filesystem	no	none	off	off
+tank/vm	volume	-	-	-	off

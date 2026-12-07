@@ -1,15 +1,18 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   clearProblem,
+  disks,
   getDisk,
   getRetention,
   IN_MEMORY,
   insertDisk,
+  listDatasetRetention,
   listDisks,
   migrate,
   openDatabase,
   recordSpace,
   recordWake,
+  saveDatasetRetention,
   saveRetention,
   setDiskPort,
   setProblem,
@@ -94,10 +97,10 @@ describe("disk queries", () => {
 });
 
 describe("disk retention", () => {
-  it("keeps 7 days, 4 weeks and 6 months on a new disk, and has none for an unknown one", () => {
+  it("keeps 7 days, 4 weeks, 6 months and 0 years on a new disk, and has none for an unknown one", () => {
     insertDisk(database.db, disk(), NOW);
 
-    expect(getRetention(database.db, "d1")).toEqual({ days: 7, weeks: 4, months: 6 });
+    expect(getRetention(database.db, "d1")).toEqual({ days: 7, weeks: 4, months: 6, years: 0 });
     expect(getRetention(database.db, "nope")).toBeNull();
   });
 
@@ -105,9 +108,38 @@ describe("disk retention", () => {
     insertDisk(database.db, disk(), NOW);
     insertDisk(database.db, disk({ id: "d2", label: "Other", usbSerial: "S2", poolGuid: "222" }), NOW);
 
-    saveRetention(database.db, "d1", { days: 0, weeks: 12, months: 999 });
-    expect(getRetention(database.db, "d1")).toEqual({ days: 0, weeks: 12, months: 999 });
-    expect(getRetention(database.db, "d2")).toEqual({ days: 7, weeks: 4, months: 6 });
+    saveRetention(database.db, "d1", { days: 0, weeks: 12, months: 999, years: 3 });
+    expect(getRetention(database.db, "d1")).toEqual({ days: 0, weeks: 12, months: 999, years: 3 });
+    expect(getRetention(database.db, "d2")).toEqual({ days: 7, weeks: 4, months: 6, years: 0 });
+  });
+});
+
+describe("dataset retention", () => {
+  const yearly = { days: 0, weeks: 0, months: 12, years: 5 };
+
+  it("saves, replaces and removes a dataset's own policy, per disk", () => {
+    insertDisk(database.db, disk(), NOW);
+    insertDisk(database.db, disk({ id: "d2", label: "Other", usbSerial: "S2", poolGuid: "222" }), NOW);
+
+    saveDatasetRetention(database.db, "d1", "backups", { days: 7, weeks: 0, months: 0, years: 0 }, NOW);
+    saveDatasetRetention(database.db, "d1", "backups", yearly, NOW);
+    saveDatasetRetention(database.db, "d1", "backups/photos", { days: 1, weeks: 0, months: 0, years: 0 }, NOW);
+    expect(listDatasetRetention(database.db, "d1")).toEqual([
+      { datasetPath: "backups", policy: yearly },
+      { datasetPath: "backups/photos", policy: { days: 1, weeks: 0, months: 0, years: 0 } },
+    ]);
+    expect(listDatasetRetention(database.db, "d2")).toEqual([]);
+
+    saveDatasetRetention(database.db, "d1", "backups/photos", null, NOW);
+    expect(listDatasetRetention(database.db, "d1")).toEqual([{ datasetPath: "backups", policy: yearly }]);
+  });
+
+  it("is deleted with its disk", () => {
+    insertDisk(database.db, disk(), NOW);
+    saveDatasetRetention(database.db, "d1", "backups", yearly, NOW);
+
+    database.db.delete(disks).run();
+    expect(listDatasetRetention(database.db, "d1")).toEqual([]);
   });
 });
 

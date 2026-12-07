@@ -2,6 +2,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
   BROWSE_PAGE_SIZE,
   type BrowseEntry,
+  type BrowseScope,
   type BrowseView,
   type FileEntry,
   type FileListingPage,
@@ -10,30 +11,82 @@ import {
 } from "@notlost/contracts";
 import { escapedName } from "./display-name.ts";
 
-/** A folder as read once: its entries in the order the pages show them. */
-export interface Listing {
-  readonly entries: readonly BrowseEntry[];
+/** A dataset below the path's own that holds the snapshot being viewed, with its path in the scope (browse 0006). */
+export type InSnapshotBelow = FileListingPage["inSnapshotBelow"][number];
+
+/** How the helper ended a listing, and where to go from a dataset without the snapshot. */
+export interface ListingEnd {
   readonly truncated: boolean;
   readonly notInSnapshot: boolean;
+  /** Empty unless `notInSnapshot`. */
+  readonly inSnapshotBelow: readonly InSnapshotBelow[];
 }
 
-type Dataset = HelperResult<"zfs.listDatasets">["datasets"][number];
+/** A folder as read once: its entries in the order the pages show them. */
+export interface Listing extends ListingEnd {
+  readonly entries: readonly BrowseEntry[];
+}
+
+export type Dataset = HelperResult<"zfs.listDatasets">["datasets"][number];
+
+/** A dataset that can be a browse scope: a mounted filesystem with an absolute mountpoint, not `canmount=off`. */
+export function isBrowsable(dataset: Dataset): dataset is Dataset & { readonly mountpoint: string } {
+  return (
+    dataset.type === "filesystem" &&
+    dataset.mounted &&
+    dataset.canMount !== "off" &&
+    dataset.mountpoint !== null &&
+    isAbsolute(dataset.mountpoint)
+  );
+}
+
+/** A mounted dataset of the scope and where it sits in the view, as an `a/b` path: `""` for the scope's root. */
+export interface PlacedDataset {
+  readonly name: string;
+  readonly path: string;
+}
 
 /**
- * Where each mounted child dataset sits in the view, as `a/b` paths: the same rule the helper maps paths with
- * (apps/helper `viewResolution.ts`). A dataset mounted outside the root dataset's mountpoint isn't browsable.
+ * The scope's root and every mounted filesystem below it by name, placed by their mountpoints: the same rule the helper
+ * maps paths with (apps/helper `viewResolution.ts`). A dataset mounted outside the root's mountpoint isn't in the view.
  */
-export function childDatasetPaths(datasets: readonly Dataset[], pool: string): ReadonlySet<string> {
-  const browsable = datasets.filter((dataset) => dataset.mounted && dataset.mountpoint !== null && isAbsolute(dataset.mountpoint));
-  const rootMountpoint = browsable.find((dataset) => dataset.name === pool)?.mountpoint;
-  const paths = new Set<string>();
-  if (rootMountpoint == null) return paths;
-  for (const dataset of browsable) {
-    const relation = relative(resolve(rootMountpoint), resolve(dataset.mountpoint ?? ""));
-    if (relation === "" || relation === ".." || relation.startsWith(`..${sep}`) || isAbsolute(relation)) continue;
-    paths.add(relation.split(sep).join("/"));
+export function placeDatasets(datasets: readonly Dataset[], scope: Dataset & { readonly mountpoint: string }): PlacedDataset[] {
+  const rootMountpoint = resolve(scope.mountpoint);
+  const placed: PlacedDataset[] = [];
+  for (const dataset of datasets) {
+    const inScope = dataset.name === scope.name || dataset.name.startsWith(`${scope.name}/`);
+    if (!inScope || !dataset.mounted || dataset.mountpoint === null || !isAbsolute(dataset.mountpoint)) continue;
+    const relation = relative(rootMountpoint, resolve(dataset.mountpoint));
+    if (relation === ".." || relation.startsWith(`..${sep}`) || isAbsolute(relation)) continue;
+    placed.push({ name: dataset.name, path: relation.split(sep).join("/") });
   }
-  return paths;
+  return placed;
+}
+
+const partsOf = (path: string): string[] => (path === "" ? [] : path.split("/"));
+
+/** The dataset a path is in: the deepest placed dataset whose path is a prefix of it, part by part. */
+export function datasetAt(placed: readonly PlacedDataset[], path: string): string | undefined {
+  const parts = partsOf(path);
+  let deepest: { readonly name: string; readonly depth: number } | undefined;
+  for (const dataset of placed) {
+    const position = partsOf(dataset.path);
+    const contains = position.length <= parts.length && position.every((part, index) => part === parts[index]);
+    if (contains && (deepest === undefined || position.length > deepest.depth)) deepest = { name: dataset.name, depth: position.length };
+  }
+  return deepest?.name;
+}
+
+/** Where the scope's child datasets sit in the view, to tell a dataset from a plain folder. */
+export function childDatasetPaths(placed: readonly PlacedDataset[]): ReadonlySet<string> {
+  return new Set(placed.filter((dataset) => dataset.path !== "").map((dataset) => dataset.path));
+}
+
+/** The placed datasets strictly below `dataset` by name that are in `holding`, in the pool's order. */
+export function datasetsBelow(placed: readonly PlacedDataset[], dataset: string, holding: ReadonlySet<string>): InSnapshotBelow[] {
+  return placed
+    .filter((candidate) => candidate.name.startsWith(`${dataset}/`) && holding.has(candidate.name))
+    .map((candidate) => ({ dataset: candidate.name, path: candidate.path }));
 }
 
 const ERROR_CODES: Record<string, string> = { "Permission denied": "EACCES", "Input/output error": "EIO" };
@@ -93,15 +146,16 @@ export function compareEntries(a: BrowseEntry, b: BrowseEntry): number {
 }
 
 /** A complete folder is sorted; a truncated one keeps the disk's order, as sorting part of it would mislead (browse 0004). */
-export function toListing(entries: readonly BrowseEntry[], truncated: boolean, notInSnapshot: boolean): Listing {
-  return { entries: truncated ? entries : entries.toSorted(compareEntries), truncated, notInSnapshot };
+export function toListing(entries: readonly BrowseEntry[], end: ListingEnd): Listing {
+  return { entries: end.truncated ? entries : entries.toSorted(compareEntries), ...end };
 }
 
 /** One page of a listing. A page past the end is empty, with the real page count. */
-export function pageOf(listing: Listing, view: BrowseView, path: string, page: number): FileListingPage {
+export function pageOf(listing: Listing, scope: BrowseScope, view: BrowseView, path: string, page: number): FileListingPage {
   const total = listing.entries.length;
   const start = (page - 1) * BROWSE_PAGE_SIZE;
   return {
+    scope,
     view,
     path,
     entries: listing.entries.slice(start, start + BROWSE_PAGE_SIZE),
@@ -110,10 +164,11 @@ export function pageOf(listing: Listing, view: BrowseView, path: string, page: n
     total,
     truncated: listing.truncated,
     notInSnapshot: listing.notInSnapshot,
+    inSnapshotBelow: [...listing.inSnapshotBelow],
   };
 }
 
-/** The cache key of a folder in a view. */
-export function listingKey(view: BrowseView, path: string): string {
-  return JSON.stringify([view.snapshot ?? null, path]);
+/** The cache key of a folder in a scope and a view. */
+export function listingKey(scope: BrowseScope, view: BrowseView, path: string): string {
+  return JSON.stringify([scope.dataset, view.snapshot ?? null, path]);
 }

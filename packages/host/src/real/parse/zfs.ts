@@ -1,23 +1,35 @@
-import type { CanMount, Dataset, Snapshot, SnapshotHold, ZfsVersion } from "../../ports/zfs.ts";
+import type { CanMount, Dataset, DatasetType, Snapshot, SnapshotHold, ZfsVersion } from "../../ports/zfs.ts";
 import { parseCount, required, tabRows } from "./text.ts";
 
-export const DATASET_COLUMNS = "name,mounted,mountpoint,canmount,encryption";
+export const DATASET_TYPES = "filesystem,volume";
+export const DATASET_COLUMNS = "name,type,mounted,mountpoint,canmount,encryption";
 export const SNAPSHOT_COLUMNS = "name,creation,used,referenced,userrefs,notlost:label";
+
+function parseDatasetType(text: string): DatasetType {
+  if (text === "filesystem" || text === "volume") return text;
+  throw new Error(`Unknown dataset type: ${text}`);
+}
 
 function parseCanMount(text: string): CanMount {
   if (text === "on" || text === "off" || text === "noauto") return text;
   throw new Error(`Unknown canmount value: ${text}`);
 }
 
-/** Parses `zfs list -Hp -r -t filesystem -o name,mounted,mountpoint,canmount,encryption`. */
+/** Parses `zfs list -Hp -r -t filesystem,volume -o name,type,mounted,mountpoint,canmount,encryption`. */
 export function parseDatasets(output: string): Dataset[] {
-  return tabRows(output, 5).map(([name, mounted, mountpoint, canMount, encryption]) => ({
-    name: required(name),
-    mounted: mounted === "yes",
-    mountpoint: mountpoint === "none" || mountpoint === "legacy" || mountpoint === "-" ? null : required(mountpoint),
-    canMount: parseCanMount(required(canMount)),
-    encrypted: encryption !== "off" && encryption !== "-",
-  }));
+  return tabRows(output, 6).map(([name, type, mounted, mountpoint, canMount, encryption]) => {
+    const datasetType = parseDatasetType(required(type));
+    const volume = datasetType === "volume";
+    return {
+      name: required(name),
+      type: datasetType,
+      // A volume is never mounted and has no mountpoint or canmount: its columns are `-`.
+      mounted: !volume && mounted === "yes",
+      mountpoint: volume || mountpoint === "none" || mountpoint === "legacy" || mountpoint === "-" ? null : required(mountpoint),
+      canMount: volume ? null : parseCanMount(required(canMount)),
+      encrypted: encryption !== "off" && encryption !== "-",
+    };
+  });
 }
 
 /** Parses `zfs list -Hp -t snapshot -r -o name,creation,used,referenced,userrefs,notlost:label -s creation`. */
@@ -56,7 +68,7 @@ export function parseDestroyPlan(output: string): DestroyPlan {
 }
 
 /**
- * The `reclaim` of a combined `zfs destroy -nvp -r pool@a,b,c`: the space all the names free together, which counts
+ * The `reclaim` of a combined `zfs destroy -nvp dataset@a,b,c`: the space all the names free together, which counts
  * the blocks adjacent snapshots share and so is more than the sum of their own reclaims.
  */
 export function parseDestroyReclaim(output: string): number {

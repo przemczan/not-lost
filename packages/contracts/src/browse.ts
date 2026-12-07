@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { relativePathSchema, snapshotNameSchema } from "./helper/names.ts";
+import { datasetNameSchema, relativePathSchema, snapshotNameSchema } from "./helper/names.ts";
 
 /** Entries per page of a listing (browse 0004). */
 export const BROWSE_PAGE_SIZE = 500;
@@ -11,20 +11,31 @@ export const BROWSE_SESSION_MS = 10 * 60_000;
 export const browseViewSchema = z.strictObject({ snapshot: snapshotNameSchema.optional() });
 export type BrowseView = z.infer<typeof browseViewSchema>;
 
+/** What Disk › Files browses (browse 0006): one dataset by its full ZFS name, or null for the whole disk. */
+export const browseScopeSchema = z.strictObject({ dataset: z.string().nullable() });
+export type BrowseScope = z.infer<typeof browseScopeSchema>;
+
+const emptyIsAbsent = (value: unknown) => (value === "" ? undefined : value);
+
 /** `snapshot=` (empty) is the live view. */
-const snapshotQuery = z.preprocess((value) => (value === "" ? undefined : value), snapshotNameSchema.optional());
+const snapshotQuery = z.preprocess(emptyIsAbsent, snapshotNameSchema.optional());
+
+/** `dataset=` (empty or absent) is the whole disk. */
+const datasetQuery = z.preprocess(emptyIsAbsent, datasetNameSchema.optional());
 
 /**
- * Where a request looks: the view, and a path relative to the pool's root (`""` is the root). Only the shape is
- * checked here; the helper applies the path rules (helper-spec, Paths).
+ * Where a request looks: the scope, the view, and a path relative to the scope's root (`""` is the root). Only the
+ * shape is checked here; the helper applies the path rules (helper-spec, Paths).
  */
 export const browseTargetQuerySchema = z.strictObject({
+  dataset: datasetQuery,
   snapshot: snapshotQuery,
   path: relativePathSchema.default(""),
 });
 export type BrowseTargetQuery = z.infer<typeof browseTargetQuerySchema>;
 
 export const listFilesQuerySchema = z.strictObject({
+  dataset: datasetQuery,
   snapshot: snapshotQuery,
   path: relativePathSchema.default(""),
   /** Starts at 1. Page 1 always reads the folder again; later pages may come from the session's cache. */
@@ -63,6 +74,7 @@ export const browseEntrySchema = z.strictObject({
 export type BrowseEntry = z.infer<typeof browseEntrySchema>;
 
 export const fileListingPageSchema = z.strictObject({
+  scope: browseScopeSchema,
   view: browseViewSchema,
   path: z.string(),
   entries: z.array(browseEntrySchema),
@@ -74,14 +86,21 @@ export const fileListingPageSchema = z.strictObject({
   truncated: z.boolean(),
   /** In a snapshot view, the dataset this path is in has no snapshot of that name: no entries (browse 0005). */
   notInSnapshot: z.boolean(),
+  /**
+   * Filled only when `notInSnapshot` is true: the datasets below this one that hold the snapshot, each with its path
+   * in the scope, so the user can reach them (browse 0006).
+   */
+  inSnapshotBelow: z.array(z.strictObject({ dataset: z.string(), path: z.string() })),
 });
 export type FileListingPage = z.infer<typeof fileListingPageSchema>;
 
 /**
  * The `code` of a browse request's error answer:
  * - 400 `invalid-path`: the path isn't a relative path, or has `..`, `.` or NUL; `invalid-request`: another parameter.
- * - 404 `not-found`: no such disk, file or folder; `snapshot-not-found`: the pool has no snapshot of that name.
+ * - 404 `not-found`: no such disk, file or folder; `dataset-not-found`: the pool has no dataset of that name;
+ *   `snapshot-not-found`: neither the scope's dataset nor any dataset below it has a snapshot of that name.
  * - 409 `asleep`, `waking`, `locked`: browsing never wakes a disk and v1 doesn't unlock one (browse 0002, 0005);
+ *   `not-browsable`: the dataset is a volume, unmounted or `canmount=off` (browse 0006);
  *   `not-a-directory`; `not-downloadable`, with the reason in the message; `session-ended`: the browse session
  *   ended while the request ran.
  * - 502 `host-error`: the host refused, such as a disabled `snapdir`; the message is the host's own.
@@ -91,10 +110,12 @@ export const browseErrorCodes = [
   "invalid-path",
   "invalid-request",
   "not-found",
+  "dataset-not-found",
   "snapshot-not-found",
   "asleep",
   "waking",
   "locked",
+  "not-browsable",
   "not-a-directory",
   "not-downloadable",
   "session-ended",
@@ -105,7 +126,7 @@ export const browseErrorCodes = [
 export const browseErrorCodeSchema = z.enum(browseErrorCodes);
 export type BrowseErrorCode = z.infer<typeof browseErrorCodeSchema>;
 
-/** `GET /api/disks/:diskId/files?snapshot=&path=&page=`: one page of a folder. */
+/** `GET /api/disks/:diskId/files?dataset=&snapshot=&path=&page=`: one page of a folder. */
 export const listFilesRoute = {
   method: "GET",
   path: "/api/disks/:diskId/files",
@@ -114,7 +135,7 @@ export const listFilesRoute = {
 } as const;
 
 /**
- * `GET|HEAD /api/disks/:diskId/files/download?snapshot=&path=`: the file's bytes as an attachment, with single
+ * `GET|HEAD /api/disks/:diskId/files/download?dataset=&snapshot=&path=`: the file's bytes as an attachment, with single
  * byte ranges (browse 0003). Errors are JSON.
  */
 export const downloadFileRoute = {
@@ -130,8 +151,12 @@ export const endBrowseSessionRoute = {
 } as const;
 
 /** The URL a Download link points at. */
-export function downloadFileUrl(diskId: string, target: { readonly snapshot?: string | undefined; readonly path: string }): string {
+export function downloadFileUrl(
+  diskId: string,
+  target: { readonly dataset?: string | undefined; readonly snapshot?: string | undefined; readonly path: string },
+): string {
   const query = new URLSearchParams();
+  if (target.dataset !== undefined) query.set("dataset", target.dataset);
   if (target.snapshot !== undefined) query.set("snapshot", target.snapshot);
   query.set("path", target.path);
   return `/api/disks/${encodeURIComponent(diskId)}/files/download?${query.toString()}`;

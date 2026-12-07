@@ -92,23 +92,33 @@ describe("FakeZfsPort", () => {
     zfs.addSnapshot({ dataset: "tank/data", name: "someone", holds: ["theirs"], usedBytes: 5 });
     zfs.addSnapshot({ dataset: "tank/data", name: "origin" });
     zfs.addClone("tank/data@origin", "tank/copy");
-    const { results } = await zfs.destroySnapshots("tank", ["someone", "origin"], { dryRun: false });
+    const targets = [
+      { dataset: "tank/data", name: "someone" },
+      { dataset: "tank/data", name: "origin" },
+    ];
+    const { results } = await zfs.destroySnapshots(targets, { dryRun: false });
     expect(results.map((result) => result.reason)).toEqual(["busy", "dependent-clones"]);
-    expect(await zfs.listHolds("tank", "someone")).toEqual([expect.objectContaining({ tag: "theirs" })]);
+    expect(await zfs.listHolds("tank/data", "someone")).toEqual([expect.objectContaining({ tag: "theirs" })]);
     expect(await zfs.listSnapshots("tank")).toHaveLength(2);
   });
 
-  it("totals a dry run as the used bytes of every dataset of the names that passed", async () => {
+  it("totals a dry run as the used bytes of the targets that passed", async () => {
     const zfs = new FakeZfsPort();
     await zfs.importPool(zfs.addPool({ name: "tank", datasets: [{ name: "data" }] }));
     zfs.addSnapshot({ dataset: "tank", name: "a", usedBytes: 1 });
     zfs.addSnapshot({ dataset: "tank/data", name: "a", usedBytes: 10 });
     zfs.addSnapshot({ dataset: "tank/data", name: "b", usedBytes: 100 });
-    const outcome = await zfs.destroySnapshots("tank", ["a", "missing", "b"], { dryRun: true });
-    expect(outcome.results.map((result) => result.reclaimBytes)).toEqual([11, 0, 100]);
-    expect(outcome.totalReclaimBytes).toBe(111);
-    expect((await zfs.destroySnapshots("tank", ["missing"], { dryRun: true })).totalReclaimBytes).toBeNull();
-    expect((await zfs.destroySnapshots("tank", ["a"], { dryRun: false })).totalReclaimBytes).toBeNull();
+    const targets = [
+      { dataset: "tank", name: "a" },
+      { dataset: "tank", name: "b" },
+      { dataset: "tank/data", name: "b" },
+    ];
+    const outcome = await zfs.destroySnapshots(targets, { dryRun: true });
+    expect(outcome.results.map((result) => result.reclaimBytes)).toEqual([1, 0, 100]);
+    expect(outcome.totalReclaimBytes).toBe(101);
+    expect((await zfs.destroySnapshots([{ dataset: "tank", name: "b" }], { dryRun: true })).totalReclaimBytes).toBeNull();
+    expect((await zfs.destroySnapshots([{ dataset: "tank", name: "a" }], { dryRun: false })).totalReclaimBytes).toBeNull();
+    expect((await zfs.listSnapshots("tank")).map((snapshot) => snapshot.fullName)).toEqual(["tank/data@a", "tank/data@b"]);
   });
 
   it("keeps a pool listed as held elsewhere until a forced import", async () => {
@@ -126,6 +136,31 @@ describe("FakeZfsPort", () => {
     expect((await zfs.listDatasets("tank")).map((dataset) => [dataset.name, dataset.mounted])).toEqual([
       ["tank", true],
       ["tank/cold", false],
+    ]);
+  });
+
+  it("seeds nested filesystems with their own mountpoints, volumes and an Other snapshot on one dataset", async () => {
+    const zfs = new FakeZfsPort();
+    zfs.addPool({
+      name: "tank",
+      imported: true,
+      datasets: [{ name: "data", mountpoint: "/srv/data" }, { name: "data/child" }, { name: "vm", type: "volume" }],
+    });
+    zfs.addDataset("tank", { name: "legacy", mountpoint: null });
+    zfs.addSnapshot({ dataset: "tank/data/child", name: "autosnap_2026-01-01_00:00:00_daily", createdAtEpochSeconds: 1767225600 });
+    expect(await zfs.listDatasets("tank")).toEqual([
+      { name: "tank", type: "filesystem", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false },
+      { name: "tank/data", type: "filesystem", mounted: true, mountpoint: "/srv/data", canMount: "on", encrypted: false },
+      { name: "tank/data/child", type: "filesystem", mounted: true, mountpoint: "/tank/data/child", canMount: "on", encrypted: false },
+      { name: "tank/legacy", type: "filesystem", mounted: false, mountpoint: null, canMount: "on", encrypted: false },
+      { name: "tank/vm", type: "volume", mounted: false, mountpoint: null, canMount: null, encrypted: false },
+    ]);
+    expect(await zfs.listSnapshots("tank")).toEqual([
+      expect.objectContaining({
+        dataset: "tank/data/child",
+        name: "autosnap_2026-01-01_00:00:00_daily",
+        createdAtEpochSeconds: 1767225600,
+      }),
     ]);
   });
 });

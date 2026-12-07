@@ -77,7 +77,7 @@ describe("Drawer", () => {
 
   it("resets text alignment and wrapping, so a right-aligned, single-line host doesn't shape its text", () => {
     render(
-      <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+      <div className="text-right whitespace-nowrap">
         <Drawer title="Details" />
       </div>,
     );

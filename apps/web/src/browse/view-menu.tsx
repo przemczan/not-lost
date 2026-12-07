@@ -5,7 +5,7 @@ import { formatTime } from "../ui/index.ts";
 interface ViewMenuProps {
   /** The snapshot shown, by name; undefined is the live view. */
   readonly snapshot: string | undefined;
-  /** The disk's snapshots, newest first; undefined while they load or when they couldn't. */
+  /** The scope's snapshots, newest first; undefined while they load or when they couldn't. */
   readonly snapshots: SnapshotSummary[] | undefined;
   readonly snapshotsFailed: boolean;
   readonly onChange: (snapshot: string | undefined) => void;

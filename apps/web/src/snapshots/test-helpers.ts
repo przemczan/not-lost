@@ -1,9 +1,10 @@
-import type { RemovalPreview, SnapshotSummary } from "@notlost/contracts";
+import type { DatasetSummary, RemovalPreview, RetentionPolicy, RetentionSettings, SnapshotSummary } from "@notlost/contracts";
 
-/** A SnapshotSummary for tests: an automatic snapshot that can be removed and protected. */
+/** A SnapshotSummary for tests: an automatic snapshot on the root dataset `tank` that can be removed and protected. */
 export function makeSnapshot(overrides: Partial<SnapshotSummary> = {}): SnapshotSummary {
   return {
     name: "notlost-auto-20261207T100000Z",
+    datasets: ["tank"],
     label: null,
     kind: "automatic",
     createdAt: "2026-12-07T10:00:00.000Z",
@@ -16,11 +17,32 @@ export function makeSnapshot(overrides: Partial<SnapshotSummary> = {}): Snapshot
   };
 }
 
+/** A DatasetSummary for tests: a mounted filesystem of pool `tank` using the disk's retention. */
+export function makeDataset(name: string, overrides: Partial<DatasetSummary> = {}): DatasetSummary {
+  const slash = name.indexOf("/");
+  return {
+    name,
+    path: slash === -1 ? "" : name.slice(slash + 1),
+    type: "filesystem",
+    mountpoint: `/mnt/${name}`,
+    browsable: true,
+    snapshotCount: 0,
+    retention: { source: "disk", from: null, policy: { days: 7, weeks: 4, months: 6, years: 0 } },
+    jobs: [],
+    ...overrides,
+  };
+}
+
 export function makeRemovalPreview(overrides: Partial<RemovalPreview> = {}): RemovalPreview {
-  return { removable: [], refused: [], totalReclaimBytes: 0, ...overrides };
+  return { removable: [], refused: [], others: [], totalReclaimBytes: 0, ...overrides };
+}
+
+/** The answer of the retention routes: the disk's policy, and the datasets' own by path. */
+export function retentionSettings(disk: Partial<RetentionPolicy> = {}, datasets: RetentionSettings["datasets"] = []): RetentionSettings {
+  return { disk: { days: 7, weeks: 4, months: 6, years: 0, ...disk }, datasets };
 }
 
 export const retention =
-  (days = 7, weeks = 4, months = 6) =>
+  (disk: Partial<RetentionPolicy> = {}, datasets: RetentionSettings["datasets"] = []) =>
   () =>
-    Response.json({ days, weeks, months });
+    Response.json(retentionSettings(disk, datasets));

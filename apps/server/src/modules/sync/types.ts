@@ -97,7 +97,8 @@ export interface AfterRunContext {
 /** What an after-run hook may report. A warning (or a throw) sets the run's warning and never fails it. */
 export interface AfterRunOutcome {
   readonly warning?: RunWarning;
-  readonly snapshotName?: string;
+  /** The snapshot taken: `name` on the full dataset name `dataset`, recursive below it (snapshots 0005). */
+  readonly snapshot?: { readonly dataset: string; readonly name: string };
 }
 
 /** Runs after a succeeded run that isn't a dry run, inside the run lease (sync 0003). Internal: never on a route. */

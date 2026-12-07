@@ -1,7 +1,7 @@
 import type { DiskDetail } from "@notlost/contracts";
 import { Alert, Button, Card, DescriptionList, Input, Switch } from "@notlost/design-system";
 import { useState } from "react";
-import { RetentionLink } from "../snapshots/index.ts";
+import { RetentionSummary } from "../snapshots/index.ts";
 import { MISSING_VALUE } from "../ui/index.ts";
 import { useDisk } from "./disk-layout.tsx";
 import { diskUrl } from "./disk-queries.ts";
@@ -107,10 +107,7 @@ export function DiskSettingsPage() {
             { label: "USB port", value: disk.usbPort, mono: true },
             { label: "Pool", value: disk.poolName ?? MISSING_VALUE, mono: true },
             { label: "GUID", value: disk.poolGuid ?? MISSING_VALUE, mono: true },
-            {
-              label: "Retention",
-              value: <RetentionLink diskId={disk.id} />,
-            },
+            { label: "Retention", value: <RetentionSummary diskId={disk.id} /> },
           ]}
         />
       </Card>

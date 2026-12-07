@@ -276,6 +276,12 @@ export class RunHarness {
     this.disks.add(diskId, { poolName, poolGuid });
   }
 
+  /** A child dataset of an added pool, such as `backups`, mounted in a folder of its own below the pool's. */
+  addDataset(poolName: string, name: string): void {
+    this.helper.fakes.zfs.addDataset(poolName, { name });
+    mkdirSync(join(this.#poolRoot, poolName, name), { recursive: true });
+  }
+
   addJob(seed: JobSeed = {}): string {
     const id = randomUUID();
     const shareId = randomUUID();

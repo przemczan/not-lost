@@ -4,13 +4,13 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { installEventSource, makeDisk, mockApi, noUnseen, renderApp, signedIn, type FetchCall } from "../../test/index.ts";
 import { formatTime } from "../ui/index.ts";
 import { USED_HINT } from "./disk-snapshots.tsx";
-import { makeRemovalPreview, makeSnapshot, retention } from "./test-helpers.ts";
+import { makeDataset, makeRemovalPreview, makeSnapshot, retention } from "./test-helpers.ts";
 
 type Answers = Parameters<typeof mockApi>[0];
 
 const awakeDisk = makeDisk({ state: { power: "awake", poolImported: true } });
 
-const auto = makeSnapshot();
+const auto = makeSnapshot({ datasets: ["tank", "tank/backups"] });
 const manual = makeSnapshot({
   name: "notlost-manual-20261206T090000Z",
   label: "Before upgrade",
@@ -18,23 +18,58 @@ const manual = makeSnapshot({
   createdAt: "2026-12-06T09:00:00.000Z",
 });
 const held = makeSnapshot({ name: "notlost-auto-20261205T100000Z", protection: "protected", actions: ["unprotect"] });
+const partly = makeSnapshot({
+  name: "notlost-auto-20261204T120000Z",
+  datasets: ["tank/backups", "tank/backups/photos"],
+  protection: "partly-protected",
+  actions: ["protect"],
+});
 const viewed = makeSnapshot({ name: "notlost-auto-20261204T100000Z", beingViewed: true, actions: ["protect"] });
 const foreignHold = makeSnapshot({ name: "notlost-auto-20261203T100000Z", protection: "other-tag", actions: [] });
-const other = makeSnapshot({ name: "zfs-auto-snap_daily-2026-12-01", kind: "other", actions: [] });
-const all = [auto, manual, held, viewed, foreignHold, other];
+const other = makeSnapshot({
+  name: "autosnap_2026-12-01_00:00:01_monthly",
+  kind: "other",
+  datasets: ["tank/backups", "tank/pve"],
+});
+const heldOther = makeSnapshot({
+  name: "autosnap_2026-01-01_00:00:01_yearly",
+  kind: "other",
+  protection: "protected",
+  actions: ["unprotect"],
+});
+const all = [auto, manual, held, partly, viewed, foreignHold, other, heldOther];
+
+const backupsOwn = { days: 7, weeks: 4, months: 12, years: 3 };
+const datasets = [
+  makeDataset("tank", { snapshotCount: 3 }),
+  makeDataset("tank/backups", {
+    snapshotCount: 41,
+    retention: { source: "own", from: null, policy: backupsOwn },
+    jobs: [{ id: "j1", name: "Home backups" }],
+  }),
+  makeDataset("tank/backups/photos", { snapshotCount: 38, retention: { source: "parent", from: "tank/backups", policy: backupsOwn } }),
+  makeDataset("tank/pve", { snapshotCount: 14 }),
+  makeDataset("tank/pve/vm-101-disk-0", { type: "volume", mountpoint: null, browsable: false, snapshotCount: 14 }),
+];
+const BACKUPS = "/api/disks/d1/snapshots?dataset=tank%2Fbackups";
+
+const backupsAuto = makeSnapshot({ datasets: ["tank/backups"] });
+const backupsOther = makeSnapshot({ name: "autosnap_2026-12-06_00:00:01_daily", kind: "other", datasets: ["tank/backups"] });
 
 const listOf =
-  (...snapshots: SnapshotSummary[]) =>
+  (dataset: string | null, ...snapshots: SnapshotSummary[]) =>
   () =>
-    Response.json({ snapshots });
+    Response.json({ scope: { dataset }, snapshots });
 
 function api(extra: Answers = {}, disk: DiskDetail = awakeDisk) {
   return mockApi({
     "GET /api/session": signedIn,
     "GET /api/notices/summary": noUnseen,
     "GET /api/disks/d1": () => Response.json(disk),
-    "GET /api/disks/d1/snapshots": listOf(...all),
-    "GET /api/disks/d1/retention": retention(),
+    "GET /api/disks/d1/snapshots": listOf(null, ...all),
+    [`GET ${BACKUPS}`]: listOf("tank/backups", backupsAuto, backupsOther),
+    "GET /api/disks/d1/datasets": () => Response.json({ datasets }),
+    "GET /api/disks/d1/retention": retention({}, [{ path: "backups", policy: backupsOwn }]),
     ...extra,
   });
 }
@@ -50,14 +85,32 @@ function rowOf(name: string) {
   return within(row);
 }
 const results =
-  (...list: { name: string; ok: boolean; message: string | null }[]) =>
+  (...list: { dataset?: string; name: string; ok: boolean; message: string | null }[]) =>
   () =>
-    Response.json({ results: list });
+    Response.json({ results: list.map((result) => ({ dataset: "tank", ...result })) });
+
+/** Opens a SelectMenu and chooses the option whose first line is `label`. */
+function choose(menu: HTMLElement, label: string) {
+  fireEvent.click(menu);
+  const option = screen.getAllByRole("option").find((item) => item.querySelector("span span")?.textContent === label);
+  if (option === undefined) throw new Error(`No option ${label}.`);
+  fireEvent.click(option);
+}
+const scopePicker = () => screen.getByRole("combobox", { name: "Scope" });
+
+/** Opens Disk › Snapshots in the scope of `tank/backups`. */
+async function openBackups(extra: Answers = {}) {
+  const calls = api(extra);
+  const router = renderApp("/disks/d1/snapshots?dataset=tank%2Fbackups");
+  await screen.findByRole("table", { name: "Snapshots" });
+  await screen.findByText("Keeps 7 days, 4 weeks, 12 months, 3 years · own retention");
+  return { calls, router };
+}
 
 describe("Disk › Snapshots", () => {
   beforeEach(installEventSource);
 
-  it("lists the snapshots with their kind, sizes and status, and the retention", async () => {
+  it("lists the whole disk's snapshots with their kind, datasets, sizes and status, and the disk's retention", async () => {
     api();
     renderApp("/disks/d1/snapshots");
 
@@ -68,11 +121,10 @@ describe("Disk › Snapshots", () => {
       within(table)
         .getAllByRole("columnheader")
         .map((cell) => cell.textContent.replace(USED_HINT, "")),
-    ).toEqual(["", "Snapshot", "Kind", "Created", "Used", "Referenced", "Status", "Actions"]);
+    ).toEqual(["", "Snapshot", "Kind", "Datasets", "Created", "Used", "Referenced", "Status", "Actions"]);
 
     const manualRow = rowOf(manual.name);
     expect(manualRow.getByText("Before upgrade")).toBeTruthy();
-    expect(manualRow.getByText("notlost-manual-20261206T090000Z")).toBeTruthy();
     expect(manualRow.getByText("Manual")).toBeTruthy();
     expect(manualRow.getByText(formatTime(manual.createdAt))).toBeTruthy();
     expect(manualRow.getByText("1.2 GB")).toBeTruthy();
@@ -81,20 +133,32 @@ describe("Disk › Snapshots", () => {
     expect(rowOf(auto.name).getByText("Automatic")).toBeTruthy();
     expect(rowOf(other.name).getByText("Other")).toBeTruthy();
     expect(rowOf(held.name).getByText("Protected")).toBeTruthy();
+    expect(rowOf(partly.name).getByText("Partly protected")).toBeTruthy();
     expect(rowOf(viewed.name).getByText("Being viewed")).toBeTruthy();
     expect(rowOf(foreignHold.name).getByText("Another tag, can't release")).toBeTruthy();
 
-    expect(screen.getByText("Keeps 7 days, 4 weeks, 6 months")).toBeTruthy();
-    expect(screen.getByRole("tooltip", { hidden: true }).textContent).toBe(USED_HINT);
-    expect(button("About Used").getAttribute("aria-describedby")).toBe(screen.getByRole("tooltip", { hidden: true }).id);
+    expect(screen.getByRole("heading", { name: "Snapshots" })).toBeTruthy();
+    expect(screen.getByText("Disk retention: 7 days, 4 weeks, 6 months · 1 dataset has its own")).toBeTruthy();
     for (const name of ["Take snapshot", "Remove selected", "Protect selected", "Edit retention"]) expect(button(name)).toBeTruthy();
-    expect(button("Protect notlost-auto-20261207T100000Z")).toBeTruthy();
-    expect(button("Unprotect notlost-auto-20261205T100000Z")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Protect notlost-auto-20261205T100000Z" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /zfs-auto-snap/ })).toBeNull();
+    expect(button(`Protect ${auto.name}`)).toBeTruthy();
+    expect(button(`Protect ${other.name}`)).toBeTruthy();
+    expect(button(`Unprotect ${held.name}`)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: `Protect ${held.name}` })).toBeNull();
   });
 
-  it("offers Browse on every snapshot, other ones too, opening Disk › Files in it", async () => {
+  it("counts the datasets holding each name, with a Tooltip listing them", async () => {
+    api();
+    renderApp("/disks/d1/snapshots");
+    await screen.findByRole("table", { name: "Snapshots" });
+
+    const count = rowOf(other.name).getByRole("button", { name: `${other.name} is held by 2 datasets` });
+    expect(count.textContent).toBe("2");
+    const tooltip = document.getElementById(count.getAttribute("aria-describedby") ?? "");
+    expect(tooltip?.textContent).toBe("Held by 2 datasetstank/backupstank/pve");
+    expect(rowOf(manual.name).getByRole("button", { name: `${manual.name} is held by 1 dataset` }).textContent).toBe("1");
+  });
+
+  it("offers Browse on every snapshot, Other ones too, opening Disk › Files in the whole disk", async () => {
     api();
     const router = renderApp("/disks/d1/snapshots");
     await screen.findByRole("table", { name: "Snapshots" });
@@ -104,47 +168,138 @@ describe("Disk › Snapshots", () => {
         rowOf(snapshot.name)
           .getByRole("link", { name: `Browse ${snapshot.name}` })
           .getAttribute("href"),
-      ).toBe(`/disks/d1/files?snapshot=${snapshot.name}`);
-    fireEvent.click(rowOf(other.name).getByRole("link", { name: `Browse ${other.name}` }));
+      ).toBe(`/disks/d1/files?${new URLSearchParams({ snapshot: snapshot.name }).toString()}`);
+    fireEvent.click(rowOf(auto.name).getByRole("link", { name: `Browse ${auto.name}` }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/disks/d1/files"));
-    expect(router.state.location.search).toBe(`?snapshot=${other.name}`);
+    expect(router.state.location.search).toBe(`?snapshot=${auto.name}`);
   });
 
-  it("lets only unprotected NotLost snapshots that aren't being viewed be selected", async () => {
+  it("lets any snapshot that isn't held or viewed be selected, Other ones too", async () => {
     api();
     renderApp("/disks/d1/snapshots");
     await screen.findByRole("table", { name: "Snapshots" });
 
-    expect(checkbox(auto.name).disabled).toBe(false);
-    expect(checkbox(manual.name).disabled).toBe(false);
-    for (const snapshot of [held, viewed, foreignHold, other]) expect(checkbox(snapshot.name).disabled).toBe(true);
+    for (const snapshot of [auto, manual, other]) expect(checkbox(snapshot.name).disabled).toBe(false);
+    for (const snapshot of [held, partly, viewed, foreignHold, heldOther]) expect(checkbox(snapshot.name).disabled).toBe(true);
     expect(button("Remove selected").disabled).toBe(true);
     expect(button("Protect selected").disabled).toBe(true);
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select all snapshots" }));
-    expect(checkbox(auto.name).checked).toBe(true);
-    expect(checkbox(manual.name).checked).toBe(true);
-    for (const snapshot of [held, viewed, foreignHold, other]) expect(checkbox(snapshot.name).checked).toBe(false);
+    for (const snapshot of [auto, manual, other]) expect(checkbox(snapshot.name).checked).toBe(true);
     expect(button("Remove selected").disabled).toBe(false);
 
     fireEvent.click(checkbox(manual.name));
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Select all snapshots" }).indeterminate).toBe(true);
   });
 
-  it("says the disk is asleep and offers Wake disk, without asking for the list; retention still opens", async () => {
+  it("offers the whole disk and every dataset by its path in the Scope picker", async () => {
+    api();
+    renderApp("/disks/d1/snapshots");
+    await screen.findByRole("table", { name: "Snapshots" });
+    await waitFor(() => {
+      fireEvent.click(scopePicker());
+      expect(screen.getAllByRole("option")).toHaveLength(datasets.length + 1);
+    });
+
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Whole diskEvery dataset, snapshots grouped by name",
+      "tank3 snapshots · Disk retention",
+      "backups41 snapshots · Own retention · Home backups",
+      "backups/photos38 snapshots · Retention from backups",
+      "pve14 snapshots · Disk retention",
+      "pve/vm-101-disk-0Volume · 14 snapshots · Disk retention",
+    ]);
+  });
+
+  it("switches to a dataset's own snapshots, keeping the scope in the address", async () => {
+    const calls = api();
+    const router = renderApp("/disks/d1/snapshots");
+    await screen.findByRole("table", { name: "Snapshots" });
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/disks/d1/datasets")).toBe(true));
+    await screen.findByText("tank", { selector: "[role=option] span span" });
+
+    choose(scopePicker(), "backups");
+    await waitFor(() => expect(router.state.location.search).toBe("?dataset=tank%2Fbackups"));
+    expect(await screen.findByRole("heading", { name: "Snapshots of backups" })).toBeTruthy();
+    await screen.findByText(backupsOther.name);
+    expect(calls.some((call) => call.method === "GET" && call.url === BACKUPS)).toBe(true);
+    expect(screen.getByText("Keeps 7 days, 4 weeks, 12 months, 3 years · own retention")).toBeTruthy();
+    expect(screen.getByText("Target of Home backups")).toBeTruthy();
+    expect(
+      within(screen.getByRole("table", { name: "Snapshots" }))
+        .getAllByRole("columnheader")
+        .map((cell) => cell.textContent.replace(USED_HINT, "")),
+    ).not.toContain("Datasets");
+    expect(
+      rowOf(backupsOther.name)
+        .getByRole("link", { name: `Browse ${backupsOther.name}` })
+        .getAttribute("href"),
+    ).toBe(`/disks/d1/files?${new URLSearchParams({ dataset: "tank/backups", snapshot: backupsOther.name }).toString()}`);
+
+    choose(scopePicker(), "Whole disk");
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(await screen.findByRole("heading", { name: "Snapshots" })).toBeTruthy();
+  });
+
+  it("has no Browse in a volume's scope", async () => {
+    api({
+      "GET /api/disks/d1/snapshots?dataset=tank%2Fpve%2Fvm-101-disk-0": listOf(
+        "tank/pve/vm-101-disk-0",
+        makeSnapshot({ datasets: ["tank/pve/vm-101-disk-0"] }),
+      ),
+    });
+    renderApp("/disks/d1/snapshots?dataset=tank%2Fpve%2Fvm-101-disk-0");
+    await screen.findByRole("table", { name: "Snapshots" });
+    await screen.findByText("Keeps 7 days, 4 weeks, 6 months · disk retention");
+
+    expect(screen.queryByRole("link", { name: /^Browse/ })).toBeNull();
+    expect(button(`Protect ${auto.name}`)).toBeTruthy();
+  });
+
+  it("offers the whole disk when the dataset is no longer on the pool", async () => {
+    api({
+      "GET /api/disks/d1/snapshots?dataset=tank%2Fgone": () =>
+        Response.json({ code: "dataset-not-found", message: "The pool has no dataset tank/gone." }, { status: 404 }),
+    });
+    const router = renderApp("/disks/d1/snapshots?dataset=tank%2Fgone");
+
+    expect(await screen.findByText("This dataset is no longer on the pool")).toBeTruthy();
+    fireEvent.click(button("Show the whole disk"));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(await screen.findByRole("table", { name: "Snapshots" })).toBeTruthy();
+  });
+
+  it("says the disk is asleep and offers Wake disk, without asking for the list; the disk's retention still opens", async () => {
     const calls = api({ "POST /api/disks/d1/wake": () => new Response(null, { status: 202 }) }, makeDisk());
     renderApp("/disks/d1/snapshots");
 
     expect(await screen.findByText("The disk is asleep")).toBeTruthy();
     expect(screen.getByText("Wake Backup A to list its snapshots.")).toBeTruthy();
-    expect(await screen.findByText("Keeps 7 days, 4 weeks, 6 months")).toBeTruthy();
+    expect(await screen.findByText("Disk retention: 7 days, 4 weeks, 6 months · 1 dataset has its own")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Take snapshot" })).toBeNull();
-    expect(calls.some((call) => call.url === "/api/disks/d1/snapshots")).toBe(false);
+    expect(scopePicker().hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("Wake the disk to choose a dataset")).toBeTruthy();
+    expect(calls.some((call) => call.url.startsWith("/api/disks/d1/snapshots") || call.url === "/api/disks/d1/datasets")).toBe(false);
 
     fireEvent.click(button("Wake disk"));
     await waitFor(() => expect(posts(calls, "/api/disks/d1/wake")).toHaveLength(1));
     fireEvent.click(button("Edit retention"));
     expect(await screen.findByRole("dialog", { name: "Edit retention" })).toBeTruthy();
+  });
+
+  it("says a dataset's retention needs the disk awake, rather than loading for ever", async () => {
+    api({}, makeDisk());
+    renderApp("/disks/d1/snapshots?dataset=tank%2Fbackups");
+
+    expect(await screen.findByText("The disk is asleep")).toBeTruthy();
+    expect(await screen.findByText("Wake the disk to see this dataset's retention")).toBeTruthy();
+  });
+
+  it("says when a dataset's retention couldn't be loaded", async () => {
+    api({ "GET /api/disks/d1/datasets": () => Response.json({ code: "zfs-failed", message: "zfs list failed." }, { status: 502 }) });
+    renderApp("/disks/d1/snapshots?dataset=tank%2Fbackups");
+
+    expect(await screen.findByText("Retention couldn't be loaded")).toBeTruthy();
   });
 
   it("shows the asleep card when the list answers that the disk is asleep", async () => {
@@ -156,11 +311,18 @@ describe("Disk › Snapshots", () => {
   });
 
   it("says when there are no snapshots, and offers Take snapshot", async () => {
-    api({ "GET /api/disks/d1/snapshots": listOf() });
+    api({ "GET /api/disks/d1/snapshots": listOf(null), [`GET ${BACKUPS}`]: listOf("tank/backups") });
     renderApp("/disks/d1/snapshots");
 
     expect(await screen.findByText("No snapshots yet")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Take snapshot" })).toHaveLength(2);
+  });
+
+  it("names the dataset when it has no snapshots", async () => {
+    api({ [`GET ${BACKUPS}`]: listOf("tank/backups") });
+    renderApp("/disks/d1/snapshots?dataset=tank%2Fbackups");
+
+    expect(await screen.findByText("No snapshots of backups yet")).toBeTruthy();
   });
 
   it("shows loading", async () => {
@@ -176,7 +338,7 @@ describe("Disk › Snapshots", () => {
       "GET /api/disks/d1/snapshots": () =>
         ++answers === 1
           ? Response.json({ code: "helper-unavailable", message: "The helper is not running." }, { status: 503 })
-          : listOf(auto)(),
+          : listOf(null, auto)(),
     });
     renderApp("/disks/d1/snapshots");
 
@@ -191,8 +353,11 @@ describe("Disk › Snapshots: Remove snapshots", () => {
   beforeEach(installEventSource);
 
   const preview = makeRemovalPreview({
-    removable: [{ name: auto.name, candidates: [`tank@${auto.name}`, `tank/photos@${auto.name}`], reclaimBytes: 1_000_000_000 }],
-    refused: [{ name: manual.name, reason: "zfs-refused", message: "snapshot has dependent clones" }],
+    removable: [
+      { dataset: "tank", name: auto.name, reclaimBytes: 1_000_000_000 },
+      { dataset: "tank/backups", name: auto.name, reclaimBytes: 500_000_000 },
+    ],
+    refused: [{ dataset: "tank", name: manual.name, reason: "zfs-refused", message: "snapshot has dependent clones" }],
     totalReclaimBytes: 2_500_000_000,
   });
 
@@ -203,20 +368,21 @@ describe("Disk › Snapshots: Remove snapshots", () => {
     fireEvent.click(checkbox(auto.name));
     fireEvent.click(checkbox(manual.name));
     fireEvent.click(button("Remove selected"));
-    const dialog = await screen.findByRole("dialog", { name: "Remove snapshots?" });
-    await within(dialog).findByText("Removes 1 snapshot");
+    const dialog = await screen.findByRole("dialog", { name: "Remove 2 snapshots from 2 datasets?" });
+    await within(dialog).findByText("Removes 2 snapshots");
     return { calls, dialog: within(dialog) };
   }
 
-  it("lists the dry run: what goes, what is refused and why, the space freed, and that it is audited", async () => {
+  it("lists the dry run per dataset: what goes, what is refused and why, the space freed, and that it is audited", async () => {
     const { calls, dialog } = await openRemove({});
 
     expect(posts(calls, "/api/disks/d1/snapshots/removal-preview").at(-1)).toEqual({ names: [auto.name, manual.name] });
     const removes = within(dialog.getByRole("region", { name: "Snapshots to remove" }));
-    expect(removes.getByText(auto.name)).toBeTruthy();
+    expect(removes.getByText(`tank@${auto.name}`)).toBeTruthy();
+    expect(removes.getByText(`tank/backups@${auto.name}`)).toBeTruthy();
     expect(dialog.getByText("Space freed: 2.5 GB")).toBeTruthy();
     const refused = within(dialog.getByRole("region", { name: "Snapshots that can't be removed" }));
-    expect(refused.getByText("Before upgrade")).toBeTruthy();
+    expect(refused.getByText(`tank@${manual.name}`)).toBeTruthy();
     expect(refused.getByText("ZFS refused: snapshot has dependent clones")).toBeTruthy();
     expect(dialog.getByText(/This action is recorded in the audit log\./)).toBeTruthy();
     expect(dialog.getByRole("button", { name: "Remove snapshots" }).className).toContain("bg-danger");
@@ -226,26 +392,28 @@ describe("Disk › Snapshots: Remove snapshots", () => {
   it.each([
     ["protected", "It is protected. Unprotect it first."],
     ["being-viewed", "It is open in Files. Close it there first."],
-    ["not-notlost", "It wasn't taken by NotLost, so NotLost doesn't remove it."],
     ["not-found", "It no longer exists."],
   ] as const)("says in plain words why a %s snapshot is refused", async (reason, text) => {
     api({
       "POST /api/disks/d1/snapshots/removal-preview": () =>
-        Response.json(makeRemovalPreview({ refused: [{ name: auto.name, reason, message: "refused" }] })),
+        Response.json(makeRemovalPreview({ refused: [{ dataset: "tank", name: auto.name, reason, message: "refused" }] })),
     });
     renderApp("/disks/d1/snapshots");
     await screen.findByRole("table", { name: "Snapshots" });
     fireEvent.click(checkbox(auto.name));
     fireEvent.click(button("Remove selected"));
 
-    const dialog = within(await screen.findByRole("dialog", { name: "Remove snapshots?" }));
+    const dialog = within(await screen.findByRole("dialog", { name: /^Remove 1 snapshot from/ }));
     expect(await dialog.findByText(text)).toBeTruthy();
     expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Remove snapshots" }).disabled).toBe(true);
   });
 
-  it("removes the removable ones and closes when all went", async () => {
+  it("removes the names on every dataset in the whole disk, and closes when all went", async () => {
     const { calls, dialog } = await openRemove({
-      "POST /api/disks/d1/snapshots/remove": results({ name: auto.name, ok: true, message: null }),
+      "POST /api/disks/d1/snapshots/remove": results(
+        { dataset: "tank", name: auto.name, ok: true, message: null },
+        { dataset: "tank/backups", name: auto.name, ok: true, message: null },
+      ),
     });
 
     fireEvent.click(dialog.getByRole("button", { name: "Remove snapshots" }));
@@ -255,18 +423,72 @@ describe("Disk › Snapshots: Remove snapshots", () => {
     expect(checkbox(auto.name).checked).toBe(false);
   });
 
+  it("removes from the scope's dataset only", async () => {
+    const { calls } = await openBackups({
+      "POST /api/disks/d1/snapshots/removal-preview": () =>
+        Response.json(makeRemovalPreview({ removable: [{ dataset: "tank/backups", name: backupsAuto.name, reclaimBytes: 1 }] })),
+      "POST /api/disks/d1/snapshots/remove": results({ dataset: "tank/backups", name: backupsAuto.name, ok: true, message: null }),
+    });
+    fireEvent.click(checkbox(backupsAuto.name));
+    fireEvent.click(button("Remove selected"));
+
+    const dialog = within(await screen.findByRole("dialog", { name: "Remove 1 snapshot from backups?" }));
+    fireEvent.click(await dialog.findByRole("button", { name: "Remove snapshots" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts(calls, "/api/disks/d1/snapshots/removal-preview")).toEqual([{ dataset: "tank/backups", names: [backupsAuto.name] }]);
+    expect(posts(calls, "/api/disks/d1/snapshots/remove")).toEqual([{ dataset: "tank/backups", names: [backupsAuto.name] }]);
+  });
+
+  it("names the Other snapshots, and removes them only once the tick is set, confirming them", async () => {
+    const { calls } = await openBackups({
+      "POST /api/disks/d1/snapshots/removal-preview": () =>
+        Response.json(
+          makeRemovalPreview({
+            removable: [
+              { dataset: "tank/backups", name: backupsAuto.name, reclaimBytes: 1 },
+              { dataset: "tank/backups", name: backupsOther.name, reclaimBytes: 1 },
+            ],
+            others: [backupsOther.name],
+          }),
+        ),
+      "POST /api/disks/d1/snapshots/remove": results(
+        { dataset: "tank/backups", name: backupsAuto.name, ok: true, message: null },
+        { dataset: "tank/backups", name: backupsOther.name, ok: true, message: null },
+      ),
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all snapshots" }));
+    fireEvent.click(button("Remove selected"));
+
+    const dialog = within(await screen.findByRole("dialog", { name: "Remove 2 snapshots from backups?" }));
+    expect(await dialog.findByText("1 of them was not made by NotLost")).toBeTruthy();
+    const remove = dialog.getByRole<HTMLButtonElement>("button", { name: "Remove snapshots" });
+    expect(remove.disabled).toBe(true);
+
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Remove snapshots NotLost didn't make" }));
+    expect(remove.disabled).toBe(false);
+    fireEvent.click(remove);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts(calls, "/api/disks/d1/snapshots/remove")).toEqual([
+      { dataset: "tank/backups", names: [backupsAuto.name, backupsOther.name], confirmOther: true },
+    ]);
+  });
+
   it("shows each failure with ZFS's message, and tries the failed ones again", async () => {
     const { calls, dialog } = await openRemove({
-      "POST /api/disks/d1/snapshots/remove": results({ name: auto.name, ok: false, message: "dataset is busy" }),
+      "POST /api/disks/d1/snapshots/remove": results(
+        { dataset: "tank", name: auto.name, ok: true, message: null },
+        { dataset: "tank/backups", name: auto.name, ok: false, message: "dataset is busy" },
+      ),
     });
 
     fireEvent.click(dialog.getByRole("button", { name: "Remove snapshots" }));
     const failed = within(await screen.findByRole("dialog", { name: "Remove snapshots" }));
     expect(failed.getByText("Couldn't remove 1 snapshot")).toBeTruthy();
+    expect(failed.getByText(`tank/backups@${auto.name}`)).toBeTruthy();
     expect(failed.getByText("dataset is busy")).toBeTruthy();
 
     fireEvent.click(failed.getByRole("button", { name: "Try again" }));
-    await screen.findByRole("dialog", { name: "Remove snapshots?" });
+    await screen.findByRole("dialog", { name: /^Remove 1 snapshot from/ });
     await waitFor(() => expect(posts(calls, "/api/disks/d1/snapshots/removal-preview").at(-1)).toEqual({ names: [auto.name] }));
   });
 
@@ -284,7 +506,7 @@ describe("Disk › Snapshots: Remove snapshots", () => {
 describe("Disk › Snapshots: Protect and Unprotect", () => {
   beforeEach(installEventSource);
 
-  it("protects a row", async () => {
+  it("protects a NotLost snapshot at once, on every dataset of the whole disk", async () => {
     const calls = api({ "POST /api/disks/d1/snapshots/protect": results({ name: auto.name, ok: true, message: null }) });
     renderApp("/disks/d1/snapshots");
 
@@ -292,11 +514,44 @@ describe("Disk › Snapshots: Protect and Unprotect", () => {
     await waitFor(() => expect(posts(calls, "/api/disks/d1/snapshots/protect")).toEqual([{ names: [auto.name] }]));
   });
 
-  it("protects the selected snapshots", async () => {
+  it("protects in the scope's dataset only", async () => {
+    const { calls } = await openBackups({
+      "POST /api/disks/d1/snapshots/protect": results({ dataset: "tank/backups", name: backupsAuto.name, ok: true, message: null }),
+    });
+
+    fireEvent.click(button(`Protect ${backupsAuto.name}`));
+    await waitFor(() =>
+      expect(posts(calls, "/api/disks/d1/snapshots/protect")).toEqual([{ dataset: "tank/backups", names: [backupsAuto.name] }]),
+    );
+  });
+
+  it("asks before protecting an Other snapshot, naming it, then confirms it", async () => {
+    const { calls } = await openBackups({
+      "POST /api/disks/d1/snapshots/protect": results({ dataset: "tank/backups", name: backupsOther.name, ok: true, message: null }),
+    });
+
+    fireEvent.click(button(`Protect ${backupsOther.name}`));
+    const dialog = within(await screen.findByRole("dialog", { name: `Protect ${backupsOther.name}?` }));
+    expect(dialog.getByText(/NotLost didn't make this snapshot of backups\./)).toBeTruthy();
+    expect(dialog.getByText(/neither NotLost nor the tool that made it, such as sanoid, can remove it/)).toBeTruthy();
+    expect(dialog.getByText(`tank/backups@${backupsOther.name}`)).toBeTruthy();
+    expect(posts(calls, "/api/disks/d1/snapshots/protect")).toHaveLength(0);
+
+    fireEvent.click(dialog.getByRole("button", { name: "Protect snapshot" }));
+    await waitFor(() =>
+      expect(posts(calls, "/api/disks/d1/snapshots/protect")).toEqual([
+        { dataset: "tank/backups", names: [backupsOther.name], confirmOther: true },
+      ]),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("protects the selected snapshots, asking first when Other ones are among them", async () => {
     const calls = api({
       "POST /api/disks/d1/snapshots/protect": results(
         { name: auto.name, ok: true, message: null },
         { name: manual.name, ok: true, message: null },
+        { name: other.name, ok: true, message: null },
       ),
     });
     renderApp("/disks/d1/snapshots");
@@ -304,7 +559,15 @@ describe("Disk › Snapshots: Protect and Unprotect", () => {
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select all snapshots" }));
     fireEvent.click(button("Protect selected"));
-    await waitFor(() => expect(posts(calls, "/api/disks/d1/snapshots/protect")).toEqual([{ names: [auto.name, manual.name] }]));
+    const dialog = within(await screen.findByRole("dialog", { name: "Protect 3 snapshots?" }));
+    expect(dialog.getByText(`tank/backups@${other.name}`)).toBeTruthy();
+    expect(dialog.getByText(`tank/pve@${other.name}`)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Protect snapshots" }));
+    await waitFor(() =>
+      expect(posts(calls, "/api/disks/d1/snapshots/protect")).toEqual([
+        { names: [auto.name, manual.name, other.name], confirmOther: true },
+      ]),
+    );
   });
 
   it("shows ZFS's message when protecting fails, with Try again", async () => {
@@ -320,6 +583,32 @@ describe("Disk › Snapshots: Protect and Unprotect", () => {
     await waitFor(() => expect(posts(calls, "/api/disks/d1/snapshots/protect")).toHaveLength(2));
   });
 
+  it("drops a dataset scope's failure and selection when Back leaves the scope, so nothing acts on the whole disk", async () => {
+    const calls = api({
+      "POST /api/disks/d1/snapshots/protect": results({
+        dataset: "tank/backups",
+        name: backupsAuto.name,
+        ok: false,
+        message: "tag already exists",
+      }),
+    });
+    const router = renderApp("/disks/d1/snapshots");
+    await screen.findByRole("table", { name: "Snapshots" });
+    await screen.findByText("tank", { selector: "[role=option] span span" });
+    choose(scopePicker(), "backups");
+    await screen.findByText(backupsOther.name);
+
+    fireEvent.click(checkbox(backupsAuto.name));
+    fireEvent.click(button(`Protect ${backupsAuto.name}`));
+    expect(await screen.findByText("Couldn't protect 1 snapshot")).toBeTruthy();
+
+    await router.navigate(-1);
+    expect(await screen.findByRole("heading", { name: "Snapshots" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(checkbox(auto.name).checked).toBe(false);
+    expect(posts(calls, "/api/disks/d1/snapshots/protect")).toEqual([{ dataset: "tank/backups", names: [backupsAuto.name] }]);
+  });
+
   it("asks before unprotecting, then unprotects", async () => {
     const calls = api({ "POST /api/disks/d1/snapshots/unprotect": results({ name: held.name, ok: true, message: null }) });
     renderApp("/disks/d1/snapshots");
@@ -330,6 +619,19 @@ describe("Disk › Snapshots: Protect and Unprotect", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Unprotect" }));
     await waitFor(() => expect(posts(calls, "/api/disks/d1/snapshots/unprotect")).toEqual([{ names: [held.name] }]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("says the tool that made an Other snapshot may remove it once unprotected, and confirms it", async () => {
+    const calls = api({ "POST /api/disks/d1/snapshots/unprotect": results({ name: heldOther.name, ok: true, message: null }) });
+    renderApp("/disks/d1/snapshots");
+
+    fireEvent.click(await screen.findByRole("button", { name: `Unprotect ${heldOther.name}` }));
+    const dialog = within(await screen.findByRole("dialog", { name: `Unprotect ${heldOther.name}?` }));
+    expect(dialog.getByText(/the tool that made it, such as sanoid, may remove it/)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Unprotect" }));
+    await waitFor(() =>
+      expect(posts(calls, "/api/disks/d1/snapshots/unprotect")).toEqual([{ names: [heldOther.name], confirmOther: true }]),
+    );
   });
 
   it("cancels an unprotect without sending it", async () => {
@@ -346,39 +648,44 @@ describe("Disk › Snapshots: Protect and Unprotect", () => {
 describe("Disk › Snapshots: Take snapshot", () => {
   beforeEach(installEventSource);
 
-  it("takes a snapshot with the trimmed label, then closes", async () => {
-    const created = makeSnapshot({ name: "notlost-manual-20261207T120000Z", kind: "manual", label: "Before move" });
+  const created = makeSnapshot({ name: "notlost-manual-20261207T120000Z", kind: "manual", label: "Before move" });
+
+  it("asks for a dataset in the whole disk, then takes it with the trimmed label", async () => {
     const calls = api({ "POST /api/disks/d1/snapshots": () => Response.json(created, { status: 201 }) });
     renderApp("/disks/d1/snapshots");
     await screen.findByRole("table", { name: "Snapshots" });
 
     fireEvent.click(button("Take snapshot"));
     const dialog = within(await screen.findByRole("dialog", { name: "Take snapshot" }));
+    expect(await dialog.findByText("The pool itself, tank, covers all 5 datasets.")).toBeTruthy();
     const label = dialog.getByLabelText<HTMLInputElement>(/Label/);
     expect(label.maxLength).toBe(200);
     fireEvent.change(label, { target: { value: "  Before move  " } });
     fireEvent.click(dialog.getByRole("button", { name: "Take snapshot" }));
+    expect(await dialog.findByText("Choose a dataset.")).toBeTruthy();
+    expect(posts(calls, "/api/disks/d1/snapshots")).toHaveLength(0);
 
+    choose(dialog.getByRole("combobox", { name: /Dataset/ }), "backups");
+    expect(dialog.getByText("Also covers 1 dataset below it: backups/photos.")).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Take snapshot" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(posts(calls, "/api/disks/d1/snapshots")).toEqual([{ label: "Before move" }]);
+    expect(posts(calls, "/api/disks/d1/snapshots")).toEqual([{ dataset: "tank/backups", label: "Before move" }]);
   });
 
-  it("sends no label when it is left empty", async () => {
-    const calls = api({ "POST /api/disks/d1/snapshots": () => Response.json(makeSnapshot(), { status: 201 }) });
-    renderApp("/disks/d1/snapshots");
-    await screen.findByRole("table", { name: "Snapshots" });
+  it("fills in the scope's dataset, and sends no label when it is left empty", async () => {
+    const { calls } = await openBackups({ "POST /api/disks/d1/snapshots": () => Response.json(created, { status: 201 }) });
 
     fireEvent.click(button("Take snapshot"));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Take snapshot" }));
-    await waitFor(() => expect(posts(calls, "/api/disks/d1/snapshots")).toEqual([{}]));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("combobox", { name: /Dataset/ }).textContent).toBe("backups");
+    fireEvent.click(dialog.getByRole("button", { name: "Take snapshot" }));
+    await waitFor(() => expect(posts(calls, "/api/disks/d1/snapshots")).toEqual([{ dataset: "tank/backups" }]));
   });
 
   it("shows ZFS's message when it fails, and tries again", async () => {
-    const calls = api({
+    const { calls } = await openBackups({
       "POST /api/disks/d1/snapshots": () => Response.json({ code: "zfs-failed", message: "out of space" }, { status: 502 }),
     });
-    renderApp("/disks/d1/snapshots");
-    await screen.findByRole("table", { name: "Snapshots" });
 
     fireEvent.click(button("Take snapshot"));
     const dialog = within(await screen.findByRole("dialog", { name: "Take snapshot" }));
@@ -394,64 +701,98 @@ describe("Disk › Snapshots: Take snapshot", () => {
 async function openRetention(extra: Answers = {}, disk: DiskDetail = awakeDisk) {
   const calls = api(extra, disk);
   renderApp("/disks/d1/snapshots");
-  await screen.findByText("Keeps 7 days, 4 weeks, 6 months");
+  await screen.findByText("Disk retention: 7 days, 4 weeks, 6 months · 1 dataset has its own");
   fireEvent.click(button("Edit retention"));
   const dialog = within(await screen.findByRole("dialog", { name: "Edit retention" }));
   return { calls, dialog };
 }
 const field = (dialog: Pick<typeof screen, "getByLabelText">, name: string) =>
   dialog.getByLabelText<HTMLInputElement>(new RegExp(`^${name}`));
+const settingsWith = (disk: { days: number; weeks: number; months: number; years: number }) =>
+  retention(disk, [{ path: "backups", policy: backupsOwn }]);
 
 describe("Disk › Snapshots: Edit retention", () => {
   beforeEach(installEventSource);
 
-  it("saves a raised policy with a plain Save and no preview", async () => {
-    const { calls, dialog } = await openRetention({ "PUT /api/disks/d1/retention": retention(14, 4, 6) });
+  it("saves a raised disk policy, years too, with a plain Save and no preview", async () => {
+    const { calls, dialog } = await openRetention({
+      "PUT /api/disks/d1/retention": settingsWith({ days: 14, weeks: 4, months: 6, years: 2 }),
+    });
     expect(field(dialog, "Days").value).toBe("7");
     expect(field(dialog, "Weeks").value).toBe("4");
     expect(field(dialog, "Months").value).toBe("6");
+    expect(field(dialog, "Years").value).toBe("0");
 
     fireEvent.change(field(dialog, "Days"), { target: { value: "14" } });
+    fireEvent.change(field(dialog, "Years"), { target: { value: "2" } });
     const save = dialog.getByRole("button", { name: "Save" });
     expect(save.className).not.toContain("bg-danger");
     fireEvent.click(save);
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(posts(calls, "/api/disks/d1/retention")).toEqual([{ days: 14, weeks: 4, months: 6 }]);
+    expect(posts(calls, "/api/disks/d1/retention")).toEqual([{ days: 14, weeks: 4, months: 6, years: 2 }]);
     expect(posts(calls, "/api/disks/d1/retention/preview")).toHaveLength(0);
-    expect(await screen.findByText("Keeps 14 days, 4 weeks, 6 months")).toBeTruthy();
+    expect(await screen.findByText("Disk retention: 14 days, 4 weeks, 6 months, 2 years · 1 dataset has its own")).toBeTruthy();
   });
 
-  it("lists what the next prune would remove when a count is lowered, and confirms the lowering on Save", async () => {
+  it("lists each dataset@name the next prune would remove when a count is lowered, and confirms the lowering", async () => {
     const { calls, dialog } = await openRetention({
       "POST /api/disks/d1/retention/preview": () =>
         Response.json({
           available: true,
-          wouldRemove: [{ name: auto.name, label: null, createdAt: auto.createdAt, usedBytes: 1_200_000_000 }],
+          wouldRemove: [{ dataset: "tank", name: auto.name, label: null, createdAt: auto.createdAt, usedBytes: 1_200_000_000 }],
           reclaimBytes: 3_000_000_000,
         }),
-      "PUT /api/disks/d1/retention": retention(7, 1, 6),
+      "PUT /api/disks/d1/retention": settingsWith({ days: 7, weeks: 1, months: 6, years: 0 }),
     });
 
     fireEvent.change(field(dialog, "Weeks"), { target: { value: "1" } });
     expect(await dialog.findByText("The next prune removes 1 snapshot")).toBeTruthy();
     const list = within(dialog.getByRole("list", { name: "Snapshots the next prune removes" }));
-    expect(list.getAllByText(auto.name).length).toBeGreaterThan(0);
+    expect(list.getByText(`tank@${auto.name}`)).toBeTruthy();
     expect(dialog.getByText("Space freed: 3.0 GB")).toBeTruthy();
-    expect(posts(calls, "/api/disks/d1/retention/preview").at(-1)).toEqual({ days: 7, weeks: 1, months: 6 });
+    expect(dialog.getByText("Was 4")).toBeTruthy();
+    expect(posts(calls, "/api/disks/d1/retention/preview").at(-1)).toEqual({ policy: { days: 7, weeks: 1, months: 6, years: 0 } });
 
-    const save = dialog.getByRole("button", { name: "Save" });
+    const save = dialog.getByRole("button", { name: "Save and remove 1" });
     expect(save.className).toContain("bg-danger");
     fireEvent.click(save);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(posts(calls, "/api/disks/d1/retention")).toEqual([{ days: 7, weeks: 1, months: 6, confirmLowering: true }]);
+    expect(posts(calls, "/api/disks/d1/retention")).toEqual([{ days: 7, weeks: 1, months: 6, years: 0, confirmLowering: true }]);
+  });
+
+  it("never shows the previous counts' list or count while the new preview is checked", async () => {
+    const second = Promise.withResolvers<Response>();
+    let previews = 0;
+    const { dialog } = await openRetention({
+      "POST /api/disks/d1/retention/preview": () => {
+        previews++;
+        if (previews > 1) return second.promise;
+        return Response.json({
+          available: true,
+          wouldRemove: [{ dataset: "tank", name: auto.name, label: null, createdAt: auto.createdAt, usedBytes: 1_000 }],
+          reclaimBytes: 1_000,
+        });
+      },
+    });
+
+    fireEvent.change(field(dialog, "Weeks"), { target: { value: "1" } });
+    expect(await dialog.findByRole("button", { name: "Save and remove 1" })).toBeTruthy();
+
+    fireEvent.change(field(dialog, "Days"), { target: { value: "1" } });
+    expect(await dialog.findByText("Checking what the next prune would remove…")).toBeTruthy();
+    expect(dialog.queryByText("The next prune removes 1 snapshot")).toBeNull();
+    expect(dialog.getByRole("button", { name: "Save" })).toBeTruthy();
+
+    second.resolve(Response.json({ available: true, wouldRemove: [], reclaimBytes: 0 }));
+    expect(await dialog.findByText("Nothing to remove")).toBeTruthy();
   });
 
   it("says the list can't be shown while the disk is asleep, and still saves", async () => {
     const { calls, dialog } = await openRetention(
       {
         "POST /api/disks/d1/retention/preview": () => Response.json({ available: false }),
-        "PUT /api/disks/d1/retention": retention(3, 4, 6),
+        "PUT /api/disks/d1/retention": settingsWith({ days: 3, weeks: 4, months: 6, years: 0 }),
       },
       makeDisk(),
     );
@@ -459,17 +800,19 @@ describe("Disk › Snapshots: Edit retention", () => {
     fireEvent.change(field(dialog, "Days"), { target: { value: "3" } });
     expect(await dialog.findByText(/can't be listed until the disk is awake/)).toBeTruthy();
     fireEvent.click(dialog.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(posts(calls, "/api/disks/d1/retention")).toEqual([{ days: 3, weeks: 4, months: 6, confirmLowering: true }]));
+    await waitFor(() =>
+      expect(posts(calls, "/api/disks/d1/retention")).toEqual([{ days: 3, weeks: 4, months: 6, years: 0, confirmLowering: true }]),
+    );
   });
 
   it("asks for at least one count of 1 or more, and for whole numbers up to 999", async () => {
     const { calls, dialog } = await openRetention();
 
-    for (const name of ["Days", "Weeks", "Months"]) fireEvent.change(field(dialog, name), { target: { value: "0" } });
+    for (const name of ["Days", "Weeks", "Months", "Years"]) fireEvent.change(field(dialog, name), { target: { value: "0" } });
     fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     expect(await dialog.findByText("At least one count must be 1 or more.")).toBeTruthy();
 
-    fireEvent.change(field(dialog, "Months"), { target: { value: "1000" } });
+    fireEvent.change(field(dialog, "Years"), { target: { value: "1000" } });
     expect(dialog.getByText("Enter a whole number from 0 to 999.")).toBeTruthy();
     expect(posts(calls, "/api/disks/d1/retention")).toHaveLength(0);
   });
@@ -482,5 +825,87 @@ describe("Disk › Snapshots: Edit retention", () => {
     fireEvent.change(field(dialog, "Days"), { target: { value: "8" } });
     fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     expect(await dialog.findByText("The database is busy.")).toBeTruthy();
+  });
+});
+
+async function openDatasetRetention(extra: Answers = {}) {
+  const opened = await openBackups(extra);
+  fireEvent.click(button("Edit retention"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Edit retention of backups" }));
+  return { ...opened, dialog };
+}
+
+describe("Disk › Snapshots: Edit retention of a dataset", () => {
+  beforeEach(installEventSource);
+
+  it("edits the dataset's own policy, saying who else uses it", async () => {
+    const { calls, dialog } = await openDatasetRetention({
+      "PUT /api/disks/d1/retention/dataset": retention({}, [{ path: "backups", policy: { ...backupsOwn, years: 5 } }]),
+    });
+    const radios = within(dialog.getByRole("radiogroup", { name: "Retention of backups" }));
+    expect(radios.getByRole<HTMLInputElement>("radio", { name: "Its own" }).checked).toBe(true);
+    expect(dialog.getByText("Disk retention: 7 days, 4 weeks, 6 months, 0 years")).toBeTruthy();
+    expect(dialog.getByText("Also used by backups/photos, which has none of its own.")).toBeTruthy();
+    expect(field(dialog, "Months").value).toBe("12");
+    expect(field(dialog, "Years").value).toBe("3");
+
+    fireEvent.change(field(dialog, "Years"), { target: { value: "5" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts(calls, "/api/disks/d1/retention/dataset")).toEqual([
+      { dataset: "tank/backups", policy: { days: 7, weeks: 4, months: 12, years: 5 } },
+    ]);
+  });
+
+  it("goes back to the parent's policy, listing what the lower counts would remove, and sends policy null", async () => {
+    const { calls, dialog } = await openDatasetRetention({
+      "POST /api/disks/d1/retention/preview": () =>
+        Response.json({
+          available: true,
+          wouldRemove: [
+            { dataset: "tank/backups", name: auto.name, label: null, createdAt: auto.createdAt, usedBytes: 9_200_000_000 },
+            { dataset: "tank/backups/photos", name: auto.name, label: null, createdAt: auto.createdAt, usedBytes: 2_400_000_000 },
+          ],
+          reclaimBytes: 11_600_000_000,
+        }),
+      "PUT /api/disks/d1/retention/dataset": retention(),
+    });
+
+    fireEvent.click(dialog.getByRole("radio", { name: "Use the parent's" }));
+    expect(dialog.queryByLabelText(/^Days/)).toBeNull();
+    expect(await dialog.findByText("The next prune removes 2 snapshots")).toBeTruthy();
+    expect(dialog.getByText(`tank/backups/photos@${auto.name}`)).toBeTruthy();
+    expect(dialog.getByText(/inherits from backups/)).toBeTruthy();
+    expect(posts(calls, "/api/disks/d1/retention/preview").at(-1)).toEqual({ dataset: "tank/backups", policy: null });
+
+    fireEvent.click(dialog.getByRole("button", { name: "Save and remove 2" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts(calls, "/api/disks/d1/retention/dataset")).toEqual([{ dataset: "tank/backups", policy: null, confirmLowering: true }]);
+  });
+
+  it("starts a dataset that inherits on the parent's, with its own starting from the inherited counts", async () => {
+    api({
+      "GET /api/disks/d1/snapshots?dataset=tank%2Fbackups%2Fphotos": listOf("tank/backups/photos"),
+      "PUT /api/disks/d1/retention/dataset": retention(),
+    });
+    renderApp("/disks/d1/snapshots?dataset=tank%2Fbackups%2Fphotos");
+    await screen.findByText("Keeps 7 days, 4 weeks, 12 months, 3 years · from backups");
+    fireEvent.click(button("Edit retention"));
+
+    const dialog = within(await screen.findByRole("dialog", { name: "Edit retention of backups/photos" }));
+    expect(dialog.getByRole<HTMLInputElement>("radio", { name: "Use the parent's" }).checked).toBe(true);
+    expect(dialog.getByText("Retention of backups: 7 days, 4 weeks, 12 months, 3 years")).toBeTruthy();
+    fireEvent.click(dialog.getByRole("radio", { name: "Its own" }));
+    expect(field(dialog, "Months").value).toBe("12");
+  });
+
+  it("edits the disk's policy from the root dataset's scope", async () => {
+    api({ "GET /api/disks/d1/snapshots?dataset=tank": listOf("tank", auto) });
+    renderApp("/disks/d1/snapshots?dataset=tank");
+    await screen.findByText("Keeps 7 days, 4 weeks, 6 months · disk retention");
+    fireEvent.click(button("Edit retention"));
+
+    const dialog = within(await screen.findByRole("dialog", { name: "Edit retention" }));
+    expect(dialog.queryByRole("radiogroup")).toBeNull();
   });
 });

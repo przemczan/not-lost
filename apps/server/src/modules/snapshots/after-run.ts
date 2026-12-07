@@ -1,18 +1,19 @@
-import { DEFAULT_RETENTION, MAX_DESTROY_NAMES, type ActionResult, type RunWarning, type SnapshotWarningCode } from "@notlost/contracts";
-import { getRetention } from "@notlost/core";
+import { MAX_DESTROY_NAMES, type ActionResult, type RunWarning, type SnapshotWarningCode } from "@notlost/contracts";
 import type { AfterRunContext, AfterRunHook } from "../sync/index.ts";
-import { auditResults, destroyOne, type SnapshotEnv, type Target } from "./env.ts";
+import { auditResults, destroyOne, type AwakeDisk, type SnapshotEnv } from "./env.ts";
 import { messageOf } from "./errors.ts";
-import { readSnapshots, snapshotName } from "./listing.ts";
-import { selectPrune } from "./prune-rule.ts";
+import { fullNameOf, isWithin, readPoolDatasets, readPoolSnapshots, snapshotName } from "./listing.ts";
+import { readPolicies, selectPruneTargets } from "./retention.ts";
+import { resolveJobTarget, type SnapshotTarget } from "./target.ts";
 
 const warning = (code: SnapshotWarningCode, message: string): RunWarning => ({ code, message });
 
 const plural = (count: number): string => (count === 1 ? "1 snapshot" : `${count} snapshots`);
 
 /**
- * The automatic snapshot after a succeeded run, then the prune (snapshots 0001, 0002). A failure is the run's warning,
- * never its failure; a failed snapshot is not followed by a prune.
+ * The automatic snapshot of the run's snapshot target after a succeeded run, then the prune of that target's datasets
+ * (snapshots 0001, 0002, 0005). A failure is the run's warning, never its failure; a failed snapshot is not followed by
+ * a prune.
  */
 export function createSnapshotHook(env: SnapshotEnv): AfterRunHook {
   return async (context) => {
@@ -20,28 +21,57 @@ export function createSnapshotHook(env: SnapshotEnv): AfterRunHook {
     if (context.signal.aborted) return { warning: warning("snapshot-cancelled", "No snapshot was taken: the run was cancelled first.") };
     context.step("snapshot");
     const name = snapshotName("auto", env.clock());
+    let target: SnapshotTarget | null;
     try {
-      await env.mutex.run(diskId, () => env.helper.call("zfs.snapshot", { pool, name }));
+      target = await env.mutex.run(diskId, async () => {
+        const found = await jobTarget(env, pool, context);
+        if (found !== null) await env.helper.call("zfs.snapshot", { dataset: found.dataset, name });
+        return found;
+      });
     } catch (error) {
       return { warning: warning("snapshot-failed", `The snapshot ${name} failed: ${messageOf(error)}`) };
     }
-    context.log("info", `Took snapshot ${name}.`);
+    if (target === null) {
+      return { warning: warning("snapshot-failed", "No snapshot was taken: no mounted dataset of the pool holds the job's destination.") };
+    }
+    const snapshot = { dataset: target.dataset, name };
+    context.log("info", `Took snapshot ${fullNameOf(snapshot)} and of the datasets below it.`);
     if (context.signal.aborted) {
-      return { snapshotName: name, warning: warning("prune-cancelled", "Old snapshots were not pruned: the run was cancelled.") };
+      return { snapshot, warning: warning("prune-cancelled", "Old snapshots were not pruned: the run was cancelled.") };
     }
     context.step("pruning");
-    const pruned = await prune(env, { diskId, pool }, context);
-    return pruned === undefined ? { snapshotName: name } : { snapshotName: name, warning: pruned };
+    const pruned = await prune(env, { diskId, pool }, target, name, context);
+    return pruned === undefined ? { snapshot } : { snapshot, warning: pruned };
   };
 }
 
-/** Destroys what the policy drops, after a dry run, one snapshot at a time; one audit entry. */
-async function prune(env: SnapshotEnv, target: Target, context: AfterRunContext): Promise<RunWarning | undefined> {
-  const policy = getRetention(env.db, target.diskId) ?? DEFAULT_RETENTION;
+/** The run's target, from `zfs list` of the pool now, after the copy; null without a destination or a holder. */
+async function jobTarget(env: SnapshotEnv, pool: string, context: AfterRunContext): Promise<SnapshotTarget | null> {
+  const destination = context.run.settings?.destinationPath;
+  if (destination === undefined) return null;
+  return resolveJobTarget(await readPoolDatasets(env.helper, pool), pool, destination);
+}
+
+/**
+ * Destroys what each dataset of the target's effective policy drops, after a dry run, one `dataset@name` per helper
+ * call, oldest first and at most 500; one audit entry.
+ */
+async function prune(
+  env: SnapshotEnv,
+  disk: AwakeDisk,
+  target: SnapshotTarget,
+  taken: string,
+  context: AfterRunContext,
+): Promise<RunWarning | undefined> {
   try {
-    return await env.mutex.run(target.diskId, async () => {
-      const groups = await readSnapshots(env.helper, target.pool);
-      const selection = selectPrune(groups, policy, env.clock(), env.viewed(target.diskId));
+    const policies = readPolicies(env, disk.diskId);
+    return await env.mutex.run(disk.diskId, async () => {
+      const snapshots = await readPoolSnapshots(env.helper, disk.pool);
+      // Every dataset that has just been given the snapshot, and no other.
+      const datasets = snapshots
+        .filter((snapshot) => snapshot.name === taken && isWithin(snapshot.dataset, target.dataset))
+        .map((snapshot) => snapshot.dataset);
+      const selection = selectPruneTargets(snapshots, datasets, disk.pool, policies, env.clock(), env.viewed(disk.diskId));
       if (selection.skippedViewed.length > 0) {
         context.log("info", `Kept until the next prune, being viewed: ${selection.skippedViewed.join(", ")}.`);
       }
@@ -49,23 +79,27 @@ async function prune(env: SnapshotEnv, target: Target, context: AfterRunContext)
         context.log("info", "No snapshot to prune.");
         return undefined;
       }
-      // Oldest first: past the helper's limit, the newer ones wait for the next prune.
-      const names = selection.destroy.slice(0, MAX_DESTROY_NAMES);
-      const plan = await env.helper.call("zfs.destroySnapshots", { pool: target.pool, names, dryRun: true });
-      context.log("info", `Pruning ${plural(names.length)}, freeing ${plan.totalReclaimBytes ?? 0} bytes: ${names.join(", ")}.`);
+      // Oldest first: past the limit, the newer ones wait for the next prune.
+      const targets = selection.destroy.slice(0, MAX_DESTROY_NAMES).map(({ dataset, name }) => ({ dataset, name }));
+      const plan = await env.helper.call("zfs.destroySnapshots", { targets, dryRun: true });
+      context.log(
+        "info",
+        `Pruning ${plural(targets.length)}, freeing ${plan.totalReclaimBytes ?? 0} bytes: ${targets.map(fullNameOf).join(", ")}.`,
+      );
       const results: ActionResult[] = [];
       let cancelled = false;
       for (const planned of plan.results) {
         if (!planned.ok) {
-          results.push({ name: planned.name, ok: false, message: planned.message ?? "ZFS refused it." });
-          context.log("error", `${planned.name} cannot be removed: ${planned.message ?? "ZFS refused it."}`);
+          results.push({ dataset: planned.dataset, name: planned.name, ok: false, message: planned.message ?? "ZFS refused it." });
+          context.log("error", `${fullNameOf(planned)} cannot be removed: ${planned.message ?? "ZFS refused it."}`);
           continue;
         }
         if (context.signal.aborted) {
           cancelled = true;
           break;
         }
-        const result = await destroyOne(env.helper, target.pool, planned.name).catch((error: unknown): ActionResult => ({
+        const result = await destroyOne(env.helper, planned).catch((error: unknown): ActionResult => ({
+          dataset: planned.dataset,
           name: planned.name,
           ok: false,
           message: messageOf(error),
@@ -73,14 +107,14 @@ async function prune(env: SnapshotEnv, target: Target, context: AfterRunContext)
         results.push(result);
         context.log(
           result.ok ? "info" : "error",
-          result.ok ? `Removed ${result.name}.` : `${result.name} was not removed: ${result.message ?? ""}`,
+          result.ok ? `Removed ${fullNameOf(result)}.` : `${fullNameOf(result)} was not removed: ${result.message ?? ""}`,
         );
       }
-      if (results.length > 0) auditResults(env, target, { action: "snapshot-prune", done: "removed", results });
+      if (results.length > 0) auditResults(env, disk, { action: "snapshot-prune", done: "removed", results });
       const failed = results.filter((result) => !result.ok);
       const first = failed[0];
       if (first !== undefined) {
-        return warning("prune-failed", `${plural(failed.length)} could not be pruned. ${first.name}: ${first.message ?? ""}`);
+        return warning("prune-failed", `${plural(failed.length)} could not be pruned. ${fullNameOf(first)}: ${first.message ?? ""}`);
       }
       return cancelled ? warning("prune-cancelled", "Pruning stopped: the run was cancelled.") : undefined;
     });

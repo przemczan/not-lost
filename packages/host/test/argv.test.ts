@@ -150,13 +150,13 @@ describe("ZFS argv", () => {
     expect((failure instanceof Error ? failure : new Error("not an Error")).message).toContain("previously in use from another system");
   });
 
-  it("snapshots recursively with the label as a user property", async () => {
+  it("snapshots recursively below the dataset with the label as a user property", async () => {
     const { runner, port } = setup();
     await port.createSnapshot("tank", "notlost-manual-1", { label: "a=b c" });
-    await port.createSnapshot("tank", "notlost-auto-1");
+    await port.createSnapshot("tank/data", "notlost-auto-1");
     expect(runner.argvs).toEqual([
       ["zfs", "snapshot", "-r", "-o", "notlost:label=a=b c", "tank@notlost-manual-1"],
-      ["zfs", "snapshot", "-r", "tank@notlost-auto-1"],
+      ["zfs", "snapshot", "-r", "tank/data@notlost-auto-1"],
     ]);
   });
 
@@ -178,72 +178,105 @@ describe("ZFS argv", () => {
     ]);
   });
 
-  it("destroys one snapshot per command with -r, never -R, and a dry run uses -nvp", async () => {
+  it("destroys one dataset@name per command, never -r or -R, and a dry run uses -nvp", async () => {
     const plan = readFixture("zfs/destroy-nvp.txt");
     const runner = new RecordingRunner()
       .reply({ stdout: plan })
       .reply({ stdout: plan })
       .reply({ stdout: readFixture("zfs/destroy-nvp-combined.txt") });
     const port = new RealZfsPort({ runner });
-    const dryRun = await port.destroySnapshots("tank", ["a", "b"], { dryRun: true });
-    const destroyed = await port.destroySnapshots("tank", ["a", "b"], { dryRun: false });
-    expect(dryRun.results[0]).toMatchObject({ ok: true, reclaimBytes: 12288 });
+    const targets = [
+      { dataset: "tank/data", name: "a" },
+      { dataset: "tank/data", name: "autosnap_2026-01-01_00:00:00_daily" },
+    ];
+    const dryRun = await port.destroySnapshots(targets, { dryRun: true });
+    const destroyed = await port.destroySnapshots(targets, { dryRun: false });
+    expect(dryRun.results[0]).toMatchObject({ dataset: "tank/data", name: "a", ok: true, reclaimBytes: 12288 });
     expect(dryRun.totalReclaimBytes).toBe(53248);
     expect(destroyed.totalReclaimBytes).toBeNull();
-    expect(runner.argvs).toEqual([
-      ["zfs", "destroy", "-nvp", "-r", "tank@a"],
-      ["zfs", "destroy", "-nvp", "-r", "tank@b"],
-      ["zfs", "destroy", "-nvp", "-r", "tank@a,b"],
-      ["zfs", "destroy", "-r", "tank@a"],
-      ["zfs", "destroy", "-r", "tank@b"],
+    expect(destroyed.results.map(({ dataset, name }) => `${dataset}@${name}`)).toEqual([
+      "tank/data@a",
+      "tank/data@autosnap_2026-01-01_00:00:00_daily",
     ]);
+    expect(runner.argvs).toEqual([
+      ["zfs", "destroy", "-nvp", "tank/data@a"],
+      ["zfs", "destroy", "-nvp", "tank/data@autosnap_2026-01-01_00:00:00_daily"],
+      ["zfs", "destroy", "-nvp", "tank/data@a,autosnap_2026-01-01_00:00:00_daily"],
+      ["zfs", "destroy", "tank/data@a"],
+      ["zfs", "destroy", "tank/data@autosnap_2026-01-01_00:00:00_daily"],
+    ]);
+    expect(runner.argvs.flat()).not.toContain("-r");
     expect(runner.argvs.flat()).not.toContain("-R");
   });
 
-  it("totals a dry run over only the names whose own dry run passed", async () => {
+  it("totals a dry run with one combined dry run per dataset over only the targets whose own dry run passed", async () => {
+    const plan = readFixture("zfs/destroy-nvp.txt");
     const runner = new RecordingRunner()
       .reply({ exitCode: 1, stderr: readFixture("zfs/stderr-dependent-clones.txt") })
-      .reply({ stdout: readFixture("zfs/destroy-nvp.txt") })
-      .reply({ stdout: readFixture("zfs/destroy-nvp.txt") })
-      .reply({ stdout: readFixture("zfs/destroy-nvp-combined.txt") });
-    const { results, totalReclaimBytes } = await new RealZfsPort({ runner }).destroySnapshots("tank", ["a", "b", "c"], {
-      dryRun: true,
-    });
-    expect(results.map((result) => result.ok)).toEqual([false, true, true]);
-    expect(totalReclaimBytes).toBe(53248);
-    expect(runner.argvs.at(-1)).toEqual(["zfs", "destroy", "-nvp", "-r", "tank@b,c"]);
+      .reply({ stdout: plan })
+      .reply({ stdout: plan })
+      .reply({ stdout: plan })
+      .reply({ stdout: readFixture("zfs/destroy-nvp-combined.txt") })
+      .reply({ stdout: "reclaim\t100\n" });
+    const targets = [
+      { dataset: "tank", name: "a" },
+      { dataset: "tank", name: "b" },
+      { dataset: "tank/data", name: "a" },
+      { dataset: "tank", name: "c" },
+    ];
+    const { results, totalReclaimBytes } = await new RealZfsPort({ runner }).destroySnapshots(targets, { dryRun: true });
+    expect(results.map((result) => result.ok)).toEqual([false, true, true, true]);
+    expect(totalReclaimBytes).toBe(53248 + 100);
+    expect(runner.argvs.slice(-2)).toEqual([
+      ["zfs", "destroy", "-nvp", "tank@b,c"],
+      ["zfs", "destroy", "-nvp", "tank/data@a"],
+    ]);
+    expect(runner.argvs.flat()).not.toContain("-r");
+    expect(runner.argvs.flat()).not.toContain("-R");
   });
 
-  it("runs no combined dry run when no name passed", async () => {
+  it("runs no combined dry run when no target passed", async () => {
     const runner = new RecordingRunner().reply({ exitCode: 1, stderr: readFixture("zfs/stderr-not-found.txt") });
-    const outcome = await new RealZfsPort({ runner }).destroySnapshots("tank", ["a"], { dryRun: true });
+    const outcome = await new RealZfsPort({ runner }).destroySnapshots([{ dataset: "tank", name: "a" }], { dryRun: true });
     expect(outcome).toMatchObject({ results: [{ ok: false }], totalReclaimBytes: null });
     expect(runner.argvs).toHaveLength(1);
   });
 
-  it("reports a failed destroy per snapshot with ZFS's message", async () => {
+  it("reports a failed destroy per target with ZFS's message", async () => {
     const runner = new RecordingRunner().reply({ exitCode: 1, stderr: readFixture("zfs/stderr-dependent-clones.txt") }).reply({});
-    const { results } = await new RealZfsPort({ runner }).destroySnapshots("tank", ["a", "b"], { dryRun: false });
+    const targets = [
+      { dataset: "tank", name: "a" },
+      { dataset: "tank/data", name: "a" },
+    ];
+    const { results } = await new RealZfsPort({ runner }).destroySnapshots(targets, { dryRun: false });
     expect(results).toEqual([
-      expect.objectContaining({ name: "a", ok: false, reason: "dependent-clones", message: expect.stringContaining("tank/clone") }),
-      expect.objectContaining({ name: "b", ok: true, message: null }),
+      expect.objectContaining({
+        dataset: "tank",
+        name: "a",
+        ok: false,
+        reason: "dependent-clones",
+        message: expect.stringContaining("tank/clone"),
+      }),
+      expect.objectContaining({ dataset: "tank/data", name: "a", ok: true, message: null }),
     ]);
   });
 
-  it("holds and releases recursively with the notlost tag, and lists holds of every tag", async () => {
+  it("holds and releases one dataset@name with the notlost tag, never -r, and lists holds of every tag", async () => {
     const runner = new RecordingRunner()
       .reply({})
       .reply({})
       .reply({ stdout: readFixture("zfs/holds.txt") });
     const port = new RealZfsPort({ runner });
-    await port.hold("tank", "a");
-    await port.release("tank", "a");
-    const holds = await port.listHolds("tank", "a");
+    await port.hold("tank/data", "autosnap_2026-01-01_00:00:00_daily");
+    await port.release("tank/data", "autosnap_2026-01-01_00:00:00_daily");
+    const holds = await port.listHolds("tank/data", "notlost-manual-20260102T000000Z");
     expect(runner.argvs).toEqual([
-      ["zfs", "hold", "-r", "notlost", "tank@a"],
-      ["zfs", "release", "-r", "notlost", "tank@a"],
-      ["zfs", "holds", "-H", "-r", "tank@a"],
+      ["zfs", "hold", "notlost", "tank/data@autosnap_2026-01-01_00:00:00_daily"],
+      ["zfs", "release", "notlost", "tank/data@autosnap_2026-01-01_00:00:00_daily"],
+      ["zfs", "holds", "-H", "tank/data@notlost-manual-20260102T000000Z"],
     ]);
+    expect(runner.argvs.flat()).not.toContain("-r");
+    expect(runner.argvs.flat()).not.toContain("-R");
     expect(holds.map((hold) => hold.tag)).toContain("someone-else");
   });
 
@@ -254,7 +287,7 @@ describe("ZFS argv", () => {
     await port.unmountDataset("tank/data");
     await port.exportPool("tank");
     expect(runner.argvs).toEqual([
-      ["zfs", "list", "-Hp", "-r", "-t", "filesystem", "-o", "name,mounted,mountpoint,canmount,encryption", "tank"],
+      ["zfs", "list", "-Hp", "-r", "-t", "filesystem,volume", "-o", "name,type,mounted,mountpoint,canmount,encryption", "tank"],
       ["zfs", "mount", "tank/data"],
       ["zfs", "unmount", "tank/data"],
       ["zpool", "export", "tank"],

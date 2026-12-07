@@ -51,6 +51,7 @@ export function makeRunDetail(overrides: Partial<RunDetail> = {}): RunDetail {
     settings: null,
     exitCode: null,
     snapshotName: null,
+    snapshotDataset: null,
     logSeq: 0,
     logTrimmed: 0,
     logRemovedAt: null,

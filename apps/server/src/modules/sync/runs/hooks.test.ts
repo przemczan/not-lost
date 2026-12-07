@@ -21,7 +21,7 @@ describe("after-run hooks", () => {
       seen.push({ name: "snapshot", context, leased: harness.disks.heldRuns() });
       context.step("snapshot");
       context.log("info", "Took notlost-auto-20260101T000000Z.");
-      return { snapshotName: "notlost-auto-20260101T000000Z" };
+      return { snapshot: { dataset: "tank/photos", name: "notlost-auto-20260101T000000Z" } };
     });
     harness.runs.registerAfterRun("pruning", async (context) => {
       seen.push({ name: "pruning", context, leased: harness.disks.heldRuns() });
@@ -34,6 +34,7 @@ describe("after-run hooks", () => {
     expect(ended).toMatchObject({
       status: "succeeded",
       snapshotName: "notlost-auto-20260101T000000Z",
+      snapshotDataset: "tank/photos",
       plannedSteps: ["waking", "mounting", "copying", "snapshot", "pruning", "finishing"],
     });
     expect(seen.map(({ name, leased }) => ({ name, leased }))).toEqual([
@@ -106,7 +107,7 @@ describe("after-run hooks", () => {
     await harness.ended(run.id);
     if (captured === undefined) throw new Error("The after-run hook did not run.");
     const context: AfterRunContext = { ...captured, signal: AbortSignal.abort() };
-    await runAfterRunHooks(hooks, context, { warning: (warning) => void warnings.push(warning), snapshotName: () => undefined });
+    await runAfterRunHooks(hooks, context, { warning: (warning) => void warnings.push(warning), snapshot: () => undefined });
     expect(calls).toEqual([]);
     expect(warnings).toEqual([{ code: "after-run-skipped", message: expect.stringContaining("snapshot, pruning") }]);
   });

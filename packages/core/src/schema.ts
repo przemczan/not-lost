@@ -49,7 +49,7 @@ export const auditEntries = sqliteTable(
  * A backup disk. The USB columns are the device's fingerprint parts (devices 0001); `usb_port` is the sysfs bus
  * id it was last seen on, such as `2-1.3`. The pool columns are filled when the disk is added. The problem and
  * space columns are the last known facts; the live power state is never stored (devices 0002). The retention columns
- * are the disk's policy, shaped as the contracts' `RetentionPolicy` and checked by the server (snapshots 0002).
+ * are the disk's policy, shaped as the contracts' `RetentionPolicy` and checked by the server (snapshots 0002, 0005).
  */
 export const disks = sqliteTable(
   "disks",
@@ -75,6 +75,7 @@ export const disks = sqliteTable(
     retentionDays: integer("retention_days").notNull().default(7),
     retentionWeeks: integer("retention_weeks").notNull().default(4),
     retentionMonths: integer("retention_months").notNull().default(6),
+    retentionYears: integer("retention_years").notNull().default(0),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -85,6 +86,28 @@ export const disks = sqliteTable(
       .where(sql`${table.usbSerial} <> ''`),
     uniqueIndex("disks_label_index").on(sql`lower(${table.label})`),
   ],
+);
+
+/**
+ * A dataset's own retention policy (snapshots 0005), by its path below the pool (`backups`, `backups/photos`; never
+ * the root dataset, whose policy is the disk's). A row for a dataset that no longer exists is ignored, and applies
+ * again if a dataset of that name comes back.
+ */
+export const datasetRetention = sqliteTable(
+  "dataset_retention",
+  {
+    diskId: text("disk_id")
+      .notNull()
+      .references(() => disks.id, { onDelete: "cascade" }),
+    datasetPath: text("dataset_path").notNull(),
+    days: integer("days").notNull(),
+    weeks: integer("weeks").notNull(),
+    months: integer("months").notNull(),
+    years: integer("years").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.diskId, table.datasetPath] })],
 );
 
 /**
@@ -209,6 +232,8 @@ export const syncRuns = sqliteTable(
     warningCode: text("warning_code"),
     warningMessage: text("warning_message"),
     snapshotName: text("snapshot_name"),
+    /** The full name of the dataset the run's snapshot was taken on, recursive below it (snapshots 0005). */
+    snapshotDataset: text("snapshot_dataset"),
     progressBytes: integer("progress_bytes"),
     progressPercent: real("progress_percent"),
     progressRate: integer("progress_rate"),

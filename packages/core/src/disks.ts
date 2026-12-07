@@ -1,6 +1,6 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { Db } from "./database.ts";
-import { disks } from "./schema.ts";
+import { datasetRetention, disks } from "./schema.ts";
 
 export type DiskRow = typeof disks.$inferSelect;
 
@@ -37,11 +37,18 @@ export interface StoredSpace {
   readonly at: string;
 }
 
-/** A disk's retention policy, shaped as the contracts' `RetentionPolicy`: core doesn't depend on @notlost/contracts. */
+/** A retention policy, shaped as the contracts' `RetentionPolicy`: core doesn't depend on @notlost/contracts. */
 export interface StoredRetention {
   readonly days: number;
   readonly weeks: number;
   readonly months: number;
+  readonly years: number;
+}
+
+/** A dataset's own policy, by its path below the pool (snapshots 0005). */
+export interface StoredDatasetRetention {
+  readonly datasetPath: string;
+  readonly policy: StoredRetention;
 }
 
 /** Every disk, by label without regard to case. */
@@ -107,10 +114,10 @@ export function recordSpace(db: Db, id: string, space: StoredSpace): void {
     .run();
 }
 
-/** Null when there is no such disk. A new disk keeps 7 days, 4 weeks and 6 months. */
+/** The disk's policy; null when there is no such disk. A new disk keeps 7 days, 4 weeks, 6 months and 0 years. */
 export function getRetention(db: Db, id: string): StoredRetention | null {
   const row = db
-    .select({ days: disks.retentionDays, weeks: disks.retentionWeeks, months: disks.retentionMonths })
+    .select({ days: disks.retentionDays, weeks: disks.retentionWeeks, months: disks.retentionMonths, years: disks.retentionYears })
     .from(disks)
     .where(eq(disks.id, id))
     .get();
@@ -120,7 +127,38 @@ export function getRetention(db: Db, id: string): StoredRetention | null {
 /** The server validates the policy first (counts 0–999, at least one 1 or more). */
 export function saveRetention(db: Db, id: string, policy: StoredRetention): void {
   db.update(disks)
-    .set({ retentionDays: policy.days, retentionWeeks: policy.weeks, retentionMonths: policy.months })
+    .set({ retentionDays: policy.days, retentionWeeks: policy.weeks, retentionMonths: policy.months, retentionYears: policy.years })
     .where(eq(disks.id, id))
+    .run();
+}
+
+/** The datasets' own policies of a disk, by path. */
+export function listDatasetRetention(db: Db, diskId: string): StoredDatasetRetention[] {
+  return db
+    .select()
+    .from(datasetRetention)
+    .where(eq(datasetRetention.diskId, diskId))
+    .orderBy(asc(datasetRetention.datasetPath))
+    .all()
+    .map((row) => ({
+      datasetPath: row.datasetPath,
+      policy: { days: row.days, weeks: row.weeks, months: row.months, years: row.years },
+    }));
+}
+
+/** Sets a dataset's own policy, or with null removes it so the dataset uses its parent's. The server validates first. */
+export function saveDatasetRetention(db: Db, diskId: string, datasetPath: string, policy: StoredRetention | null, now: string): void {
+  if (policy === null) {
+    db.delete(datasetRetention)
+      .where(and(eq(datasetRetention.diskId, diskId), eq(datasetRetention.datasetPath, datasetPath)))
+      .run();
+    return;
+  }
+  db.insert(datasetRetention)
+    .values({ diskId, datasetPath, ...policy, createdAt: now, updatedAt: now })
+    .onConflictDoUpdate({
+      target: [datasetRetention.diskId, datasetRetention.datasetPath],
+      set: { ...policy, updatedAt: now },
+    })
     .run();
 }

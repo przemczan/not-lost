@@ -8,7 +8,7 @@ import { installEventSource, makeDisk, MockEventSource } from "./test-helpers.ts
 const base = {
   "GET /api/session": signedIn,
   "GET /api/notices/summary": noUnseen,
-  "GET /api/disks/d1/retention": () => Response.json({ days: 7, weeks: 4, months: 6 }),
+  "GET /api/disks/d1/retention": () => Response.json({ disk: { days: 7, weeks: 4, months: 6, years: 0 }, datasets: [] }),
 };
 const AT = "2026-12-07T10:00:00.000Z";
 
@@ -406,7 +406,18 @@ describe("Disk › Overview", () => {
     mockApi({
       ...serve(makeDisk({ state: awake })),
       "GET /api/disks/d1/files": () =>
-        Response.json({ view: {}, path: "", entries: [], page: 1, pageCount: 1, total: 0, truncated: false, notInSnapshot: false }),
+        Response.json({
+          scope: { dataset: null },
+          view: {},
+          path: "",
+          entries: [],
+          page: 1,
+          pageCount: 1,
+          total: 0,
+          truncated: false,
+          notInSnapshot: false,
+          inSnapshotBelow: [],
+        }),
     });
     renderApp("/disks/d1/files");
     expect(await screen.findByText("This folder is empty")).toBeTruthy();

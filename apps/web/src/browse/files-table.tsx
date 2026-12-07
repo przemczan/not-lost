@@ -10,10 +10,12 @@ interface FilesTableProps {
   readonly diskId: string;
   readonly location: BrowseLocation;
   readonly entries: BrowseEntry[];
+  /** Browse dataset on a dataset folder; undefined offers none (a dataset scope). */
+  readonly onBrowseDataset?: ((entry: BrowseEntry) => void) | undefined;
 }
 
 function NameCell({ entry, location }: { readonly entry: BrowseEntry; readonly location: BrowseLocation }) {
-  const to = { search: browseSearch({ snapshot: location.snapshot, path: childPath(location.path, entry.name), page: 1 }) };
+  const to = { search: browseSearch({ ...location, path: childPath(location.path, entry.name), page: 1 }) };
   return (
     <span className="inline-flex items-center gap-2">
       <span aria-hidden="true" className="grid text-fg-3">
@@ -26,6 +28,7 @@ function NameCell({ entry, location }: { readonly entry: BrowseEntry; readonly l
       ) : (
         <span>{entry.displayName}</span>
       )}
+      {entry.type === "dataset" && <Badge tone="neutral">Dataset</Badge>}
       {entry.linkTarget !== undefined && <span className="text-fg-3">→ {entry.linkTarget}</span>}
       {entry.type === "special" && <Badge tone="neutral">Special file</Badge>}
       {entry.error !== undefined && <Badge tone="danger">Unreadable: {entry.error.code}</Badge>}
@@ -33,15 +36,29 @@ function NameCell({ entry, location }: { readonly entry: BrowseEntry; readonly l
   );
 }
 
-function DownloadCell({
+function ActionCell({
   diskId,
   entry,
   location,
+  onBrowseDataset,
 }: {
   readonly diskId: string;
   readonly entry: BrowseEntry;
   readonly location: BrowseLocation;
+  readonly onBrowseDataset: FilesTableProps["onBrowseDataset"];
 }) {
+  if (entry.type === "dataset" && onBrowseDataset !== undefined && opens(entry))
+    return (
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-label={`Browse dataset ${entry.displayName}`}
+        iconRight={<Icon name="arrow-right" size={14} />}
+        onClick={() => onBrowseDataset(entry)}
+      >
+        Browse dataset
+      </Button>
+    );
   // Folders aren't files: they open instead, and offer no Download at all.
   if (isFolder(entry)) return null;
   const label = `Download ${entry.displayName}`;
@@ -50,7 +67,11 @@ function DownloadCell({
       <ButtonLink
         variant="secondary"
         size="sm"
-        href={downloadFileUrl(diskId, { snapshot: location.snapshot, path: childPath(location.path, entry.name) })}
+        href={downloadFileUrl(diskId, {
+          dataset: location.dataset,
+          snapshot: location.snapshot,
+          path: childPath(location.path, entry.name),
+        })}
         download
         aria-label={label}
         iconLeft={<Icon name="download" size={14} />}
@@ -73,8 +94,8 @@ function DownloadCell({
  */
 const entryKey = (entry: BrowseEntry) => `${entry.reason === "not-utf8" ? "escaped" : "utf8"}:${entry.displayName}`;
 
-/** The entries of one page of a folder: Name, Type, Size, Modified and Download. */
-export function FilesTable({ diskId, location, entries }: FilesTableProps) {
+/** The entries of one page of a folder: Name, Type, Size, Modified, and Download or Browse dataset. */
+export function FilesTable({ diskId, location, entries, onBrowseDataset }: FilesTableProps) {
   const columns: DataTableColumn<BrowseEntry>[] = [
     { key: "name", header: "Name", render: (entry) => <NameCell entry={entry} location={location} /> },
     { key: "type", header: "Type", muted: true, render: (entry) => entryTypeLabels[entry.type] },
@@ -89,7 +110,7 @@ export function FilesTable({ diskId, location, entries }: FilesTableProps) {
       key: "download",
       header: <span className="sr-only">Download</span>,
       align: "right",
-      render: (entry) => <DownloadCell diskId={diskId} entry={entry} location={location} />,
+      render: (entry) => <ActionCell diskId={diskId} entry={entry} location={location} onBrowseDataset={onBrowseDataset} />,
     },
   ];
   return <DataTable columns={columns} rows={entries} rowKey={entryKey} caption="Files" highlightRowOnHover />;

@@ -48,10 +48,15 @@ export class SnapshotHarness {
     return disk;
   }
 
-  /** The same-named snapshot on the pool root and on `data`. */
+  /** The same-named snapshot on the pool root and on `data`, as an old recursive snapshot of the pool left them. */
   seed(pool: string, ...seeds: SnapshotSeed[]): void {
+    this.seedOn([pool, `${pool}/data`], ...seeds);
+  }
+
+  /** Each snapshot on each of these datasets, by full name. */
+  seedOn(datasets: readonly string[], ...seeds: SnapshotSeed[]): void {
     for (const seed of seeds) {
-      for (const dataset of [pool, `${pool}/data`]) {
+      for (const dataset of datasets) {
         this.h.zfs.addSnapshot({
           dataset,
           name: seed.name,
@@ -68,21 +73,36 @@ export class SnapshotHarness {
     return [...new Set((await this.h.zfs.listSnapshots(pool)).map((snapshot) => snapshot.name))];
   }
 
-  /** Runs the after-run hook as a run of the disk would. */
+  /** The names of one dataset's own snapshots, oldest first. */
+  async namesOn(dataset: string): Promise<string[]> {
+    const pool = dataset.split("/")[0] ?? dataset;
+    return (await this.h.zfs.listSnapshots(pool)).filter((snapshot) => snapshot.dataset === dataset).map((snapshot) => snapshot.name);
+  }
+
+  /** Each `destroySnapshots` call's arguments, in order. */
+  destroyCalls(): { targets: { dataset: string; name: string }[]; dryRun: boolean }[] {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    return this.h.client.callsTo("zfs.destroySnapshots").map((call) => JSON.parse(call.slice(call.indexOf(" ") + 1)) as never);
+  }
+
+  /** Runs the after-run hook as a run of the disk would, of a job whose destination is `data/photos` unless given. */
   async runHook(
     disk: KnownDisk,
-    options: { readonly signal?: AbortSignal } = {},
+    options: { readonly signal?: AbortSignal; readonly destination?: string } = {},
   ): Promise<{ outcome: AfterRunOutcome | void; log: string[] }> {
     void this.snapshots;
     if (this.#hook === undefined) throw new Error("The hook is not registered.");
     const log: string[] = [];
-    const context: Pick<AfterRunContext, "disk" | "signal" | "step" | "log"> = {
+    const context: Pick<AfterRunContext, "disk" | "signal" | "step" | "log"> & {
+      readonly run: { readonly settings: { readonly destinationPath: string } };
+    } = {
+      run: { settings: { destinationPath: options.destination ?? "data/photos" } },
       disk: { diskId: disk.id, poolName: disk.poolName, poolGuid: disk.guid },
       signal: options.signal ?? new AbortController().signal,
       step: (name) => void log.push(`step ${name}`),
       log: (kind, text) => void log.push(`${kind} ${text}`),
     };
-    // The hook reads only these; the run and the job are the run engine's business.
+    // The hook reads only these; the rest of the run and the job are the run engine's business.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const outcome = await this.#hook(context as AfterRunContext);
     return { outcome, log };

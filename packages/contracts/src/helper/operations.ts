@@ -5,7 +5,6 @@ import {
   datasetNameSchema,
   fileViewSchema,
   newSnapshotNameSchema,
-  notlostSnapshotNameSchema,
   poolGuidSchema,
   poolNameSchema,
   relativePathSchema,
@@ -50,11 +49,12 @@ function operation<Arguments extends z.ZodType, Result extends z.ZodType, Kind e
 const noArguments = z.strictObject({});
 const nothing = z.strictObject({});
 const pool = z.strictObject({ pool: poolNameSchema });
-const poolAndSnapshot = z.strictObject({ pool: poolNameSchema, name: notlostSnapshotNameSchema });
+/** One `dataset@name`: any valid snapshot name, Other names included (snapshots 0005). */
+const datasetSnapshot = z.strictObject({ dataset: datasetNameSchema, name: snapshotNameSchema });
 const busId = z.strictObject({ busId: busIdSchema });
 const guid = z.strictObject({ guid: poolGuidSchema });
 const mountId = z.strictObject({ mountId: uuidSchema });
-const fileTarget = { pool: poolNameSchema, view: fileViewSchema, path: relativePathSchema };
+const fileTarget = { dataset: datasetNameSchema, view: fileViewSchema, path: relativePathSchema };
 
 const usbDeviceSchema = z.strictObject({
   busId: z.string(),
@@ -88,9 +88,11 @@ const importedPoolSchema = z.strictObject({
 
 const datasetSchema = z.strictObject({
   name: z.string(),
+  type: z.enum(["filesystem", "volume"]),
   mounted: z.boolean(),
   mountpoint: z.string().nullable(),
-  canMount: z.enum(["on", "off", "noauto"]),
+  /** Null for a volume. */
+  canMount: z.enum(["on", "off", "noauto"]).nullable(),
   encrypted: z.boolean(),
 });
 
@@ -112,6 +114,7 @@ const snapshotHoldSchema = z.strictObject({
 });
 
 const destroyResultSchema = z.strictObject({
+  dataset: z.string(),
   name: z.string(),
   ok: z.boolean(),
   message: z.string().nullable(),
@@ -158,30 +161,24 @@ export const helperOperations = {
 
   "zfs.listDatasets": operation("unary", false, pool, z.strictObject({ datasets: z.array(datasetSchema) })),
   "zfs.listSnapshots": operation("unary", false, pool, z.strictObject({ snapshots: z.array(snapshotSchema) })),
-  "zfs.listHolds": operation(
-    "unary",
-    false,
-    z.strictObject({ pool: poolNameSchema, name: snapshotNameSchema }),
-    z.strictObject({ holds: z.array(snapshotHoldSchema) }),
-  ),
+  "zfs.listHolds": operation("unary", false, datasetSnapshot, z.strictObject({ holds: z.array(snapshotHoldSchema) })),
   "zfs.mount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
   "zfs.unmount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
   "zfs.snapshot": operation(
     "unary",
     true,
-    z.strictObject({ pool: poolNameSchema, name: newSnapshotNameSchema, label: snapshotLabelSchema.optional() }),
+    // Always recursive below the dataset (snapshots 0005).
+    z.strictObject({ dataset: datasetNameSchema, name: newSnapshotNameSchema, label: snapshotLabelSchema.optional() }),
     nothing,
   ),
-  "zfs.hold": operation("unary", true, poolAndSnapshot, nothing),
-  "zfs.release": operation("unary", true, poolAndSnapshot, nothing),
+  // Never `-r`: one `dataset@name` each.
+  "zfs.hold": operation("unary", true, datasetSnapshot, nothing),
+  "zfs.release": operation("unary", true, datasetSnapshot, nothing),
   "zfs.destroySnapshots": operation(
     "unary",
     true,
-    z.strictObject({
-      pool: poolNameSchema,
-      names: z.array(notlostSnapshotNameSchema).min(1).max(MAX_DESTROY_NAMES),
-      dryRun: z.boolean(),
-    }),
+    // Every target's dataset is on one pool; one `zfs destroy` per target, never `-r` or `-R`.
+    z.strictObject({ targets: z.array(datasetSnapshot).min(1).max(MAX_DESTROY_NAMES), dryRun: z.boolean() }),
     // Both modes answer this shape; totalReclaimBytes is null for a real destroy, and for a dry run where no name passed.
     z.strictObject({ results: z.array(destroyResultSchema), totalReclaimBytes: z.number().nullable() }),
   ),

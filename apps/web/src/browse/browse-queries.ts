@@ -3,17 +3,26 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { fetchJson, sendJson } from "../fetch-json.ts";
 
-/** Where the browser is: the view (a snapshot's name, or live), the folder and the page. The URL holds it. */
+/**
+ * Where the browser is: the scope (a dataset's full name, or the whole disk), the view (a snapshot's name, or live),
+ * the folder and the page. The URL holds it.
+ */
 export interface BrowseLocation {
+  /** The dataset browsed, by its full ZFS name; undefined is the whole disk. */
+  readonly dataset: string | undefined;
   readonly snapshot: string | undefined;
-  /** Relative to the pool's root; `""` is the root. */
+  /** Relative to the scope's root; `""` is the root. */
   readonly path: string;
   readonly page: number;
 }
 
-/** The search part of a Files address: `?snapshot=&path=&page=`, leaving out what is the default. */
-export function browseSearch({ snapshot, path, page }: BrowseLocation): string {
+/** The root of a scope, live: where switching to it opens (browse 0006). */
+export const scopeRoot = (dataset: string | undefined): BrowseLocation => ({ dataset, snapshot: undefined, path: "", page: 1 });
+
+/** The search part of a Files address: `?dataset=&snapshot=&path=&page=`, leaving out what is the default. */
+export function browseSearch({ dataset, snapshot, path, page }: BrowseLocation): string {
   const params = new URLSearchParams();
+  if (dataset !== undefined) params.set("dataset", dataset);
   if (snapshot !== undefined) params.set("snapshot", snapshot);
   if (path !== "") params.set("path", path);
   if (page > 1) params.set("page", String(page));
@@ -26,6 +35,7 @@ export function useBrowseLocation(): { location: BrowseLocation; go: (next: Brow
   const [search, setSearch] = useSearchParams();
   const pageNumber = Number(search.get("page"));
   const location: BrowseLocation = {
+    dataset: search.get("dataset") || undefined,
     snapshot: search.get("snapshot") || undefined,
     path: search.get("path") ?? "",
     page: Number.isInteger(pageNumber) && pageNumber >= 1 ? pageNumber : 1,
@@ -34,13 +44,14 @@ export function useBrowseLocation(): { location: BrowseLocation; go: (next: Brow
 }
 
 export const filesQueryKey = (diskId: string) => ["files", diskId] as const;
-const listingQueryKey = (diskId: string, { snapshot, path, page }: BrowseLocation) =>
-  [...filesQueryKey(diskId), snapshot ?? "", path, page] as const;
+const listingQueryKey = (diskId: string, { dataset, snapshot, path, page }: BrowseLocation) =>
+  [...filesQueryKey(diskId), dataset ?? "", snapshot ?? "", path, page] as const;
 
 const diskPath = (route: { readonly path: string }, diskId: string) => route.path.replace(":diskId", encodeURIComponent(diskId));
 
-export function listingUrl(diskId: string, { snapshot, path, page }: BrowseLocation): string {
+export function listingUrl(diskId: string, { dataset, snapshot, path, page }: BrowseLocation): string {
   const params = new URLSearchParams();
+  if (dataset !== undefined) params.set("dataset", dataset);
   if (snapshot !== undefined) params.set("snapshot", snapshot);
   params.set("path", path);
   params.set("page", String(page));
@@ -53,12 +64,13 @@ export function listingUrl(diskId: string, { snapshot, path, page }: BrowseLocat
  */
 export function useFileListing(diskId: string, location: BrowseLocation, enabled: boolean) {
   const key = listingQueryKey(diskId, location);
+  const sameFolder = (other: readonly unknown[]) => other[2] === key[2] && other[3] === key[3] && other[4] === key[4];
   return useQuery({
     queryKey: key,
     queryFn: () => fetchJson(listFilesRoute.response, listingUrl(diskId, location)),
     enabled,
     placeholderData: (previous, previousQuery) =>
-      previousQuery !== undefined && previousQuery.queryKey[2] === key[2] && previousQuery.queryKey[3] === key[3] ? previous : undefined,
+      previousQuery !== undefined && sameFolder(previousQuery.queryKey) ? previous : undefined,
   });
 }
 

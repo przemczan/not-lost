@@ -4,7 +4,7 @@ import { messageOf } from "./helper-calls.ts";
 
 export interface AfterRunReport {
   warning(warning: RunWarning): void;
-  snapshotName(name: string): void;
+  snapshot(dataset: string, name: string): void;
 }
 
 /**
@@ -30,7 +30,7 @@ export async function runAfterRunHooks(
     try {
       const outcome = await hook(context);
       if (!outcome) continue;
-      if (outcome.snapshotName !== undefined) report.snapshotName(outcome.snapshotName);
+      if (outcome.snapshot !== undefined) report.snapshot(outcome.snapshot.dataset, outcome.snapshot.name);
       if (outcome.warning !== undefined) report.warning(outcome.warning);
     } catch (error) {
       report.warning({ code: "after-run-failed", message: `${name}: ${messageOf(error)}` });

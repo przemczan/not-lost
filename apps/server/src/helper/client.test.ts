@@ -80,7 +80,7 @@ describe("files", () => {
   });
 
   it("lists a directory in batches", async () => {
-    const listing = client.listFiles({ pool: "tank", view: "live", path: "" });
+    const listing = client.listFiles({ dataset: "tank", view: "live", path: "" });
     const names: string[] = [];
     for await (const batch of listing) names.push(...batch.map((entry) => entry.name));
     expect(names.toSorted()).toEqual(["a.txt", "dir", "link"]);
@@ -88,15 +88,15 @@ describe("files", () => {
   });
 
   it("streams a byte range and refuses a symlink", async () => {
-    const file = await client.readFile({ pool: "tank", view: "live", path: "a.txt", range: { start: 2, length: 4 } });
+    const file = await client.readFile({ dataset: "tank", view: "live", path: "a.txt", range: { start: 2, length: 4 } });
     expect(file).toMatchObject({ size: 10, range: { start: 2, length: 4 } });
     expect((await readAll(file.stream)).toString()).toBe("2345");
-    await expect(client.readFile({ pool: "tank", view: "live", path: "link" })).rejects.toMatchObject({ code: "NotAllowed" });
+    await expect(client.readFile({ dataset: "tank", view: "live", path: "link" })).rejects.toMatchObject({ code: "NotAllowed" });
   });
 
   it("closes the file when the stream is destroyed", async () => {
     writeFileSync(join(poolRoot, "tank", "big.bin"), Buffer.alloc(8 * 1024 * 1024));
-    const file = await client.readFile({ pool: "tank", view: "live", path: "big.bin" });
+    const file = await client.readFile({ dataset: "tank", view: "live", path: "big.bin" });
     expect(await client.call("zpool.export", { pool: "tank" }).catch((error: unknown) => error)).toMatchObject({ code: "Busy" });
     file.stream.destroy();
     await expect

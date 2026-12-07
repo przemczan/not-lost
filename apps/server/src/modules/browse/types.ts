@@ -1,8 +1,12 @@
 import type { Readable } from "node:stream";
 import type { BrowseErrorCode, FileListingPage, ListFilesQuery } from "@notlost/contracts";
 
-/** The view and path a request names; `snapshot` undefined is the live view. */
+/**
+ * The scope, view and path a request names: `dataset` undefined is the whole disk (its root dataset), `snapshot`
+ * undefined the live view, and `path` is relative to the scope's root (browse 0006).
+ */
 export interface BrowseTarget {
+  readonly dataset?: string | undefined;
   readonly snapshot?: string | undefined;
   readonly path: string;
 }
@@ -34,7 +38,7 @@ export interface OpenRead {
 }
 
 /**
- * Browsing a disk's files (browse 0001-0005). Every call first checks the disk is awake and unlocked, never waking it,
+ * Browsing a disk's files (browse 0001-0006). Every call first checks the disk is awake and unlocked, never waking it,
  * then opens or reuses the disk's one browse session and touches its lease. Every failure is a `BrowseError`.
  */
 export interface BrowseService {
@@ -45,7 +49,10 @@ export interface BrowseService {
   readFile(diskId: string, target: BrowseTarget, range: OpenRead["range"], signal: AbortSignal): Promise<OpenRead>;
   /** Ends the disk's browse session, if any, through `disks.endBrowsing`. */
   endBrowsing(diskId: string): void;
-  /** The snapshot names listed or downloaded in the disk's open session; empty without one. */
+  /**
+   * The snapshots read in the disk's open session, as `dataset@name` for each dataset listed or downloaded from in a
+   * snapshot view; empty without a session.
+   */
   viewedSnapshots(diskId: string): ReadonlySet<string>;
   /** Ends every session and its timers. */
   close(): void;

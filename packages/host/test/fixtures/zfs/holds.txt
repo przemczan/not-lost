@@ -1,5 +1,4 @@
-# source: `zfs holds -H -r tank@notlost-manual-20260102T000000Z`
+# source: `zfs holds -H tank/data@notlost-manual-20260102T000000Z`
 # Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
-tank@notlost-manual-20260102T000000Z	notlost	Fri Jan  2 00:00 2026
 tank/data@notlost-manual-20260102T000000Z	notlost	Fri Jan  2 00:00 2026
 tank/data@notlost-manual-20260102T000000Z	someone-else	Sat Jan  3 09:30 2026

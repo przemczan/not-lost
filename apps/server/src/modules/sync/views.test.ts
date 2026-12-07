@@ -38,6 +38,7 @@ function run(overrides: Partial<SyncRunRow> = {}): SyncRunRow {
     warningCode: null,
     warningMessage: null,
     snapshotName: null,
+    snapshotDataset: null,
     progressBytes: null,
     progressPercent: null,
     progressRate: null,

@@ -32,6 +32,10 @@ export async function realZfsHarness(): Promise<ZfsHarness> {
       await zpool("create", "-O", `mountpoint=${path.join(directory, name)}`, name, file);
       created.push(name);
       await zfs("create", `${name}/data`);
+      await zfs("create", `${name}/data/child`);
+      await zfs("create", `${name}/other`);
+      // Sparse, so it reserves nothing in the small pool.
+      await zfs("create", "-s", "-V", "16M", `${name}/vol`);
       const guid = (await runChecked(runner, ["zpool", "get", "-Hp", "-o", "value", "guid", name])).stdout.trim();
       await zpool("export", name);
       return { name, guid };

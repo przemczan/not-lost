@@ -77,6 +77,31 @@ export function SnapshotViewStrip({
   );
 }
 
+/** The dataset scope can't be browsed, gone or no longer a mounted filesystem (`datasetErrors`): Show the whole disk. */
+export function DatasetErrorAlert({
+  title,
+  message,
+  onWholeDisk,
+}: {
+  readonly title: string;
+  readonly message: string;
+  readonly onWholeDisk: () => void;
+}) {
+  return (
+    <Alert
+      tone="danger"
+      title={title}
+      action={
+        <Button variant="secondary" size="sm" onClick={onWholeDisk}>
+          Show the whole disk
+        </Button>
+      }
+    >
+      {message}
+    </Alert>
+  );
+}
+
 /** The session ended, by End browsing or while a request ran: browsing again opens a new one. */
 export function SessionEndedCard({ onBrowseAgain }: { readonly onBrowseAgain: () => void }) {
   return (

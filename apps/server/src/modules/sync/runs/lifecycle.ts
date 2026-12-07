@@ -66,7 +66,7 @@ class Lifecycle {
   #copy: CopyLog | null = null;
   #result: RsyncRunResult | null = null;
   #warning: RunWarning | null = null;
-  #snapshotName: string | null = null;
+  #snapshot: { readonly dataset: string; readonly name: string } | null = null;
 
   constructor(env: LifecycleEnv, run: ActiveRun) {
     this.#env = env;
@@ -299,8 +299,8 @@ class Lifecycle {
       warning: (warning) => {
         this.#warn(warning);
       },
-      snapshotName: (name) => {
-        this.#snapshotName = name;
+      snapshot: (dataset, name) => {
+        this.#snapshot = { dataset, name };
       },
     });
   }
@@ -321,7 +321,8 @@ class Lifecycle {
       filesCopied: stats?.filesTransferred ?? copy?.files ?? null,
       bytesCopied: stats?.bytesTransferred ?? copy?.bytes ?? null,
       filesDeleted: stats?.filesDeleted ?? copy?.deleted ?? null,
-      snapshotName: this.#snapshotName,
+      snapshotName: this.#snapshot?.name ?? null,
+      snapshotDataset: this.#snapshot?.dataset ?? null,
     });
     auditMirrorDeletions(this.#env.audit, ended, copy?.deletedPaths ?? []);
   }

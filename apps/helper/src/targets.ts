@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { KnownDisk } from "@notlost/core";
-import { usbFingerprint, type ImportedPool, type UsbDisk, type UsbPort, type ZfsPort } from "@notlost/host";
+import { usbFingerprint, type Dataset, type ImportedPool, type UsbDisk, type UsbPort, type ZfsPort } from "@notlost/host";
 import { parseMountInfo } from "./mountinfo.ts";
 import { notAllowed, notFound } from "./failure.ts";
 
@@ -81,6 +81,30 @@ export class TargetGuard {
     if (!this.isKnownPoolGuid(pool.guid)) throw notAllowed(`Pool ${name} is not a known disk's.`);
     return pool;
   }
+
+  /**
+   * A known dataset (helper-spec): its pool, the first component of its name, is a known imported pool, and
+   * `listDatasets` of that pool lists it, so a name that only looks like the pool's is refused (`NotFound`).
+   */
+  async knownDataset(name: string): Promise<KnownDataset> {
+    const pool = await this.knownImportedPool(poolOfDataset(name));
+    const datasets = await this.options.zfs.listDatasets(pool.name);
+    const dataset = datasets.find((candidate) => candidate.name === name);
+    if (dataset === undefined) throw notFound(`Dataset ${name} does not exist.`);
+    return { pool, dataset, datasets };
+  }
+}
+
+export interface KnownDataset {
+  readonly pool: ImportedPool;
+  readonly dataset: Dataset;
+  /** Every dataset of the pool, as `listDatasets` answered. */
+  readonly datasets: readonly Dataset[];
+}
+
+/** The pool of a dataset: the first component of its name. */
+export function poolOfDataset(dataset: string): string {
+  return dataset.split("/", 1)[0] ?? dataset;
 }
 
 /** The pool that holds `/`, from the mount table: the first part of the source of a ZFS mount at `/`. */

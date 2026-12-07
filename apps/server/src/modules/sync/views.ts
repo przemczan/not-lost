@@ -93,6 +93,7 @@ export function toRunDetail(row: SyncRunRow, plannedSteps: readonly RunStep[]): 
     settings: row.settings === null ? null : { ...row.settings, excludes: [...row.settings.excludes] },
     exitCode: row.exitCode,
     snapshotName: row.snapshotName,
+    snapshotDataset: row.snapshotDataset,
     logSeq: row.logSeq,
     logTrimmed: row.logTrimmed,
     logRemovedAt: row.logRemovedAt,

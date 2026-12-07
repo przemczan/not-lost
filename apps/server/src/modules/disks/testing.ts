@@ -44,19 +44,20 @@ export function createFakeHelperClient(ports: { readonly usb: FakeUsbPort; reado
     "zfs.mount": async (args) => zfs.mountDataset(text(args, "dataset")).then(() => ({})),
     "zfs.unmount": async (args) => zfs.unmountDataset(text(args, "dataset")).then(() => ({})),
     "zfs.listSnapshots": async (args) => ({ snapshots: await zfs.listSnapshots(text(args, "pool")) }),
-    "zfs.listHolds": async (args) => ({ holds: await zfs.listHolds(text(args, "pool"), text(args, "name")) }),
+    "zfs.listHolds": async (args) => ({ holds: await zfs.listHolds(text(args, "dataset"), text(args, "name")) }),
     "zfs.snapshot": async (args) => {
       const label: unknown = Reflect.get(args, "label");
-      await zfs.createSnapshot(text(args, "pool"), text(args, "name"), typeof label === "string" ? { label } : undefined);
+      await zfs.createSnapshot(text(args, "dataset"), text(args, "name"), typeof label === "string" ? { label } : undefined);
       return {};
     },
-    "zfs.hold": async (args) => zfs.hold(text(args, "pool"), text(args, "name")).then(() => ({})),
-    "zfs.release": async (args) => zfs.release(text(args, "pool"), text(args, "name")).then(() => ({})),
+    "zfs.hold": async (args) => zfs.hold(text(args, "dataset"), text(args, "name")).then(() => ({})),
+    "zfs.release": async (args) => zfs.release(text(args, "dataset"), text(args, "name")).then(() => ({})),
     "zfs.destroySnapshots": async (args) => {
-      const names: unknown = Reflect.get(args, "names");
-      const { results, totalReclaimBytes } = await zfs.destroySnapshots(text(args, "pool"), Array.isArray(names) ? names.map(String) : [], {
-        dryRun: Reflect.get(args, "dryRun") === true,
-      });
+      const targets: unknown = Reflect.get(args, "targets");
+      const asked = Array.isArray(targets)
+        ? targets.map((target: object) => ({ dataset: text(target, "dataset"), name: text(target, "name") }))
+        : [];
+      const { results, totalReclaimBytes } = await zfs.destroySnapshots(asked, { dryRun: Reflect.get(args, "dryRun") === true });
       return { results: results.map((result) => ({ ...result, candidates: [...result.candidates] })), totalReclaimBytes };
     },
     // Not real encryption: enough for a test to see the helper sealed the password for this share.

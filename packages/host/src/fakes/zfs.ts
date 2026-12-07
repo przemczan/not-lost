@@ -3,6 +3,8 @@ import {
   HOLD_TAG,
   type CanMount,
   type Dataset,
+  type DatasetSnapshot,
+  type DatasetType,
   type DestroySnapshotResult,
   type DestroySnapshotsOutcome,
   type ImportablePool,
@@ -15,9 +17,14 @@ import {
 import { FailureInjector } from "./failure.ts";
 
 export interface FakeDatasetSeed {
-  /** Relative to the pool: `data` is `pool/data`. */
+  /** Relative to the pool: `data` is `pool/data`, `data/child` is `pool/data/child`. */
   readonly name: string;
+  /** Default `filesystem`. A volume is never mounted and has no mountpoint or canmount. */
+  readonly type?: DatasetType;
+  /** A filesystem's; default `on`. Ignored for a volume. */
   readonly canMount?: CanMount;
+  /** A filesystem's; default `/<full name>`, null for `none` or `legacy`. Ignored for a volume. */
+  readonly mountpoint?: string | null;
   readonly encrypted?: boolean;
 }
 
@@ -29,12 +36,15 @@ export interface FakePoolSeed {
   readonly heldElsewhere?: boolean;
   /** Kernel names of the disks under the pool, such as `sdb`. Default none. */
   readonly devices?: readonly string[];
+  /** Datasets besides the root, which is always there; a seed named `""` sets the root's own mountpoint or canmount. */
   readonly datasets?: readonly FakeDatasetSeed[];
 }
 
+/** One snapshot on one dataset alone, such as an Other one (`autosnap_2026-01-01_00:00:00_daily`) on a child. */
 export interface FakeSnapshotSeed {
   /** Full dataset name, such as `pool/data`. */
   readonly dataset: string;
+  /** Any name, not only the app's own. */
   readonly name: string;
   readonly createdAtEpochSeconds?: number;
   readonly usedBytes?: number;
@@ -44,9 +54,10 @@ export interface FakeSnapshotSeed {
 }
 
 interface FakeDataset {
+  readonly type: DatasetType;
   mounted: boolean;
-  readonly mountpoint: string;
-  readonly canMount: CanMount;
+  readonly mountpoint: string | null;
+  readonly canMount: CanMount | null;
   readonly encrypted: boolean;
 }
 
@@ -69,7 +80,9 @@ interface FakeSnapshot {
 }
 
 const poolOf = (dataset: string) => dataset.split("/", 1)[0] ?? dataset;
-const fullName = (snapshot: FakeSnapshot) => `${snapshot.dataset}@${snapshot.name}`;
+const fullName = (snapshot: { readonly dataset: string; readonly name: string }) => `${snapshot.dataset}@${snapshot.name}`;
+/** Whether a filesystem mounts by itself on import. */
+const mountsOnImport = (dataset: FakeDataset) => dataset.type === "filesystem" && dataset.canMount === "on" && dataset.mountpoint !== null;
 
 function failure(reason: ZfsFailureReason, message: string): ZfsOperationFailed {
   return new ZfsOperationFailed(reason, message);
@@ -103,17 +116,29 @@ export class FakeZfsPort implements ZfsPort {
     datasets = [],
   }: FakePoolSeed): string {
     const pool: FakePool = { name, guid, imported, heldElsewhere, devices, datasets: new Map() };
-    for (const seed of [{ name: "" }, ...datasets] as FakeDatasetSeed[]) {
-      const dataset = seed.name === "" ? name : `${name}/${seed.name}`;
-      pool.datasets.set(dataset, {
-        mounted: imported && (seed.canMount ?? "on") === "on",
-        mountpoint: `/${dataset}`,
-        canMount: seed.canMount ?? "on",
-        encrypted: seed.encrypted ?? false,
-      });
-    }
     this.pools.set(name, pool);
+    for (const seed of [{ name: "" }, ...datasets]) this.addDataset(name, seed);
     return guid;
+  }
+
+  /** Adds a dataset to a seeded pool, mounted when the pool is imported and it mounts by itself. `""` is the root. */
+  addDataset(poolName: string, seed: FakeDatasetSeed): void {
+    const pool = this.pools.get(poolName);
+    if (pool === undefined) throw new Error(`No seeded pool ${poolName}.`);
+    const name = seed.name === "" ? poolName : `${poolName}/${seed.name}`;
+    const type = seed.type ?? "filesystem";
+    const dataset: FakeDataset =
+      type === "volume"
+        ? { type, mounted: false, mountpoint: null, canMount: null, encrypted: seed.encrypted ?? false }
+        : {
+            type,
+            mounted: false,
+            mountpoint: seed.mountpoint === undefined ? `/${name}` : seed.mountpoint,
+            canMount: seed.canMount ?? "on",
+            encrypted: seed.encrypted ?? false,
+          };
+    dataset.mounted = pool.imported && mountsOnImport(dataset);
+    pool.datasets.set(name, dataset);
   }
 
   addSnapshot({ dataset, name, createdAtEpochSeconds, usedBytes = 0, label = null, holds = [] }: FakeSnapshotSeed): void {
@@ -168,7 +193,7 @@ export class FakeZfsPort implements ZfsPort {
     }
     pool.heldElsewhere = false;
     pool.imported = true;
-    for (const dataset of pool.datasets.values()) dataset.mounted = dataset.canMount === "on";
+    for (const dataset of pool.datasets.values()) dataset.mounted = mountsOnImport(dataset);
   }
 
   async exportPool(name: string): Promise<void> {
@@ -185,6 +210,7 @@ export class FakeZfsPort implements ZfsPort {
       .toSorted(([a], [b]) => a.localeCompare(b))
       .map(([datasetName, dataset]) => ({
         name: datasetName,
+        type: dataset.type,
         mounted: dataset.mounted,
         mountpoint: dataset.mountpoint,
         canMount: dataset.canMount,
@@ -196,6 +222,7 @@ export class FakeZfsPort implements ZfsPort {
     this.failures.check("mountDataset");
     const dataset = this.findDataset(name);
     if (dataset === undefined) throw failure("not-found", `cannot open '${name}': dataset does not exist`);
+    if (dataset.type === "volume") throw failure("unknown", `cannot mount '${name}': operation not applicable to datasets of this type`);
     if (dataset.canMount === "off") throw failure("unknown", `cannot mount '${name}': 'canmount' property is set to 'off'`);
     if (dataset.mounted) throw failure("unknown", `cannot mount '${name}': filesystem already mounted`);
     dataset.mounted = true;
@@ -226,62 +253,64 @@ export class FakeZfsPort implements ZfsPort {
       }));
   }
 
-  async createSnapshot(pool: string, name: string, { label }: { readonly label?: string } = {}): Promise<void> {
+  /** Recursive below `dataset`, all or nothing, as `zfs snapshot -r` is. */
+  async createSnapshot(dataset: string, name: string, { label }: { readonly label?: string } = {}): Promise<void> {
     this.failures.check("createSnapshot");
-    const found = this.requireImportedPool(pool);
-    if (this.snapshotsOf(pool).some((snapshot) => snapshot.name === name)) {
-      throw failure("exists", `cannot create snapshot '${pool}@${name}': dataset already exists`);
-    }
-    for (const dataset of found.datasets.keys()) this.addSnapshot({ dataset, name, label: label || null });
+    if (this.findDataset(dataset) === undefined) throw failure("not-found", `cannot open '${dataset}': dataset does not exist`);
+    const datasets = [...(this.pools.get(poolOf(dataset))?.datasets.keys() ?? [])].filter(
+      (candidate) => candidate === dataset || candidate.startsWith(`${dataset}/`),
+    );
+    const existing = datasets.find((candidate) => this.findSnapshot(candidate, name) !== undefined);
+    if (existing !== undefined) throw failure("exists", `cannot create snapshot '${existing}@${name}': dataset already exists`);
+    for (const target of datasets) this.addSnapshot({ dataset: target, name, label: label || null });
   }
 
   /**
-   * A dry run refuses a missing snapshot and a dependent clone, as `zfs destroy -n` does; it passes a held one, since
-   * only the kernel checks holds, at the real destroy. Its total is the `usedBytes` of the names that passed, as their
-   * own results count them: the fake has no blocks shared between snapshots.
+   * One `dataset@name` per target, never recursive. A dry run refuses a missing snapshot and a dependent clone, as
+   * `zfs destroy -n` does; it passes a held one, since only the kernel checks holds, at the real destroy. Its total
+   * is the `usedBytes` of the targets that passed, as their own results count them: the fake has no blocks shared
+   * between snapshots.
    */
-  async destroySnapshots(
-    pool: string,
-    names: readonly string[],
-    { dryRun }: { readonly dryRun: boolean },
-  ): Promise<DestroySnapshotsOutcome> {
+  async destroySnapshots(targets: readonly DatasetSnapshot[], { dryRun }: { readonly dryRun: boolean }): Promise<DestroySnapshotsOutcome> {
     this.failures.check("destroySnapshots");
-    const results = names.map((name) => this.destroyOne(pool, name, dryRun));
+    const results = targets.map((target) => this.destroyOne(target, dryRun));
     const passed = results.filter((result) => result.ok);
     const totalReclaimBytes = dryRun && passed.length > 0 ? passed.reduce((sum, { reclaimBytes }) => sum + reclaimBytes, 0) : null;
     return { results, totalReclaimBytes };
   }
 
-  async hold(pool: string, name: string): Promise<void> {
+  async hold(dataset: string, name: string): Promise<void> {
     this.failures.check("hold");
-    const targets = this.snapshotsNamed(pool, name);
-    if (targets.length === 0) throw failure("not-found", `cannot hold snapshot '${pool}@${name}': dataset does not exist`);
-    if (targets.some((snapshot) => snapshot.holds.has(HOLD_TAG))) {
-      throw failure("held", `cannot hold snapshot '${pool}@${name}': tag already exists on this dataset`);
-    }
-    for (const snapshot of targets) snapshot.holds.set(HOLD_TAG, new Date(this.clock() * 1000).toUTCString());
+    const snapshot = this.findSnapshot(dataset, name);
+    if (snapshot === undefined) throw failure("not-found", `cannot hold snapshot '${dataset}@${name}': dataset does not exist`);
+    if (snapshot.holds.has(HOLD_TAG))
+      throw failure("held", `cannot hold snapshot '${dataset}@${name}': tag already exists on this dataset`);
+    snapshot.holds.set(HOLD_TAG, new Date(this.clock() * 1000).toUTCString());
   }
 
-  async release(pool: string, name: string): Promise<void> {
+  async release(dataset: string, name: string): Promise<void> {
     this.failures.check("release");
-    const targets = this.snapshotsNamed(pool, name);
-    if (targets.length === 0) throw failure("not-found", `cannot release hold from snapshot '${pool}@${name}': dataset does not exist`);
-    if (!targets.some((snapshot) => snapshot.holds.has(HOLD_TAG))) {
-      throw failure("no-such-hold", `cannot release hold from snapshot '${pool}@${name}': no such tag on this dataset`);
+    const snapshot = this.findSnapshot(dataset, name);
+    if (snapshot === undefined) {
+      throw failure("not-found", `cannot release hold from snapshot '${dataset}@${name}': dataset does not exist`);
     }
-    for (const snapshot of targets) snapshot.holds.delete(HOLD_TAG);
+    if (!snapshot.holds.has(HOLD_TAG)) {
+      throw failure("no-such-hold", `cannot release hold from snapshot '${dataset}@${name}': no such tag on this dataset`);
+    }
+    snapshot.holds.delete(HOLD_TAG);
   }
 
-  async listHolds(pool: string, name: string): Promise<SnapshotHold[]> {
+  async listHolds(dataset: string, name: string): Promise<SnapshotHold[]> {
     this.failures.check("listHolds");
-    const targets = this.snapshotsNamed(pool, name);
-    if (targets.length === 0) throw failure("not-found", `cannot open '${pool}@${name}': dataset does not exist`);
-    return targets.flatMap((snapshot) => [...snapshot.holds].map(([tag, createdAt]) => ({ snapshot: fullName(snapshot), tag, createdAt })));
+    const snapshot = this.findSnapshot(dataset, name);
+    if (snapshot === undefined) throw failure("not-found", `cannot open '${dataset}@${name}': dataset does not exist`);
+    return [...snapshot.holds].map(([tag, createdAt]) => ({ snapshot: fullName(snapshot), tag, createdAt }));
   }
 
-  private destroyOne(pool: string, name: string, dryRun: boolean): DestroySnapshotResult {
-    const targets = this.snapshotsNamed(pool, name);
+  private destroyOne({ dataset, name }: DatasetSnapshot, dryRun: boolean): DestroySnapshotResult {
+    const target = this.findSnapshot(dataset, name);
     const fail = (reason: ZfsFailureReason, message: string): DestroySnapshotResult => ({
+      dataset,
       name,
       ok: false,
       message,
@@ -289,31 +318,19 @@ export class FakeZfsPort implements ZfsPort {
       candidates: [],
       reclaimBytes: 0,
     });
-    if (targets.length === 0) return fail("not-found", "could not find any snapshots to destroy; check snapshot names.");
-    const candidates = targets.map(fullName);
-    const dependents = [...this.clones].filter(([, origin]) => candidates.includes(origin));
-    const cloned = dependents[0];
-    if (cloned) {
-      const names = dependents.map(([clone]) => clone).join("\n");
+    if (target === undefined) return fail("not-found", "could not find any snapshots to destroy; check snapshot names.");
+    const origin = fullName(target);
+    const dependents = [...this.clones].filter(([, cloneOrigin]) => cloneOrigin === origin).map(([clone]) => clone);
+    if (dependents.length > 0) {
       return fail(
         "dependent-clones",
-        `cannot destroy '${cloned[1]}': snapshot has dependent clones\nuse '-R' to destroy the following datasets:\n${names}`,
+        `cannot destroy '${origin}': snapshot has dependent clones\nuse '-R' to destroy the following datasets:\n${dependents.join("\n")}`,
       );
     }
-    if (dryRun) {
-      return {
-        name,
-        ok: true,
-        message: null,
-        reason: null,
-        candidates,
-        reclaimBytes: targets.reduce((sum, { usedBytes }) => sum + usedBytes, 0),
-      };
-    }
-    const held = targets.find((snapshot) => snapshot.holds.size > 0);
-    if (held) return fail("busy", `cannot destroy snapshot ${fullName(held)}: dataset is busy`);
-    for (const target of targets) this.snapshots.splice(this.snapshots.indexOf(target), 1);
-    return { name, ok: true, message: null, reason: null, candidates: [], reclaimBytes: 0 };
+    if (dryRun) return { dataset, name, ok: true, message: null, reason: null, candidates: [origin], reclaimBytes: target.usedBytes };
+    if (target.holds.size > 0) return fail("busy", `cannot destroy snapshot ${origin}: dataset is busy`);
+    this.snapshots.splice(this.snapshots.indexOf(target), 1);
+    return { dataset, name, ok: true, message: null, reason: null, candidates: [], reclaimBytes: 0 };
   }
 
   private requireImportedPool(name: string): FakePool {
@@ -331,7 +348,9 @@ export class FakeZfsPort implements ZfsPort {
     return this.snapshots.filter((snapshot) => poolOf(snapshot.dataset) === pool);
   }
 
-  private snapshotsNamed(pool: string, name: string): FakeSnapshot[] {
-    return this.snapshotsOf(pool).filter((snapshot) => snapshot.name === name);
+  /** The snapshot `dataset@name` of an imported pool. */
+  private findSnapshot(dataset: string, name: string): FakeSnapshot | undefined {
+    if (!this.pools.get(poolOf(dataset))?.imported) return undefined;
+    return this.snapshots.find((snapshot) => snapshot.dataset === dataset && snapshot.name === name);
   }
 }

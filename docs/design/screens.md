@@ -26,7 +26,7 @@ Disks ──► Add disk (dialog) ──► Disk
 Disk: Overview │ Sync jobs │ Snapshots │ Files │ Settings   (link tabs)
   Overview ──► Run (queue, recent runs)
   Sync jobs ──► Job, Create sync job
-  Snapshots ──► Files in that snapshot (Browse)
+  Snapshots ──► Files in that snapshot, in the same scope (Browse)
   Files ──► Run (while a run is in progress)
 Sync jobs ──► Job ──► Edit sync job, Run
           └─► Create sync job
@@ -184,50 +184,93 @@ shows the disk's label, its state badge, and its model and pool.
 ### Disk › Snapshots
 
 [snapshots spec](../snapshots/spec.md), [snapshots 0001](../snapshots/decisions/0001-engine-creation-and-naming.md)
-to [0004](../snapshots/decisions/0004-scope-versions-and-failures.md),
-[browse 0005](../browse/decisions/0005-encrypted-disks-and-snapshot-view.md).
+to [0005](../snapshots/decisions/0005-snapshots-per-dataset.md),
+[browse 0006](../browse/decisions/0006-dataset-scope.md); mock:
+[per-dataset-snapshots.html](per-dataset-snapshots.html).
 
-- **Purpose:** the disk's snapshots, and how many are kept.
-- **Shows:** a table with a select column, Snapshot (label above the mono name), Kind (Automatic,
-  Manual, Other), Created, Used, Referenced and Status (Protected, Being viewed, or "Another tag,
-  can't release").
+`/disks/:diskId/snapshots?dataset=<full dataset name>`; without `dataset` it is the whole disk.
+
+- **Purpose:** the disk's snapshots, for the whole disk or one dataset, and how many each dataset
+  keeps.
+- **Shows:**
+  - a toolbar above the card with the **Scope** `SelectMenu`: **Whole disk** first ("Every dataset,
+    snapshots grouped by name"), then every filesystem and volume of the pool in `zfs list` order.
+    Each option's label is the dataset's path below the pool (the pool's name for the root dataset),
+    and its second line is the snapshot count, the retention ("Own retention", "Retention from
+    `backups`", "Disk retention") and the jobs it is the target of, or "Volume" for a volume. While the
+    disk is asleep the picker is disabled, with "Wake the disk to choose a dataset";
+  - the **Snapshots** card. Its subtitle says the retention of the scope: "Disk retention: 7 days,
+    4 weeks, 6 months · 2 datasets have their own" for the whole disk; "Keeps 7 days, 4 weeks,
+    6 months, 2 years · own retention" or "… · from `backups`" or "… · disk retention" for a dataset;
+  - a table with a select column, Snapshot (label above the mono name), Kind (Automatic, Manual,
+    Other), **Datasets** (whole disk only: how many datasets hold the name, with a `Tooltip` listing
+    them), Created, Used, Referenced and Status (Protected, **Partly protected** (whole disk only,
+    "Protected on 2 of 4 datasets"), Being viewed, or "Another tag, can't release").
   - **Used** is shown as ZFS reports it, with a hint that it changes when neighbouring snapshots are
     removed. The removal dialog shows the real space freed, from the dry run.
-  - Only unprotected NotLost snapshots that aren't being viewed can be selected. Other snapshots
-    (not made by NotLost) only offer Browse.
-- **Actions:**
-  - **Take snapshot:** a dialog with an optional label; it needs the disk awake.
-  - **Remove selected:** a dialog with the dry-run list and the space freed, confirmed with
-    "Remove snapshots".
-  - **Protect selected**, and **Protect** and **Unprotect** per row (Unprotect asks first).
-  - **Edit retention:** days, weeks and months. It is stored by NotLost, so it can be edited while
-    the disk is asleep. Lowering a count lists the snapshots the next prune would remove and the
-    space, and makes Save a danger button; while the disk is asleep the dialog says that list can't
-    be shown.
-  - **Browse:** opens Disk › Files in that snapshot.
-- **States:** default; asleep (Wake disk to list them); no snapshots; take snapshot failed, removal
-  failed and protect failed (ZFS's message on the row or in an alert, with Try again); loading;
-  error.
+  - Any snapshot that isn't held and isn't being viewed can be selected, Other ones included. In the
+    whole disk a name is selectable only when none of its datasets holds it or views it.
+- **Actions:** each acts on the scope: every dataset holding the name in the whole disk, the one
+  dataset otherwise. The dialogs say which, as "on 4 datasets" or "on `backups`".
+  - **Take snapshot:** a dialog with a **Dataset** `SelectMenu` and an optional label; it needs the
+    disk awake. In a dataset scope the dataset is filled in; in the whole disk it starts empty and
+    is required. The field's hint says the snapshot also covers the datasets below it, by count. The
+    whole disk has no snapshot of its own; picking the root dataset covers the pool.
+  - **Remove selected:** a danger dialog with the dry-run list, one row per `dataset@name`, and the
+    space freed, confirmed with "Remove snapshots". When the selection holds Other snapshots, the
+    dialog lists them under "Not made by NotLost" with a warning that another tool, such as sanoid,
+    may rely on them, and "Remove snapshots" stays disabled until the **"Remove snapshots NotLost
+    didn't make"** tick is set.
+  - **Protect selected**, and **Protect** and **Unprotect** per row (Unprotect asks first). For an
+    Other snapshot both ask first: "Protect `autosnap_…`?" says NotLost didn't make it and that the
+    hold also stops the tool that made it from removing it, until it is unprotected.
+  - **Edit retention:** in the whole disk, the disk's policy; in a dataset scope, that dataset's.
+    Four counts: days, weeks, months and years. A dataset's dialog has a `RadioGroup`: **Use the
+    parent's** (naming where it comes from and its counts, read-only) or **Its own** (the four
+    inputs, starting from the inherited counts). The root dataset's dialog is the disk's. The disk's
+    policy is stored by NotLost, so it can be edited while the disk is asleep; a dataset's needs the
+    disk awake. Lowering any count, or going back to a parent's with lower counts, lists the
+    `dataset@name` the next prune would remove in this dataset and the datasets inheriting from it,
+    with the space, and makes Save a danger button; while the disk is asleep the dialog says that
+    list can't be shown.
+  - **Browse:** opens Disk › Files in that snapshot, in the same scope: the whole disk for a
+    whole-disk row, that dataset for a dataset row. Volumes have no Browse.
+- **States:** default (whole disk); dataset scope; dataset scope of a volume (no Browse); asleep
+  (Wake disk to list them; Edit retention still edits the disk's); no snapshots ("No snapshots of
+  `backups` yet", with Take snapshot); dataset no longer on the pool (an alert with **Show the whole
+  disk**); take snapshot failed, removal failed and protect failed (ZFS's message per
+  `dataset@name` on the row or in an alert, with Try again); loading; error.
 - **Leads to:** Disk › Files.
 
 ### Disk › Files
 
 [browse spec](../browse/spec.md), [browse 0001](../browse/decisions/0001-reading-files-through-the-helper.md)
-to [0005](../browse/decisions/0005-encrypted-disks-and-snapshot-view.md).
+to [0006](../browse/decisions/0006-dataset-scope.md).
 
-- **Purpose:** browse the pool live or inside one snapshot, and download single files.
+`/disks/:diskId/files?dataset=&snapshot=&path=`; without `dataset` it is the whole disk.
+
+- **Purpose:** browse the whole disk or one dataset, live or inside one snapshot, and download
+  single files.
 - **Shows:**
-  - a toolbar with the **View** menu (Live, or one snapshot by date, label and name) and breadcrumbs
-    of the path from the pool's root;
-  - in a snapshot, a "Snapshot view" strip with **Back to live**;
+  - a toolbar with the **Scope** `SelectMenu` (Whole disk, then the mounted filesystems by their
+    path below the pool, each with its snapshot count), the **View** menu (Live, or one snapshot by
+    date, label and name: every name on the pool for the whole disk, the dataset's own for a
+    dataset) and breadcrumbs of the path from the scope's root (the pool's name, or the dataset's);
+  - in a snapshot, a "Snapshot view" strip naming `dataset@name` in a dataset scope, or the name in
+    the whole disk, with **Back to live**;
   - the browse session alert: until when it keeps the disk awake, with **End browsing**;
   - a table of Name, Type, Size and Modified, with a Download button per file, in pages. Datasets
-    show as folders. Symbolic links show their target, special files and unreadable entries show a
-    badge, and names that aren't UTF-8 are shown escaped. None of these can be downloaded; the
-    disabled button says why.
-- **Actions:** open a folder; switch view; Download a file; End browsing.
-- **States:** live view; snapshot view; snapshot view where a dataset doesn't have that snapshot
-  ("Not in this snapshot"); snapshots can't be opened because the dataset's `snapdir` is disabled
+    show as folders with a Dataset badge, and in the whole disk a **Browse dataset** button.
+    Symbolic links show their target, special files and unreadable entries show a badge, and names
+    that aren't UTF-8 are shown escaped. None of these can be downloaded; the disabled button says
+    why.
+- **Actions:** switch scope (opens its root, live); open a folder; Browse dataset; switch view;
+  Download a file; End browsing.
+- **States:** whole disk, live; whole disk, snapshot view; dataset scope, live; dataset scope,
+  snapshot view; a dataset that doesn't have that snapshot ("Not in this snapshot", an
+  `EmptyState` listing the datasets below it that do, each a button that opens it at its path,
+  or "No dataset below it has this snapshot either"); dataset no longer mounted (an alert with
+  **Show the whole disk**); snapshots can't be opened because the dataset's `snapdir` is disabled
   (the host's error, and Back to live); asleep (Wake disk to browse); waking; run in progress (a
   notice that files may change while the run copies, with View run); session ended (the disk then
   sleeps as its sleep setting says); over the listing limit (the first entries, unsorted); empty
@@ -241,7 +284,9 @@ to [0005](../browse/decisions/0005-encrypted-disks-and-snapshot-view.md).
 
 - **Purpose:** the disk's label and its sleep setting.
 - **Shows:** Label; **Sleep when the queue is empty** (`Switch`); read-only identity (fingerprint,
-  port, pool, GUID); retention, linking to Disk › Snapshots.
+  port, pool, GUID); **Retention**, read-only: the disk's policy ("7 days, 4 weeks, 6 months,
+  0 years") and how many datasets have their own, with **Edit in Snapshots** linking to Disk ›
+  Snapshots ([snapshots 0005](../snapshots/decisions/0005-snapshots-per-dataset.md)).
 - **Actions:** Save changes.
 - **States:** default; label missing; saving; saved; loading; error.
 
@@ -325,7 +370,8 @@ v1 has no way to remove a disk: the devices docs don't define one.
 - **Purpose:** one run: its steps, live progress, its outcome and its log.
 - **Shows:**
   - a summary (job, disk, trigger, queued, started, ended, duration, files copied, data copied,
-    files deleted, snapshot);
+    files deleted, snapshot). The snapshot is `dataset@name`, with "and the datasets below it", and
+    links to Disk › Snapshots in that dataset's scope;
   - the steps as a `Timeline`, oldest first: Queued, Waking disk, Mounting share, Copying,
     Snapshot, Pruning;
   - **while running:** an indeterminate progress bar with files and data copied so far, files
@@ -354,7 +400,8 @@ v1 has no way to remove a disk: the devices docs don't define one.
 - **Purpose:** the append-only record of destructive actions.
 - **Shows:** a table of When (UTC), Who (always the admin account), What, Disk, Result and Detail; a
   disk filter; Previous and Next pages. The entries are snapshot removals, prunes, protects and
-  unprotects, Import anyway, Delete sync job, and the files a mirror run deleted.
+  unprotects, Import anyway, Delete sync job, and the files a mirror run deleted. A snapshot entry's
+  Detail names each `dataset@name` and its result, and marks Other snapshots "not made by NotLost".
 - **States:** default; empty; loading; error.
 
 ## Questions this map answers
@@ -367,3 +414,5 @@ These were left to the screen design by the domain READMEs:
 - **What each snapshot shows, and how Used is shown:** see [Disk › Snapshots](#disk--snapshots).
 - **What the file browser looks like, and how to switch between live and a snapshot:** the View menu
   on [Disk › Files](#disk--files), and Browse on Disk › Snapshots.
+- **How the whole disk and one dataset are told apart:** the Scope picker on
+  [Disk › Snapshots](#disk--snapshots) and [Disk › Files](#disk--files), kept in the address.

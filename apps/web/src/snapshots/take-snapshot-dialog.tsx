@@ -1,29 +1,58 @@
-import { Alert, Button, Dialog, Input } from "@notlost/design-system";
+import type { DatasetSummary } from "@notlost/contracts";
+import { Alert, Button, Dialog, Input, SelectMenu } from "@notlost/design-system";
 import { useState } from "react";
 import { errorMessage } from "../disks/index.ts";
+import { datasetCount, datasetPath, listOfNames } from "./snapshot-labels.ts";
 import { useTakeSnapshot } from "./snapshot-queries.ts";
 
 export const LABEL_MAX = 200;
 
+const DATASET_MISSING = "Choose a dataset.";
+
 export interface TakeSnapshotDialogProps {
   diskId: string;
-  diskLabel: string;
+  /** The pool's datasets, parents first; undefined while they load. */
+  datasets: readonly DatasetSummary[] | undefined;
+  /** The scope's dataset, filled in; null in the whole disk, where the field starts empty. */
+  dataset: string | null;
   onClose: () => void;
 }
 
-/** Take snapshot: a snapshot of the whole pool now, with an optional label. It needs the disk awake. */
-export function TakeSnapshotDialog({ diskId, diskLabel, onClose }: TakeSnapshotDialogProps) {
+/** What a snapshot of `chosen` covers besides it, as the Dataset field's hint says it (snapshots 0005). */
+function coverageHint(datasets: readonly DatasetSummary[], chosen: string | null): string | undefined {
+  const root = datasets.find((dataset) => dataset.path === "");
+  if (chosen === null) {
+    return root === undefined ? undefined : `The pool itself, ${root.name}, covers all ${datasetCount(datasets.length)}.`;
+  }
+  if (chosen === root?.name) return `Covers all ${datasetCount(datasets.length)}.`;
+  const below = datasets.filter((dataset) => dataset.name.startsWith(`${chosen}/`)).map((dataset) => datasetPath(dataset.name));
+  if (below.length === 0) return "It has no datasets below it.";
+  return `Also covers ${datasetCount(below.length)} below it: ${listOfNames(below)}.`;
+}
+
+/**
+ * Take snapshot: a snapshot of one dataset, recursive over the datasets below it, with an optional label. The whole
+ * disk has none of its own: picking the root dataset covers the pool. It needs the disk awake.
+ */
+export function TakeSnapshotDialog({ diskId, datasets, dataset: scope, onClose }: TakeSnapshotDialogProps) {
+  const [dataset, setDataset] = useState<string | null>(scope);
   const [label, setLabel] = useState("");
+  const [showErrors, setShowErrors] = useState(false);
   const take = useTakeSnapshot(diskId);
+  const datasetError = showErrors && dataset === null ? DATASET_MISSING : undefined;
+  const hint = datasets === undefined ? undefined : coverageHint(datasets, dataset);
+
   const submit = () => {
+    setShowErrors(true);
+    if (dataset === null) return;
     const trimmed = label.trim();
-    take.mutate(trimmed === "" ? {} : { label: trimmed }, { onSuccess: onClose });
+    take.mutate({ dataset, ...(trimmed === "" ? {} : { label: trimmed }) }, { onSuccess: onClose });
   };
 
   return (
     <Dialog
       title="Take snapshot"
-      description={`A snapshot of every dataset on ${diskLabel}, as it is now. Retention never removes it.`}
+      description="A snapshot of one dataset and the datasets below it, as they are now. Retention never removes it."
       onClose={onClose}
       actions={
         <>
@@ -45,9 +74,23 @@ export function TakeSnapshotDialog({ diskId, diskLabel, onClose }: TakeSnapshotD
           submit();
         }}
       >
+        <SelectMenu
+          label="Dataset"
+          required
+          placeholder={datasets === undefined ? "Loading datasets…" : "Choose a dataset"}
+          options={(datasets ?? []).map((item) => ({ value: item.name, label: datasetPath(item.name) }))}
+          value={dataset ?? ""}
+          onChange={(value) => {
+            setDataset(value);
+            take.reset();
+          }}
+          {...(hint === undefined ? {} : { hint })}
+          {...(datasetError === undefined ? {} : { error: datasetError })}
+        />
         <Input
           label="Label"
           hint="Optional. It shows above the snapshot's name."
+          placeholder="For example, Before photo reorg"
           value={label}
           maxLength={LABEL_MAX}
           onChange={(event) => setLabel(event.target.value)}
