@@ -3,17 +3,21 @@ import { appendFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { RsyncHarness } from "../../src/contract/rsync.contract.ts";
+import type { SmartHarness } from "../../src/contract/smart.contract.ts";
 import type { SmbHarness } from "../../src/contract/smb.contract.ts";
 import type { UsbHarness } from "../../src/contract/usb.contract.ts";
 import type { ZfsHarness } from "../../src/contract/zfs.contract.ts";
 import { FakeRsyncPort } from "../../src/fakes/rsync.ts";
+import { FakeSmartPort } from "../../src/fakes/smart.ts";
 import { FakeSmbPort } from "../../src/fakes/smb.ts";
 import { FakeUsbPort } from "../../src/fakes/usb.ts";
 import { FakeZfsPort } from "../../src/fakes/zfs.ts";
 import { RealRsyncPort } from "../../src/real/rsync.ts";
+import { RealSmartPort } from "../../src/real/smart.ts";
 import { RealSmbPort } from "../../src/real/smb.ts";
 import { RealUsbPort } from "../../src/real/usb.ts";
-import { createCommandRunner } from "../../src/real/runner.ts";
+import { createCommandRunner, type CommandResult } from "../../src/real/runner.ts";
+import { readFixture } from "./fixture.ts";
 import { RecordingRunner } from "./recordingRunner.ts";
 
 export const hasRsync = spawnSync("rsync", ["--version"], { stdio: "ignore" }).status === 0;
@@ -54,6 +58,36 @@ export async function sysfsUsbHarness(): Promise<UsbHarness & { readonly sysfsRo
       }
     },
     cleanup: () => rm(sysfsRoot, { recursive: true, force: true }),
+  };
+}
+
+export async function fakeSmartHarness(): Promise<SmartHarness> {
+  const port = new FakeSmartPort();
+  return {
+    port,
+    addHealthyDisk: (blockDevice) => Promise.resolve(port.setReport(blockDevice)),
+    addDiskWithoutPassThrough: (blockDevice) =>
+      Promise.resolve(port.setReading(blockDevice, { kind: "unavailable", reason: "This USB adapter doesn't pass SMART data through." })),
+    cleanup: () => Promise.resolve(),
+  };
+}
+
+const smartctlReply = (name: string, exitCode: number) => ({ exitCode, stdout: readFixture(`smartctl/${name}`) });
+
+/** The real adapter on a runner that answers each smartctl run from the recorded fixtures of the disk it names. */
+export async function recordedSmartHarness(): Promise<SmartHarness> {
+  const disks = new Map<string, (argv: readonly string[]) => Partial<CommandResult>>();
+  const runner = new RecordingRunner().replyAlways((argv) => disks.get(argv.at(-1) ?? "")?.(argv) ?? { exitCode: 2 });
+  return {
+    port: new RealSmartPort({ runner }),
+    addHealthyDisk: (blockDevice) => Promise.resolve(void disks.set(`/dev/${blockDevice}`, () => smartctlReply("sat-healthy.txt", 0))),
+    addDiskWithoutPassThrough: (blockDevice) =>
+      Promise.resolve(
+        void disks.set(`/dev/${blockDevice}`, (argv) =>
+          argv.includes("sat") ? smartctlReply("sat-no-pass-through.txt", 2) : smartctlReply("auto-unknown-bridge.txt", 1),
+        ),
+      ),
+    cleanup: () => Promise.resolve(),
   };
 }
 

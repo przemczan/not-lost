@@ -93,6 +93,10 @@ em dash.
   - under it, the disks as one column of cards: each with its state badge, pool space
     (`QuotaMeter`, or an em dash when the pool was never read), queue, last run and next run, from
     the same sources as the Disks table. It shows what the server last saw and never wakes a disk.
+    Beside the state badge, a **Health** icon toned by the disk's last SMART read (Healthy, Check
+    soon, Replace soon, Unknown, or a shield for Not read yet), with "Health: Healthy, read 2 h ago"
+    as its tooltip; it opens the [health dialog](#disk-health-dialog). The card's list has a Health
+    row with the same status as a badge.
 - **Actions:** Add disk; Mark seen on each notice, and Run again on a failed or skipped one whose
   job still exists; open a run, a job or a disk. Run again starts the job with the run's own Dry
   run choice and without Keep awake; when the job is already queued or running, the notice offers
@@ -158,8 +162,14 @@ shows the disk's label, its state badge, and its model and pool.
     or a wake by hand, each with until when;
   - **Queue:** the run in progress and the queued runs, in order;
   - **Recent runs,** with the New badge of a notice;
-  - **Space** (`QuotaMeter`) and **Details:** pool, GUID, fingerprint (vendor:product:serial), USB
-    port, sleep setting, retention, last woken and next run.
+  - **Space & health:** the pool's space (`QuotaMeter`), then the disk's health: its status icon
+    and label, when it was read, the server's reasons when it isn't Healthy, and in short its
+    temperature, how long it has been powered on and its bad sectors (reallocated, pending and
+    uncorrectable together; life used for an NVMe disk). **Show SMART details** opens the
+    [health dialog](#disk-health-dialog). Like the space, it shows the last read while the disk
+    sleeps, and says so; never read, it says the health is read when the disk next wakes;
+  - **Details:** pool, GUID, fingerprint (vendor:product:serial), USB port, sleep setting,
+    retention, last woken and next run.
 - **Actions:**
   - **Wake disk** keeps the disk awake like a browse session (see
     [devices 0004](../devices/decisions/0004-operation-queue-and-leases.md)).
@@ -173,6 +183,23 @@ shows the disk's label, its state badge, and its model and pool.
   disk stays awake); not found (unplugged); which disk (two disks with no serial: pick one by port);
   locked (encrypted, which v1 doesn't unlock); loading; error.
 - **Leads to:** Run, Disk › Files (the browse session).
+
+#### Disk health dialog
+
+[Devices 0005](../devices/decisions/0005-disk-health.md) (SMART health). "Disk health (SMART)", opened from the
+Overview card's Health icon and the disk page's Show SMART details.
+
+- **Shows:** the status as a large toned icon with its label (Healthy, Check soon, Replace soon,
+  Unknown) and a sentence on what it means and what to do; "Read 2 h ago", with a note while the
+  disk is asleep that the values are from its last read; the server's reasons in an alert when the
+  status is Check soon or Replace soon; the key facts the report has, each with a one-line plain
+  explanation and toned when out of the normal (temperature, powered on for, power cycles,
+  reallocated, pending and uncorrectable sectors, connection errors, last self-test, and for NVMe
+  life used, spare left and media errors); **All SMART attributes** folded away (ID, Attribute,
+  Value, Worst, Threshold, Raw; an attribute failing now or before is marked, and pre-fail ones
+  are noted); then the model, serial and firmware.
+- **States:** Unknown says why the read gave no SMART data; Not read yet says so. Both say the
+  health is read when the disk next wakes.
 
 ### Disk › Sync jobs
 

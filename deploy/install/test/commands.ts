@@ -40,7 +40,7 @@ export interface Harness {
   readonly root: string;
 }
 
-/** A DESTDIR install with fake host tools (FAKE_NO_ZFS, FAKE_NO_RSYNC, FAKE_NO_CIFS, FAKE_NO_HDPARM turn one off) and a /dev/zfs. */
+/** A DESTDIR install with fake host tools (FAKE_NO_ZFS, FAKE_NO_RSYNC, FAKE_NO_CIFS, FAKE_NO_HDPARM, FAKE_NO_SMARTCTL turn one off) and a /dev/zfs. */
 export function installedHost(): Harness {
   const root = temporaryDirectory();
   const installed = install(makeBundle("0.1.0"), root);
@@ -51,7 +51,8 @@ export function installedHost(): Harness {
 check_rsync() { if [[ -n "\${FAKE_NO_RSYNC:-}" ]]; then echo "missing rsync not installed"; return 1; fi; echo "ok rsync version 3.2.7"; }
 check_mount_cifs() { if [[ -n "\${FAKE_NO_CIFS:-}" ]]; then echo "missing mount.cifs not installed"; return 1; fi; echo "ok mount.cifs /sbin/mount.cifs"; }
 check_hdparm() { if [[ -n "\${FAKE_NO_HDPARM:-}" ]]; then echo "missing hdparm not installed"; return 1; fi; echo "ok hdparm /usr/sbin/hdparm"; }
-check_host_tools() { local status=0; check_zfs || status=1; check_rsync || status=1; check_mount_cifs || status=1; check_hdparm || status=1; return "$status"; }
+check_smartctl() { if [[ -n "\${FAKE_NO_SMARTCTL:-}" ]]; then echo "missing smartctl not installed"; return 1; fi; echo "ok smartctl /usr/sbin/smartctl"; }
+check_host_tools() { local status=0; check_zfs || status=1; check_rsync || status=1; check_mount_cifs || status=1; check_hdparm || status=1; check_smartctl || status=1; return "$status"; }
 `,
   );
   mkdirSync(join(root, "dev"));

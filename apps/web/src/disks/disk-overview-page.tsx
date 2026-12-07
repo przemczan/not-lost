@@ -17,6 +17,7 @@ import { RetentionLink } from "../snapshots/index.ts";
 import { DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
 import { leaseLabels, leaseUntil, sleepStepLabels, sleepSteps, wakeStepLabels, wakeSteps } from "./disk-labels.ts";
+import { DiskHealthSection } from "./disk-health.tsx";
 import { diskUrl } from "./disk-queries.ts";
 import { useDisk } from "./disk-layout.tsx";
 import { DiskStateBadge } from "./disk-state-badge.tsx";
@@ -289,20 +290,25 @@ function PowerCard({ disk, wake }: { readonly disk: DiskDetail; readonly wake: W
   );
 }
 
-function SpaceCard({ disk }: { readonly disk: DiskDetail }) {
+function SpaceAndHealthCard({ disk }: { readonly disk: DiskDetail }) {
   const space = disk.state.space;
   return (
-    <Card title="Space">
-      {space === null || space.sizeBytes <= 0 ? (
-        <p className="m-0 type-body text-fg-3">
-          {space === null ? "Not read yet: the pool has not been seen." : `${formatSize(space.allocatedBytes)} used`}
-        </p>
-      ) : (
-        <div className="flex flex-col gap-2">
-          <QuotaMeter label="Space" usedBytes={space.allocatedBytes} limitBytes={space.sizeBytes} />
-          <p className="m-0 type-caption text-fg-3">Seen {formatTime(space.at)}</p>
+    <Card title="Space & health">
+      <div className="flex flex-col gap-4">
+        {space === null || space.sizeBytes <= 0 ? (
+          <p className="m-0 type-body text-fg-3">
+            {space === null ? "Not read yet: the pool has not been seen." : `${formatSize(space.allocatedBytes)} used`}
+          </p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <QuotaMeter label="Space" usedBytes={space.allocatedBytes} limitBytes={space.sizeBytes} />
+            <p className="m-0 type-caption text-fg-3">Seen {formatTime(space.at)}</p>
+          </div>
+        )}
+        <div className="border-t border-solid border-border-subtle pt-4">
+          <DiskHealthSection health={disk.state.health} diskLabel={disk.label} asleep={disk.state.power === "asleep"} />
         </div>
-      )}
+      </div>
     </Card>
   );
 }
@@ -328,7 +334,7 @@ function DetailsCard({ disk }: { readonly disk: DiskDetail }) {
   );
 }
 
-/** `/disks/:diskId`: the disk's power, what keeps it awake, its queue, space and identity. */
+/** `/disks/:diskId`: the disk's power, what keeps it awake, its queue, space, health and identity. */
 export function DiskOverviewPage() {
   const disk = useDisk();
   const wake = useDiskWrite(() => ({ url: diskUrl(disk.id, "/wake") }));
@@ -338,7 +344,7 @@ export function DiskOverviewPage() {
       <div className="grid gap-4 md:grid-cols-2">
         <PowerCard disk={disk} wake={wake} />
         <DiskQueueCard diskId={disk.id} />
-        <SpaceCard disk={disk} />
+        <SpaceAndHealthCard disk={disk} />
         <DiskRecentRuns diskId={disk.id} />
         <DetailsCard disk={disk} />
       </div>

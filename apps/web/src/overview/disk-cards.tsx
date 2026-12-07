@@ -1,7 +1,7 @@
 import type { DiskQueue, DiskSummary } from "@notlost/contracts";
 import { Card, DescriptionList } from "@notlost/design-system";
 import { Link } from "react-router";
-import { DiskSpace, DiskStateBadge } from "../disks/index.ts";
+import { DiskHealthBadge, DiskHealthIcon, DiskSpace, DiskStateBadge } from "../disks/index.ts";
 import { DiskLastRunCell, DiskNextRunCell, diskPath, DiskQueueSummary } from "../sync/index.ts";
 import type { OverviewDiskQueue } from "./disk-queues.ts";
 
@@ -15,12 +15,18 @@ function DiskCard({ disk, queue }: { readonly disk: DiskSummary; readonly queue:
           {disk.label}
         </Link>
       }
-      actions={<DiskStateBadge state={disk.state} />}
+      actions={
+        <span className="inline-flex items-center gap-1">
+          <DiskStateBadge state={disk.state} />
+          <DiskHealthIcon health={disk.state.health} diskLabel={disk.label} asleep={disk.state.power === "asleep"} />
+        </span>
+      }
     >
       <DescriptionList
         labelWidth={88}
         items={[
           { label: "Space", value: <DiskSpace disk={disk} /> },
+          { label: "Health", value: <DiskHealthBadge health={disk.state.health} /> },
           { label: "Queue", value: <DiskQueueSummary queue={queue ?? EMPTY_QUEUE} /> },
           { label: "Last run", value: <DiskLastRunCell diskId={disk.id} /> },
           { label: "Next run", value: <DiskNextRunCell diskId={disk.id} /> },
@@ -37,7 +43,7 @@ export interface DiskCardsProps {
 }
 
 /**
- * A card per disk with its state, pool space, queue, last and next run: the sources of the Disks table, so the two
+ * A card per disk with its state, health, pool space, queue, last and next run: the sources of the Disks table, so the two
  * screens agree. It reads only what the server last saw, so it never wakes a disk.
  */
 export function DiskCards({ disks, queues }: DiskCardsProps) {

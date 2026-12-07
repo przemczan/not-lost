@@ -9,7 +9,8 @@ import {
   type PowerState,
   diskProblemCodeSchema,
 } from "@notlost/contracts";
-import type { DiskRow } from "@notlost/core";
+import type { DiskRow, StoredHealth } from "@notlost/core";
+import { deriveHealth } from "./health.ts";
 import type { LeaseBook } from "./leases.ts";
 import type { PresenceSnapshot } from "./presence.ts";
 import { findDisk, type FindResult } from "./recognition.ts";
@@ -20,6 +21,8 @@ export interface StateInputs {
   readonly helperAvailable: boolean;
   readonly progress: DiskProgress | null;
   readonly leases: LeaseBook;
+  /** The disk's last SMART read; null until it is first read. */
+  readonly health: StoredHealth | null;
 }
 
 export function findInSnapshot(disk: DiskRow, snapshot: PresenceSnapshot | null): FindResult {
@@ -59,7 +62,7 @@ function spaceOf(disk: DiskRow): DiskState["space"] {
 }
 
 export function deriveState(inputs: StateInputs, at: Date): DiskState {
-  const { disk, snapshot, helperAvailable, progress, leases } = inputs;
+  const { disk, snapshot, helperAvailable, progress, leases, health } = inputs;
   const found = findInSnapshot(disk, snapshot);
   const { power: powerState, poolImported } = power(inputs, found);
   const now = at.toISOString();
@@ -81,6 +84,7 @@ export function deriveState(inputs: StateInputs, at: Date): DiskState {
     leases: leases.list(disk.id),
     candidates,
     space: spaceOf(disk),
+    health: health === null ? null : deriveHealth(health),
   };
 }
 

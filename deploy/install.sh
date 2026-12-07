@@ -198,10 +198,10 @@ read_bundle_file() {
 
 install_packages() {
   local node_version="$1"
-  step "Installing rsync, cifs-utils, hdparm, openssl, curl and ca-certificates"
+  step "Installing rsync, cifs-utils, hdparm, smartmontools, openssl, curl and ca-certificates"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
-  apt-get install -y -q --no-install-recommends rsync cifs-utils hdparm openssl ca-certificates curl
+  apt-get install -y -q --no-install-recommends rsync cifs-utils hdparm smartmontools openssl ca-certificates curl
   if check_node "$node_version"; then
     step "Using $NODE $node_version"
     return

@@ -112,6 +112,21 @@ export const datasetRetention = sqliteTable(
 );
 
 /**
+ * A disk's last SMART read (devices 0005), one row per disk, kept while the disk sleeps. `report` is the contracts'
+ * `SmartReport` as JSON, null when the read gave no SMART data; `unavailable_reason` then says why. The status and its
+ * reasons are not stored: the server derives them from the report on every read, so the rule lives in one place and a
+ * changed threshold applies to reports already saved.
+ */
+export const diskHealth = sqliteTable("disk_health", {
+  diskId: text("disk_id")
+    .primaryKey()
+    .references(() => disks.id, { onDelete: "cascade" }),
+  report: text("report", { mode: "json" }).$type<unknown>(),
+  unavailableReason: text("unavailable_reason"),
+  readAt: text("read_at").notNull(),
+});
+
+/**
  * An SMB share. `address` is the UNC path `//server/share`. The password is stored as a secret blob bound to
  * `id`, `address` and `username` (see docs/platform/helper-spec.md), so changing either needs the password again.
  */

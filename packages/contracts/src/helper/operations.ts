@@ -12,6 +12,7 @@ import {
   snapshotNameSchema,
   uuidSchema,
 } from "./names.ts";
+import { smartReadingSchema } from "../smart.ts";
 import { rsyncRunResultSchema, rsyncRunSummarySchema } from "./rsync.ts";
 
 export const HELPER_PROTOCOL_VERSION = 1;
@@ -148,6 +149,8 @@ export const helperOperations = {
   "usb.unbind": operation("unary", true, busId, nothing),
   /** Takes a bus ID, never a device path: the helper finds the device's own block devices itself (helper spec, usb.spinDown). */
   "usb.spinDown": operation("unary", true, busId, nothing),
+  /** Takes a bus ID like usb.spinDown; reads only, so it never wakes or changes the disk (helper spec, disk.readHealth). */
+  "disk.readHealth": operation("unary", false, busId, smartReadingSchema),
 
   "zpool.listImportable": operation("unary", false, noArguments, z.strictObject({ pools: z.array(importablePoolSchema) })),
   "zpool.listImported": operation("unary", false, noArguments, z.strictObject({ pools: z.array(importedPoolSchema) })),

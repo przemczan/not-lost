@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
 import { formatTime } from "../ui/index.ts";
-import { installEventSource, makeDisk, MockEventSource } from "./test-helpers.ts";
+import { failingHealth, installEventSource, makeDisk, MockEventSource, unknownHealth } from "./test-helpers.ts";
 
 const base = {
   "GET /api/session": signedIn,
@@ -45,6 +45,50 @@ describe("Disk › Overview", () => {
     expect(screen.getByRole("progressbar", { name: "Space" })).toBeTruthy();
     expect(screen.getByText("What keeps it awake")).toBeTruthy();
     expect((await screen.findByRole("link", { name: "7 days, 4 weeks, 6 months" })).getAttribute("href")).toBe("/disks/d1/snapshots");
+  });
+
+  it("shows the disk's health in the Space & health card, with its key facts and the SMART details", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime("2026-12-07T10:00:00.000Z");
+    mockApi(serve(makeDisk({ state: { ...awake, health: failingHealth() } })));
+    renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Space & health" }));
+    const health = within(card.getByRole("region", { name: "Health" }));
+    expect(health.getByText("Health: Replace soon")).toBeTruthy();
+    expect(health.getByText("Read 2 h ago")).toBeTruthy();
+    expect(health.queryByText(/asleep/)).toBeNull();
+    expect(health.getByText("8 sectors are waiting to be moved out of use.")).toBeTruthy();
+    expect(health.getByText("Temperature", { selector: "dt" }).nextElementSibling?.textContent).toBe("34 °C");
+    expect(health.getByText("Powered on for", { selector: "dt" }).nextElementSibling?.textContent).toBe("2 years 3 months");
+    expect(health.getByText("Bad sectors", { selector: "dt" }).nextElementSibling?.textContent).toBe("32");
+    expect(health.queryByText("Power cycles")).toBeNull();
+
+    fireEvent.click(health.getByRole("button", { name: "Show SMART details" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Disk health (SMART)" }));
+    expect(dialog.getByRole("heading", { name: "Replace soon" })).toBeTruthy();
+    expect(dialog.getByText("All SMART attributes")).toBeTruthy();
+  });
+
+  it("keeps the last health read while the disk is asleep, and says so", async () => {
+    mockApi(serve(makeDisk({ state: { health: unknownHealth() } })));
+    renderApp("/disks/d1");
+    const health = within(await screen.findByRole("region", { name: "Health" }));
+    expect(health.getByText("Health: Unknown")).toBeTruthy();
+    expect(health.getByText(/The disk is asleep: these values are from its last read\./)).toBeTruthy();
+    expect(
+      health.getByText("The USB adapter doesn't pass SMART data through. NotLost reads the disk's health when it next wakes."),
+    ).toBeTruthy();
+    expect(health.getByRole("button", { name: "Show SMART details" })).toBeTruthy();
+  });
+
+  it("says the health was not read yet, without SMART details", async () => {
+    mockApi(serve(makeDisk()));
+    renderApp("/disks/d1");
+    const health = within(await screen.findByRole("region", { name: "Health" }));
+    expect(health.getByText("Health: Not read yet")).toBeTruthy();
+    expect(health.getByText("Not read yet. NotLost reads the disk's health when it next wakes.")).toBeTruthy();
+    expect(health.queryByRole("button")).toBeNull();
   });
 
   it("shows the disk's next scheduled run in its details", async () => {

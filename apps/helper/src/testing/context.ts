@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { disks, generateSecretKey, migrate, openDatabase, smbShares, encryptSecret, loadSecretKey, type SecretKey } from "@notlost/core";
 import type { ZfsPort } from "@notlost/host";
-import { FakeRsyncPort, FakeSmbPort, FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
+import { FakeRsyncPort, FakeSmartPort, FakeSmbPort, FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
 import { createHelperContext, type HelperContext } from "../context.ts";
 import type { HelperLogger } from "../types.ts";
 
@@ -11,10 +11,11 @@ export interface HelperFakes {
   readonly zfs: FakeZfsPort;
   readonly smb: FakeSmbPort;
   readonly rsync: FakeRsyncPort;
+  readonly smart: FakeSmartPort;
 }
 
 export function createFakes(): HelperFakes {
-  return { usb: new FakeUsbPort(), zfs: new FakeZfsPort(), smb: new FakeSmbPort(), rsync: new FakeRsyncPort() };
+  return { usb: new FakeUsbPort(), zfs: new FakeZfsPort(), smb: new FakeSmbPort(), rsync: new FakeRsyncPort(), smart: new FakeSmartPort() };
 }
 
 export interface LoggedLine {

@@ -11,15 +11,22 @@ type Reply = Partial<CommandResult> | ((argv: readonly string[]) => Partial<Comm
 export class RecordingRunner implements CommandRunner {
   readonly calls: RecordedCall[] = [];
   private readonly replies: Reply[] = [];
+  private fallback: Reply = {};
 
   reply(reply: Reply): this {
     this.replies.push(reply);
     return this;
   }
 
+  /** The answer of every call once the queued replies are used up; exit 0 with no output until set. */
+  replyAlways(reply: Reply): this {
+    this.fallback = reply;
+    return this;
+  }
+
   run(argv: readonly string[], options: CommandOptions = {}): Promise<CommandResult> {
     this.calls.push({ argv, options });
-    const reply = this.replies.shift() ?? {};
+    const reply = this.replies.shift() ?? this.fallback;
     const result = typeof reply === "function" ? reply(argv) : reply;
     return Promise.resolve({ exitCode: 0, stdout: "", stderr: "", ...result });
   }

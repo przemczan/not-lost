@@ -2,6 +2,8 @@
 export const USB_TIMEOUT_MS = 10_000;
 /** A disk busy with a long command answers standby only once it is done. */
 export const SPIN_DOWN_TIMEOUT_MS = 30_000;
+/** `smartctl -x` reads every log the disk has, which takes a while through a USB bridge. */
+export const SMART_TIMEOUT_MS = 60_000;
 export const ZFS_QUICK_TIMEOUT_MS = 30_000;
 /** Import and export wait for the pool's disks and can take minutes. */
 export const ZFS_POOL_TIMEOUT_MS = 300_000;

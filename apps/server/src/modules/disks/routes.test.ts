@@ -1,6 +1,6 @@
 import { diskDetailSchema, diskStateEventSchema, diskListSchema } from "@notlost/contracts";
-import { insertDisk } from "@notlost/core";
-import { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
+import { insertDisk, recordHealth } from "@notlost/core";
+import { FakeSmartPort, FakeUsbPort, FakeZfsPort, healthySmartReport } from "@notlost/host/fakes";
 import { afterEach, describe, expect, it } from "vitest";
 import { startTestServer, type TestServer } from "../../test-support.ts";
 import { createFakeHelperClient, type FakeHelperClient } from "./testing.ts";
@@ -17,7 +17,7 @@ afterEach(async () => {
 async function start(options: { heartbeatMs?: number; signedIn?: boolean } = {}): Promise<void> {
   usb = new FakeUsbPort();
   zfs = new FakeZfsPort();
-  helper = createFakeHelperClient({ usb, zfs });
+  helper = createFakeHelperClient({ usb, zfs, smart: new FakeSmartPort() });
   server = await startTestServer({
     helper,
     diskTimings: { presenceIntervalMs: 20, wakePollMs: 5 },
@@ -69,6 +69,29 @@ describe("the disks routes", () => {
     const missing = await server.request({ method: "GET", url: "/api/disks/nope" });
     expect(missing.statusCode).toBe(404);
     expect(missing.json()).toMatchObject({ code: "not-found" });
+  });
+
+  it("show each disk's last health, and null for a disk never read", async () => {
+    await start();
+    seed("d1", "Photos");
+    seed("d2", "Music");
+    const readAt = "2026-01-01T00:00:00.000Z";
+    recordHealth(server.app.database.db, "d1", { report: healthySmartReport({ reallocatedSectors: 12 }), unavailableReason: null, readAt });
+
+    const list = diskListSchema.parse((await server.request({ method: "GET", url: "/api/disks" })).json());
+    const health = Object.fromEntries(list.disks.map((disk) => [disk.id, disk.state.health]));
+    expect(health).toEqual({
+      d1: {
+        status: "warning",
+        reasons: [{ code: "reallocated-sectors", message: "12 sectors went bad and were moved out of use." }],
+        readAt,
+        unavailableReason: null,
+        report: healthySmartReport({ reallocatedSectors: 12 }),
+      },
+      d2: null,
+    });
+    const detail = diskDetailSchema.parse((await server.request({ method: "GET", url: "/api/disks/d1" })).json());
+    expect(detail.state.health).toMatchObject({ status: "warning", readAt });
   });
 
   it("changes the label and the sleep setting, and refuses an empty or used label", async () => {

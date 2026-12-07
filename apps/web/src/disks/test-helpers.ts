@@ -1,4 +1,4 @@
-import type { DiskAddition, DiskDetail, DiskState, DiskSummary, UsbDiskListing } from "@notlost/contracts";
+import type { DiskAddition, DiskDetail, DiskHealth, DiskState, DiskSummary, SmartReport, UsbDiskListing } from "@notlost/contracts";
 import { vi } from "vitest";
 
 export function diskState(overrides: Partial<DiskState> = {}): DiskState {
@@ -11,8 +11,98 @@ export function diskState(overrides: Partial<DiskState> = {}): DiskState {
     leases: [],
     candidates: [],
     space: null,
+    health: null,
     ...overrides,
   };
+}
+
+/** A healthy ATA disk's SMART report, with two attributes. */
+export function makeSmartReport(overrides: Partial<SmartReport> = {}): SmartReport {
+  return {
+    protocol: "ata",
+    passed: true,
+    model: "WDC WD20EARZ",
+    serial: "WD-WX12",
+    firmware: "80.00A80",
+    capacityBytes: 2_000_000_000_000,
+    temperatureCelsius: 34,
+    powerOnHours: 19_850,
+    powerCycles: 1_204,
+    reallocatedSectors: 0,
+    pendingSectors: 0,
+    offlineUncorrectable: 0,
+    crcErrors: 0,
+    lastSelfTest: { result: "passed", description: "Short offline", atPowerOnHours: 19_800 },
+    attributes: [
+      { id: 5, name: "Reallocated_Sector_Ct", value: 200, worst: 200, threshold: 140, raw: "0", prefailure: true, failing: null },
+      { id: 194, name: "Temperature_Celsius", value: 113, worst: 98, threshold: 0, raw: "34", prefailure: false, failing: null },
+    ],
+    nvme: null,
+    ...overrides,
+  };
+}
+
+/** An NVMe disk's SMART report, with no attributes. */
+export function makeNvmeReport(overrides: Partial<SmartReport> = {}): SmartReport {
+  return makeSmartReport({
+    protocol: "nvme",
+    model: "Samsung SSD 980 1TB",
+    reallocatedSectors: null,
+    pendingSectors: null,
+    offlineUncorrectable: null,
+    crcErrors: null,
+    lastSelfTest: null,
+    attributes: [],
+    nvme: { criticalWarning: 0, percentageUsed: 3, availableSparePercent: 100, mediaErrors: 0 },
+    ...overrides,
+  });
+}
+
+export const HEALTH_READ_AT = "2026-12-07T08:00:00.000Z";
+
+/** A disk's health for tests: `good` with a healthy report, unless overridden. */
+export function makeHealth(overrides: Partial<DiskHealth> = {}): DiskHealth {
+  return { status: "good", reasons: [], readAt: HEALTH_READ_AT, unavailableReason: null, report: makeSmartReport(), ...overrides };
+}
+
+/** "Check soon": the disk runs hot. */
+export function warningHealth(overrides: Partial<DiskHealth> = {}): DiskHealth {
+  return makeHealth({
+    status: "warning",
+    reasons: [{ code: "hot", message: "The disk was at 57 °C; it should stay under 55 °C." }],
+    report: makeSmartReport({ temperatureCelsius: 57 }),
+    ...overrides,
+  });
+}
+
+/** "Replace soon": the disk has reallocated and pending sectors, and an attribute failing now. */
+export function failingHealth(overrides: Partial<DiskHealth> = {}): DiskHealth {
+  return makeHealth({
+    status: "failing",
+    reasons: [
+      { code: "attribute-failing", message: "Reallocated_Sector_Ct is below its threshold." },
+      { code: "pending-sectors", message: "8 sectors are waiting to be moved out of use." },
+    ],
+    report: makeSmartReport({
+      reallocatedSectors: 24,
+      pendingSectors: 8,
+      attributes: [
+        { id: 5, name: "Reallocated_Sector_Ct", value: 120, worst: 120, threshold: 140, raw: "24", prefailure: true, failing: "now" },
+        { id: 197, name: "Current_Pending_Sector", value: 200, worst: 199, threshold: 0, raw: "8", prefailure: false, failing: "past" },
+      ],
+    }),
+    ...overrides,
+  });
+}
+
+/** "Unknown": the read gave no SMART data. */
+export function unknownHealth(overrides: Partial<DiskHealth> = {}): DiskHealth {
+  return makeHealth({
+    status: "unknown",
+    unavailableReason: "The USB adapter doesn't pass SMART data through",
+    report: null,
+    ...overrides,
+  });
 }
 
 /** A DiskDetail for tests: an asleep disk "Backup A"; `state` overrides merge into its state. */

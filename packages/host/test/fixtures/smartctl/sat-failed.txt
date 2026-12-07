@@ -1,0 +1,56 @@
+# source: `smartctl --json -x -d sat /dev/sdd` (smartctl 7.4), exit status 216 (failing, attribute at threshold now, error log and self-test log entries): a failing Toshiba
+# Hand-written from smartctl 7.4's JSON format and trimmed; `temperature` is left out on purpose, as some bridges leave out the SCT status it comes from. The Acceptance Task re-records it on the NAS.
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "pre_release": false,
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-6.8.12-4-pve",
+    "build_info": "(local build)",
+    "argv": ["smartctl", "--json", "-x", "-d", "sat", "/dev/sdd"],
+    "drive_database_version": { "string": "7.3/5528" },
+    "exit_status": 216
+  },
+  "local_time": { "time_t": 1765100000, "asctime": "Sun Dec  7 09:33:20 2025 UTC" },
+  "device": { "name": "/dev/sdd", "info_name": "/dev/sdd [SAT]", "type": "sat", "protocol": "ATA" },
+  "model_family": "Toshiba 2.5\" HDD MQ04UBF... (USB 3.0)",
+  "model_name": "TOSHIBA MQ04UBF100",
+  "serial_number": "Y8A1PDEFT",
+  "firmware_version": "JU002U",
+  "user_capacity": { "blocks": 1953525168, "bytes": 1000204886016 },
+  "logical_block_size": 512,
+  "physical_block_size": 4096,
+  "rotation_rate": 5400,
+  "in_smartctl_database": true,
+  "smart_support": { "available": true, "enabled": true },
+  "smart_status": { "passed": false },
+  "ata_smart_attributes": {
+    "revision": 16,
+    "table": [
+      { "id": 1, "name": "Raw_Read_Error_Rate", "value": 50, "worst": 48, "thresh": 50, "when_failed": "now", "flags": { "value": 11, "string": "PO-R-- ", "prefailure": true, "updated_online": true, "performance": false, "error_rate": true, "event_count": false, "auto_keep": false }, "raw": { "value": 8812, "string": "8812" } },
+      { "id": 5, "name": "Reallocated_Sector_Ct", "value": 5, "worst": 5, "thresh": 10, "when_failed": "now", "flags": { "value": 51, "string": "PO--CK ", "prefailure": true, "updated_online": true, "performance": false, "error_rate": false, "event_count": true, "auto_keep": true }, "raw": { "value": 2960, "string": "2960" } },
+      { "id": 9, "name": "Power_On_Hours", "value": 75, "worst": 75, "thresh": 0, "when_failed": "", "flags": { "value": 50, "string": "-O--CK ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": true, "auto_keep": true }, "raw": { "value": 10411, "string": "10411" } },
+      { "id": 12, "name": "Power_Cycle_Count", "value": 100, "worst": 100, "thresh": 0, "when_failed": "", "flags": { "value": 50, "string": "-O--CK ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": true, "auto_keep": true }, "raw": { "value": 1503, "string": "1503" } },
+      { "id": 194, "name": "Temperature_Celsius", "value": 100, "worst": 100, "thresh": 0, "when_failed": "", "flags": { "value": 34, "string": "-O---K ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": false, "auto_keep": true }, "raw": { "value": 236223365161, "string": "41 (Min/Max 22/55)" } },
+      { "id": 197, "name": "Current_Pending_Sector", "value": 100, "worst": 100, "thresh": 0, "when_failed": "", "flags": { "value": 50, "string": "-O--CK ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": true, "auto_keep": true }, "raw": { "value": 1200, "string": "1200" } },
+      { "id": 198, "name": "Offline_Uncorrectable", "value": 100, "worst": 100, "thresh": 0, "when_failed": "", "flags": { "value": 48, "string": "----CK ", "prefailure": false, "updated_online": false, "performance": false, "error_rate": false, "event_count": true, "auto_keep": true }, "raw": { "value": 312, "string": "312" } },
+      { "id": 199, "name": "UDMA_CRC_Error_Count", "value": 200, "worst": 253, "thresh": 0, "when_failed": "", "flags": { "value": 50, "string": "-O--CK ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": true, "auto_keep": true }, "raw": { "value": 0, "string": "0" } }
+    ]
+  },
+  "power_on_time": { "hours": 10411 },
+  "power_cycle_count": 1503,
+  "ata_smart_error_log": { "extended": { "revision": 1, "sectors": 1, "count": 1452 } },
+  "ata_smart_self_test_log": {
+    "standard": {
+      "revision": 1,
+      "table": [
+        { "type": { "value": 1, "string": "Short offline" }, "status": { "value": 121, "string": "Completed: read failure", "remaining_percent": 90, "passed": false }, "lifetime_hours": 10409, "lba": 813412352 },
+        { "type": { "value": 1, "string": "Short offline" }, "status": { "value": 0, "string": "Completed without error", "passed": true }, "lifetime_hours": 9020 }
+      ],
+      "count": 2,
+      "error_count_total": 1,
+      "error_count_outdated": 0
+    }
+  }
+}

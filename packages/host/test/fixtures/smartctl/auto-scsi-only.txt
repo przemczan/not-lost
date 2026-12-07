@@ -1,0 +1,25 @@
+# source: `smartctl --json -x /dev/sdf` (smartctl 7.4), exit status 4: a bridge that only answers SCSI commands for the disk behind it
+# Hand-written from smartctl 7.4's JSON format and trimmed; the Acceptance Task re-records it on the NAS.
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "pre_release": false,
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-6.8.12-4-pve",
+    "build_info": "(local build)",
+    "argv": ["smartctl", "--json", "-x", "/dev/sdf"],
+    "exit_status": 4
+  },
+  "local_time": { "time_t": 1765100000, "asctime": "Sun Dec  7 09:33:20 2025 UTC" },
+  "device": { "name": "/dev/sdf", "info_name": "/dev/sdf", "type": "scsi", "protocol": "SCSI" },
+  "scsi_vendor": "Generic",
+  "scsi_product": "External",
+  "scsi_model_name": "Generic External",
+  "scsi_revision": "1.00",
+  "scsi_version": "SPC-4",
+  "user_capacity": { "blocks": 3907029168, "bytes": 2000398934016 },
+  "logical_block_size": 512,
+  "device_type": { "scsi_terminology": "Direct Access Block Device", "scsi_value": 0 },
+  "smart_support": { "available": false }
+}

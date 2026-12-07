@@ -1,0 +1,61 @@
+# source: `smartctl --json -x /dev/sdh` (smartctl 7.4), exit status 0: an NVMe SSD in a JMicron JMS583 enclosure, which smartctl detects as `sntjmicron`
+# Hand-written from smartctl 7.4's JSON format and trimmed (no namespaces, power states, error log entries); the Acceptance Task re-records it on the NAS.
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "pre_release": false,
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-6.8.12-4-pve",
+    "build_info": "(local build)",
+    "argv": ["smartctl", "--json", "-x", "/dev/sdh"],
+    "exit_status": 0
+  },
+  "local_time": { "time_t": 1765100000, "asctime": "Sun Dec  7 09:33:20 2025 UTC" },
+  "device": { "name": "/dev/sdh", "info_name": "/dev/sdh [USB NVMe JMicron]", "type": "sntjmicron", "protocol": "NVMe" },
+  "model_name": "Samsung SSD 970 EVO Plus 1TB",
+  "serial_number": "S4EWNX0R123456A",
+  "firmware_version": "2B2QEXM7",
+  "nvme_pci_vendor": { "id": 5197, "subsystem_id": 5197 },
+  "nvme_ieee_oui_identifier": 9528,
+  "nvme_total_capacity": 1000204886016,
+  "nvme_unallocated_capacity": 0,
+  "nvme_controller_id": 4,
+  "nvme_version": { "string": "1.3", "value": 66304 },
+  "nvme_number_of_namespaces": 1,
+  "user_capacity": { "blocks": 1953525168, "bytes": 1000204886016 },
+  "logical_block_size": 512,
+  "smart_support": { "available": true, "enabled": true },
+  "smart_status": { "passed": true, "nvme": { "value": 0 } },
+  "nvme_smart_health_information_log": {
+    "critical_warning": 0,
+    "temperature": 38,
+    "available_spare": 100,
+    "available_spare_threshold": 10,
+    "percentage_used": 3,
+    "data_units_read": 41925731,
+    "data_units_written": 52300480,
+    "host_reads": 512934211,
+    "host_writes": 803399122,
+    "controller_busy_time": 2015,
+    "power_cycles": 412,
+    "power_on_hours": 5120,
+    "unsafe_shutdowns": 37,
+    "media_errors": 0,
+    "num_err_log_entries": 811,
+    "warning_temp_time": 0,
+    "critical_comp_time": 0,
+    "temperature_sensors": [38, 45]
+  },
+  "temperature": { "current": 38 },
+  "power_cycle_count": 412,
+  "power_on_time": { "hours": 5120 },
+  "nvme_error_information_log": { "size": 64, "read": 16, "unread": 0 },
+  "nvme_self_test_log": {
+    "nsid": -1,
+    "current_self_test_operation": { "value": 0, "string": "No self-test in progress" },
+    "table": [
+      { "self_test_code": { "value": 1, "string": "Short" }, "self_test_result": { "value": 0, "string": "Completed without error" }, "power_on_hours": 5101 }
+    ]
+  }
+}

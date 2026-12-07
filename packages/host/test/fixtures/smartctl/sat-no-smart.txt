@@ -1,0 +1,27 @@
+# source: `smartctl --json -x -d sat /dev/sdg` (smartctl 7.4), exit status 4: a disk that answers IDENTIFY but has no SMART
+# Hand-written from smartctl 7.4's JSON format and trimmed; the Acceptance Task re-records it on the NAS.
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "pre_release": false,
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-6.8.12-4-pve",
+    "build_info": "(local build)",
+    "argv": ["smartctl", "--json", "-x", "-d", "sat", "/dev/sdg"],
+    "messages": [
+      { "string": "SMART support is: Unavailable - device lacks SMART capability.", "severity": "information" },
+      { "string": "Read SMART Data failed: scsi error aborted command", "severity": "error" }
+    ],
+    "exit_status": 4
+  },
+  "local_time": { "time_t": 1765100000, "asctime": "Sun Dec  7 09:33:20 2025 UTC" },
+  "device": { "name": "/dev/sdg", "info_name": "/dev/sdg [SAT]", "type": "sat", "protocol": "ATA" },
+  "model_name": "SSD 64GB",
+  "serial_number": "AA000000000000000123",
+  "firmware_version": "SBFM61.3",
+  "user_capacity": { "blocks": 125045424, "bytes": 64023257088 },
+  "logical_block_size": 512,
+  "in_smartctl_database": false,
+  "smart_support": { "available": false }
+}

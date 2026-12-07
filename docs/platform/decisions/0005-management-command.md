@@ -14,19 +14,19 @@ The candidate subcommands were status, setup and doctor, backup, restore, upgrad
 
 The command is installed at `/usr/local/bin/notlost`, runs as root only, and has these v1 subcommands:
 
-| Subcommand                       | What it does                                                                                                          |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `status`                         | Version in use, service and helper state, host tool check.                                                            |
-| `setup`                          | Runs the `doctor` checks, installs a missing rsync, cifs-utils or hdparm (never ZFS), and fixes owners and modes.     |
-| `doctor`                         | Same checks as `setup`, reported only.                                                                                |
-| `backup`                         | Backs up the database and config now.                                                                                 |
-| `restore <file>`                 | Stops the service, puts a backup back, starts the service.                                                            |
-| `upgrade [--version <v>]`        | Fetches, verifies and installs the latest or the given release, as in [0004](0004-installer-updates-and-rollback.md). |
-| `rollback`                       | Returns to the previous release and the pre-migration database.                                                       |
-| `reset-admin`                    | Sets a new admin password, for first run or when it is forgotten.                                                     |
-| `migrate-nas-sync <config.json>` | Imports an existing `nas-sync` config.                                                                                |
-| `uninstall [--purge]`            | Removes the app; keeps config, key and data unless `--purge`, which asks the user to type a confirmation.             |
-| `logs`                           | Wraps `journalctl` for the NotLost units.                                                                             |
+| Subcommand                       | What it does                                                                                                                     |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `status`                         | Version in use, service and helper state, host tool check.                                                                       |
+| `setup`                          | Runs the `doctor` checks, installs a missing rsync, cifs-utils, hdparm or smartmontools (never ZFS), and fixes owners and modes. |
+| `doctor`                         | Same checks as `setup`, reported only.                                                                                           |
+| `backup`                         | Backs up the database and config now.                                                                                            |
+| `restore <file>`                 | Stops the service, puts a backup back, starts the service.                                                                       |
+| `upgrade [--version <v>]`        | Fetches, verifies and installs the latest or the given release, as in [0004](0004-installer-updates-and-rollback.md).            |
+| `rollback`                       | Returns to the previous release and the pre-migration database.                                                                  |
+| `reset-admin`                    | Sets a new admin password, for first run or when it is forgotten.                                                                |
+| `migrate-nas-sync <config.json>` | Imports an existing `nas-sync` config.                                                                                           |
+| `uninstall [--purge]`            | Removes the app; keeps config, key and data unless `--purge`, which asks the user to type a confirmation.                        |
+| `logs`                           | Wraps `journalctl` for the NotLost units.                                                                                        |
 
 ## Consequences
 

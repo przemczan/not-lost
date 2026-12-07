@@ -1,0 +1,19 @@
+# source: `smartctl --json -x /dev/sde` (smartctl 7.4), exit status 1: the same bridge, which smartctl's USB table doesn't know
+# Hand-written from smartctl 7.4's JSON format; the Acceptance Task re-records it on the NAS.
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "pre_release": false,
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-6.8.12-4-pve",
+    "build_info": "(local build)",
+    "argv": ["smartctl", "--json", "-x", "/dev/sde"],
+    "messages": [
+      { "string": "/dev/sde: Unknown USB bridge [0x0bc2:0x2344 (0x100)]", "severity": "error" },
+      { "string": "Please specify device type with the -d option.", "severity": "error" }
+    ],
+    "exit_status": 1
+  },
+  "local_time": { "time_t": 1765100000, "asctime": "Sun Dec  7 09:33:20 2025 UTC" }
+}

@@ -1,0 +1,62 @@
+# source: `smartctl --json -x -d sat /dev/sdc` (smartctl 7.4), exit status 64 (error log entries): a Seagate portable with reallocated and pending sectors
+# Hand-written from smartctl 7.4's JSON format and trimmed (no SCT, GP log directory, device statistics, error log entries); the Acceptance Task re-records it on the NAS.
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "pre_release": false,
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-6.8.12-4-pve",
+    "build_info": "(local build)",
+    "argv": ["smartctl", "--json", "-x", "-d", "sat", "/dev/sdc"],
+    "drive_database_version": { "string": "7.3/5528" },
+    "exit_status": 64
+  },
+  "local_time": { "time_t": 1765100000, "asctime": "Sun Dec  7 09:33:20 2025 UTC" },
+  "device": { "name": "/dev/sdc", "info_name": "/dev/sdc [SAT]", "type": "sat", "protocol": "ATA" },
+  "model_family": "Seagate Barracuda 2.5 5400",
+  "model_name": "ST4000LM024-2AN17V",
+  "serial_number": "WCK5ABCD",
+  "firmware_version": "0001",
+  "user_capacity": { "blocks": 7814037168, "bytes": 4000787030016 },
+  "logical_block_size": 512,
+  "physical_block_size": 4096,
+  "rotation_rate": 5526,
+  "form_factor": { "ata_value": 3, "name": "2.5 inches" },
+  "trim": { "supported": false },
+  "in_smartctl_database": true,
+  "smart_support": { "available": true, "enabled": true },
+  "smart_status": { "passed": true },
+  "ata_smart_attributes": {
+    "revision": 10,
+    "table": [
+      { "id": 1, "name": "Raw_Read_Error_Rate", "value": 77, "worst": 64, "thresh": 6, "when_failed": "", "flags": { "value": 15, "string": "POSR-- ", "prefailure": true, "updated_online": true, "performance": true, "error_rate": true, "event_count": false, "auto_keep": false }, "raw": { "value": 51734312, "string": "51734312" } },
+      { "id": 3, "name": "Spin_Up_Time", "value": 99, "worst": 99, "thresh": 0, "when_failed": "", "flags": { "value": 3, "string": "PO---- ", "prefailure": true, "updated_online": true, "performance": false, "error_rate": false, "event_count": false, "auto_keep": false }, "raw": { "value": 0, "string": "0" } },
+      { "id": 5, "name": "Reallocated_Sector_Ct", "value": 99, "worst": 99, "thresh": 36, "when_failed": "", "flags": { "value": 51, "string": "PO--CK ", "prefailure": true, "updated_online": true, "performance": false, "error_rate": false, "event_count": true, "auto_keep": true }, "raw": { "value": 48, "string": "48" } },
+      { "id": 9, "name": "Power_On_Hours", "value": 82, "worst": 82, "thresh": 0, "when_failed": "", "flags": { "value": 50, "string": "-O--CK ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": true, "auto_keep": true }, "raw": { "value": 16021, "string": "16021 (217 147 0)" } },
+      { "id": 12, "name": "Power_Cycle_Count", "value": 98, "worst": 98, "thresh": 20, "when_failed": "", "flags": { "value": 50, "string": "-O--CK ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": true, "auto_keep": true }, "raw": { "value": 2311, "string": "2311" } },
+      { "id": 187, "name": "Reported_Uncorrect", "value": 97, "worst": 97, "thresh": 0, "when_failed": "", "flags": { "value": 50, "string": "-O--CK ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": true, "auto_keep": true }, "raw": { "value": 3, "string": "3" } },
+      { "id": 190, "name": "Airflow_Temperature_Cel", "value": 61, "worst": 40, "thresh": 45, "when_failed": "past", "flags": { "value": 34, "string": "-O---K ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": false, "auto_keep": true }, "raw": { "value": 656474151, "string": "39 (Min/Max 18/60)" } },
+      { "id": 194, "name": "Temperature_Celsius", "value": 39, "worst": 60, "thresh": 0, "when_failed": "", "flags": { "value": 34, "string": "-O---K ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": false, "auto_keep": true }, "raw": { "value": 39, "string": "39 (0 18 0 0 0)" } },
+      { "id": 197, "name": "Current_Pending_Sector", "value": 100, "worst": 100, "thresh": 0, "when_failed": "", "flags": { "value": 18, "string": "-O--C- ", "prefailure": false, "updated_online": true, "performance": false, "error_rate": false, "event_count": true, "auto_keep": false }, "raw": { "value": 8, "string": "8" } },
+      { "id": 198, "name": "Offline_Uncorrectable", "value": 100, "worst": 100, "thresh": 0, "when_failed": "", "flags": { "value": 16, "string": "----C- ", "prefailure": false, "updated_online": false, "performance": false, "error_rate": false, "event_count": true, "auto_keep": false }, "raw": { "value": 8, "string": "8" } },
+      { "id": 199, "name": "UDMA_CRC_Error_Count", "value": 200, "worst": 200, "thresh": 0, "when_failed": "", "flags": { "value": 62, "string": "-OSRCK ", "prefailure": false, "updated_online": true, "performance": true, "error_rate": true, "event_count": true, "auto_keep": true }, "raw": { "value": 2, "string": "2" } }
+    ]
+  },
+  "power_on_time": { "hours": 16021, "minutes": 13 },
+  "power_cycle_count": 2311,
+  "temperature": { "current": 39, "power_cycle_min": 18, "power_cycle_max": 39, "lifetime_min": 18, "lifetime_max": 60 },
+  "ata_smart_error_log": { "extended": { "revision": 1, "sectors": 5, "count": 3 } },
+  "ata_smart_self_test_log": {
+    "standard": {
+      "revision": 1,
+      "table": [
+        { "type": { "value": 2, "string": "Extended offline" }, "status": { "value": 33, "string": "Interrupted (host reset)", "remaining_percent": 30 }, "lifetime_hours": 16002 },
+        { "type": { "value": 1, "string": "Short offline" }, "status": { "value": 0, "string": "Completed without error", "passed": true }, "lifetime_hours": 15980 }
+      ],
+      "count": 2,
+      "error_count_total": 0,
+      "error_count_outdated": 0
+    }
+  }
+}

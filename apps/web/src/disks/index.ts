@@ -2,6 +2,7 @@
 export { DiskAsleepCard } from "./disk-asleep-card.tsx";
 export { DiskConnectionContext, useDiskQuery, useDisksQuery } from "./disk-queries.ts";
 export type { BadgeTone } from "./disk-labels.ts";
+export { DiskHealthBadge, DiskHealthIcon } from "./disk-health.tsx";
 export { DiskSpace } from "./disk-space.tsx";
 export { DiskStateBadge } from "./disk-state-badge.tsx";
 export { ADD_DISK_PATH } from "./disk-paths.ts";

@@ -3,6 +3,7 @@ import {
   clearProblem,
   disks,
   getDisk,
+  getHealth,
   getRetention,
   IN_MEMORY,
   insertDisk,
@@ -10,6 +11,7 @@ import {
   listDisks,
   migrate,
   openDatabase,
+  recordHealth,
   recordSpace,
   recordWake,
   saveDatasetRetention,
@@ -153,6 +155,38 @@ describe("dataset retention", () => {
 
     database.db.delete(disks).run();
     expect(listDatasetRetention(database.db, "d1")).toEqual([]);
+  });
+});
+
+describe("disk health", () => {
+  const report = { protocol: "ata", passed: true, reallocatedSectors: 0 };
+
+  it("has none until the disk is first read", () => {
+    insertDisk(database.db, disk(), NOW);
+
+    expect(getHealth(database.db, "d1")).toBeNull();
+  });
+
+  it("saves the last read per disk, replacing the one before", () => {
+    insertDisk(database.db, disk(), NOW);
+    insertDisk(database.db, disk({ id: "d2", label: "Other", usbSerial: "S2", poolGuid: "222" }), NOW);
+
+    recordHealth(database.db, "d1", { report, unavailableReason: null, readAt: NOW });
+    expect(getHealth(database.db, "d1")).toEqual({ report, unavailableReason: null, readAt: NOW });
+
+    const later = "2026-01-02T00:00:00.000Z";
+    recordHealth(database.db, "d1", { report: null, unavailableReason: "The disk gave no SMART data.", readAt: later });
+    recordHealth(database.db, "d2", { report, unavailableReason: null, readAt: NOW });
+    expect(getHealth(database.db, "d1")).toEqual({ report: null, unavailableReason: "The disk gave no SMART data.", readAt: later });
+    expect(getHealth(database.db, "d2")).toEqual({ report, unavailableReason: null, readAt: NOW });
+  });
+
+  it("is deleted with its disk", () => {
+    insertDisk(database.db, disk(), NOW);
+    recordHealth(database.db, "d1", { report, unavailableReason: null, readAt: NOW });
+
+    database.db.delete(disks).run();
+    expect(getHealth(database.db, "d1")).toBeNull();
   });
 });
 

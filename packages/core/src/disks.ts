@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { Db } from "./database.ts";
-import { datasetRetention, disks } from "./schema.ts";
+import { datasetRetention, diskHealth, disks } from "./schema.ts";
 
 export type DiskRow = typeof disks.$inferSelect;
 
@@ -36,6 +36,17 @@ export interface StoredSpace {
   readonly allocatedBytes: number;
   /** ISO UTC. */
   readonly at: string;
+}
+
+/**
+ * A disk's last SMART read. `report` is the contracts' `SmartReport` as saved (the server validates it on read; core
+ * doesn't depend on @notlost/contracts); null when the read gave no SMART data, with `unavailableReason` saying why.
+ */
+export interface StoredHealth {
+  readonly report: unknown;
+  readonly unavailableReason: string | null;
+  /** ISO UTC. */
+  readonly readAt: string;
 }
 
 /** A retention policy, shaped as the contracts' `RetentionPolicy`: core doesn't depend on @notlost/contracts. */
@@ -163,4 +174,23 @@ export function saveDatasetRetention(db: Db, diskId: string, datasetPath: string
       set: { ...policy, updatedAt: now },
     })
     .run();
+}
+
+/** Saves a disk's last SMART read, replacing the one before. */
+export function recordHealth(db: Db, diskId: string, health: StoredHealth): void {
+  const values = { report: health.report ?? null, unavailableReason: health.unavailableReason, readAt: health.readAt };
+  db.insert(diskHealth)
+    .values({ diskId, ...values })
+    .onConflictDoUpdate({ target: diskHealth.diskId, set: values })
+    .run();
+}
+
+/** A disk's last SMART read; null until it is first read. */
+export function getHealth(db: Db, diskId: string): StoredHealth | null {
+  const row = db.select().from(diskHealth).where(eq(diskHealth.diskId, diskId)).get();
+  return row === undefined ? null : toStoredHealth(row);
+}
+
+function toStoredHealth(row: typeof diskHealth.$inferSelect): StoredHealth {
+  return { report: row.report ?? null, unavailableReason: row.unavailableReason, readAt: row.readAt };
 }

@@ -1,5 +1,5 @@
 import { listKnownDisks, loadSecretKey, readSmbShare, type Database, type SecretKey, type SmbShareCredentials } from "@notlost/core";
-import type { RsyncPort, SmbPort, UsbPort, ZfsPort } from "@notlost/host";
+import type { RsyncPort, SmartPort, SmbPort, UsbPort, ZfsPort } from "@notlost/host";
 import { LockTable } from "./locks.ts";
 import { PoolUse } from "./poolUse.ts";
 import { RunRegistry } from "./runs/registry.ts";
@@ -11,6 +11,7 @@ export interface HostPorts {
   readonly zfs: ZfsPort;
   readonly smb: SmbPort;
   readonly rsync: RsyncPort;
+  readonly smart: SmartPort;
 }
 
 /** Everything the operations share. One per running helper. */

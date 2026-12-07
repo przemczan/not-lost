@@ -14,6 +14,7 @@ import {
   renderApp,
   summaryOf,
   TEST_TIME_ZONE,
+  warningHealth,
 } from "../../test/index.ts";
 import { formatTime, setHostTimeZone } from "../ui/index.ts";
 
@@ -379,6 +380,27 @@ describe("Overview", () => {
     );
     expect(await within(first).findByText("Awake")).toBeTruthy();
     expect(calls.some((call) => call.url.includes("snapshot"))).toBe(false);
+    expect(calls.some((call) => call.method !== "GET")).toBe(false);
+  });
+
+  it("shows each disk's health beside its badge and in its list, and opens the SMART details from the icon", async () => {
+    const disk = makeDisk({ state: { health: warningHealth() } });
+    const neverRead = makeDisk({ id: "d2", label: "Backup B" });
+    const { calls } = api({ disks: [disk, neverRead] });
+    renderApp("/");
+
+    const cards = await screen.findByRole("region", { name: "Disks" });
+    const first = within(cards).getByRole("region", { name: "Backup A" });
+    const second = within(cards).getByRole("region", { name: "Backup B" });
+    expect(within(first).getByText("Health", { selector: "dt" }).nextElementSibling?.textContent).toBe("Check soon");
+    expect(within(second).getByText("Health", { selector: "dt" }).nextElementSibling?.textContent).toBe("Not read yet");
+    expect(within(second).getByRole("button", { name: "Health: Not read yet" })).toBeTruthy();
+
+    fireEvent.click(within(first).getByRole("button", { name: "Health: Check soon" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Disk health (SMART)" }));
+    expect(dialog.getByText("Backup A")).toBeTruthy();
+    expect(dialog.getByText("The disk was at 57 °C; it should stay under 55 °C.")).toBeTruthy();
+    expect(dialog.getByText(/The disk is asleep: these values are from its last read\./)).toBeTruthy();
     expect(calls.some((call) => call.method !== "GET")).toBe(false);
   });
 

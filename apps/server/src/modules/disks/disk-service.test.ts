@@ -67,6 +67,9 @@ describe("the presence poll", () => {
     expect(h.disks.state(disk.id).space).toMatchObject({ sizeBytes: 1 << 30, allocatedBytes: 1 << 20 });
     expect(h.row(disk.id)).toMatchObject({ poolSizeBytes: 1 << 30, poolAllocatedBytes: 1 << 20 });
     expect(changes).toContain(`${disk.id}:awake`);
+    // The first pass also reads the awake disk's health, which is one more change.
+    await tick(0);
+    expect(h.disks.state(disk.id).health).toMatchObject({ status: "good" });
 
     const before = changes.length;
     await tick(15_000);
@@ -397,6 +400,176 @@ describe("sleeping", () => {
     expect(h.client.callsTo("usb.unbind")).toEqual([]);
     expect(h.row(disk.id)).toMatchObject({ problemCode: "export-failed", problemMessage: "pool is busy" });
     expect(h.disks.state(disk.id)).toMatchObject({ power: "awake", problem: { code: "export-failed" } });
+  });
+});
+
+describe("health", () => {
+  const ONE_HOUR = 60 * 60_000;
+
+  it("reads the health after a wake, without making the wake wait, and saves it", async () => {
+    const disk = h.add();
+    await ready();
+    const changes: string[] = [];
+    h.disks.onStateChange((state) => changes.push(state.health?.status ?? "none"));
+    const release = h.client.hold("disk.readHealth");
+
+    const awake = await h.disks.ensureAwake(disk.id);
+
+    expect(awake).toMatchObject({ poolName: disk.poolName });
+    expect(h.disks.state(disk.id)).toMatchObject({ power: "awake", health: null });
+    await tick(0);
+    expect(h.client.callsTo("disk.readHealth")).toEqual([`disk.readHealth ${JSON.stringify({ busId: disk.busId })}`]);
+    release();
+    await tick(0);
+
+    expect(h.smart.reads).toEqual(["sda"]);
+    expect(h.disks.state(disk.id).health).toEqual({
+      status: "good",
+      reasons: [],
+      readAt: expect.any(String),
+      unavailableReason: null,
+      report: expect.objectContaining({ protocol: "ata", passed: true }),
+    });
+    expect(changes.at(-1)).toBe("good");
+  });
+
+  it("derives the status and reasons from the report it read", async () => {
+    const disk = h.add();
+    h.smart.setReport("sda", { reallocatedSectors: 12 });
+    await ready();
+
+    await h.disks.wake(disk.id);
+    await tick(0);
+
+    expect(h.disks.state(disk.id).health).toMatchObject({
+      status: "warning",
+      reasons: [{ code: "reallocated-sectors", message: "12 sectors went bad and were moved out of use." }],
+    });
+  });
+
+  it("reads again while the disk stays awake once the last read is healthRefreshMs old, and not before", async () => {
+    h.withTimings({ healthRefreshMs: 60_000 });
+    h.add({ imported: true });
+    await ready();
+    await tick(0);
+    expect(h.smart.reads).toHaveLength(1);
+
+    await tick(55_000);
+    expect(h.smart.reads).toHaveLength(1);
+    await tick(10_000);
+    expect(h.smart.reads).toHaveLength(2);
+  });
+
+  it("does not read again within the hour by default", async () => {
+    const disk = h.add({ imported: true });
+    await ready();
+    // Held by a run, so the disk stays awake past the restart lease.
+    h.disks.leases.acquireRun(disk.id, { runId: "r1", keepAwake: false });
+    await tick(0);
+
+    await tick(ONE_HOUR - 10_000);
+    expect(h.smart.reads).toHaveLength(1);
+    await tick(10_000);
+    expect(h.smart.reads).toHaveLength(2);
+  });
+
+  it("queues no second read while one is still running", async () => {
+    h.withTimings({ healthRefreshMs: 1000 });
+    h.add({ imported: true });
+    const release = h.client.hold("disk.readHealth");
+    await ready();
+
+    await tick(30_000);
+    expect(h.client.callsTo("disk.readHealth")).toHaveLength(1);
+
+    release();
+    await tick(0);
+    expect(h.smart.reads).toHaveLength(1);
+  });
+
+  it("never reads a sleeping disk, and keeps the last health while it sleeps", async () => {
+    const sleeping = h.add();
+    const disk = h.add({ imported: true });
+    await ready();
+    await tick(0);
+
+    await h.disks.sleep(disk.id);
+    await tick(2 * ONE_HOUR);
+
+    expect(h.smart.reads).toEqual(["sdb"]);
+    expect(h.disks.state(sleeping.id).health).toBeNull();
+    expect(h.disks.state(disk.id)).toMatchObject({ power: "asleep", health: { status: "good" } });
+  });
+
+  it("lets a sleep wait for a read that runs, so the two never race", async () => {
+    const disk = h.add({ imported: true });
+    const release = h.client.hold("disk.readHealth");
+    await ready();
+
+    const sleeping = h.disks.sleep(disk.id);
+    await tick(10_000);
+    expect(h.client.callsTo("zpool.export")).toEqual([]);
+
+    release();
+    await sleeping;
+    expect(h.disks.state(disk.id)).toMatchObject({ power: "asleep", health: { status: "good" } });
+  });
+
+  it("saves unknown with the reason when the disk gives no SMART data", async () => {
+    const disk = h.add();
+    h.smart.setReading("sda", { kind: "unavailable", reason: "The USB adapter does not pass health data through." });
+    await ready();
+
+    await h.disks.wake(disk.id);
+    await tick(0);
+
+    expect(h.disks.state(disk.id)).toMatchObject({
+      power: "awake",
+      problem: null,
+      health: { status: "unknown", reasons: [], unavailableReason: "The USB adapter does not pass health data through.", report: null },
+    });
+  });
+
+  it("saves unknown when the read fails, and the wake still succeeds", async () => {
+    const disk = h.add();
+    h.smart.failures.failNext("read", new Error("smartctl timed out"));
+    await ready();
+
+    await expect(h.disks.ensureAwake(disk.id)).resolves.toMatchObject({ poolName: disk.poolName });
+    await tick(0);
+
+    expect(h.disks.state(disk.id)).toMatchObject({
+      power: "awake",
+      problem: null,
+      health: { status: "unknown", unavailableReason: "NotLost could not read the disk's health: smartctl timed out" },
+    });
+  });
+
+  it("saves unknown when the helper goes away during the read", async () => {
+    const disk = h.add();
+    h.client.failNext("disk.readHealth", new HelperUnavailable("gone"));
+    await ready();
+
+    await h.disks.wake(disk.id);
+    await tick(0);
+
+    expect(h.disks.state(disk.id)).toMatchObject({
+      power: "awake",
+      problem: null,
+      health: { status: "unknown", unavailableReason: "NotLost could not read the disk's health: The helper cannot be reached." },
+    });
+  });
+
+  it("does not read after a wake that failed", async () => {
+    const disk = h.add({ poolPresent: false });
+    await ready();
+
+    const waking = h.disks.wake(disk.id);
+    await tick(90_000);
+    await waking;
+
+    expect(h.disks.state(disk.id)).toMatchObject({ problem: { code: "not-ready" }, health: null });
+    expect(h.client.callsTo("disk.readHealth")).toEqual([]);
   });
 });
 

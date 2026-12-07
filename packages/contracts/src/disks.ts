@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { smartReportSchema } from "./smart.ts";
 
 /**
  * How a stream behaves (platform 0011):
@@ -100,6 +101,54 @@ export const diskSpaceSchema = z.strictObject({
 
 export type DiskSpace = z.infer<typeof diskSpaceSchema>;
 
+/**
+ * A disk's overall health from its last SMART read (devices 0005): `good` is "Healthy", `warning` "Check soon",
+ * `failing` "Replace soon", `unknown` a read that gave no SMART data.
+ */
+export const healthStatusSchema = z.enum(["good", "warning", "failing", "unknown"]);
+
+export type HealthStatus = z.infer<typeof healthStatusSchema>;
+
+/** At or above this temperature, in °C, the disk wears faster: Check soon (devices 0005). */
+export const HEALTH_HOT_CELSIUS = 55;
+/** At or above this share of its rated life used, in percent, an NVMe disk is near its end: Check soon (devices 0005). */
+export const HEALTH_WORN_PERCENT = 90;
+
+export const healthReasonCodes = [
+  "smart-failed",
+  "attribute-failing",
+  "nvme-critical-warning",
+  "reallocated-sectors",
+  "pending-sectors",
+  "uncorrectable-sectors",
+  "self-test-failed",
+  "hot",
+  "worn",
+] as const;
+
+export const healthReasonCodeSchema = z.enum(healthReasonCodes);
+
+export type HealthReasonCode = z.infer<typeof healthReasonCodeSchema>;
+
+/** One plain reason for a status other than `good`. */
+export const healthReasonSchema = z.strictObject({ code: healthReasonCodeSchema, message: z.string() });
+
+export type HealthReason = z.infer<typeof healthReasonSchema>;
+
+export const diskHealthSchema = z.strictObject({
+  status: healthStatusSchema,
+  /** Why the status is `warning` or `failing`, worst first; empty otherwise. */
+  reasons: z.array(healthReasonSchema),
+  /** ISO UTC; when the disk was read. */
+  readAt: z.iso.datetime(),
+  /** Why the read gave no SMART data; set with `unknown` only. */
+  unavailableReason: z.string().nullable(),
+  /** The disk's last report; null with `unknown`. */
+  report: smartReportSchema.nullable(),
+});
+
+export type DiskHealth = z.infer<typeof diskHealthSchema>;
+
 export const diskStateSchema = z.strictObject({
   diskId: z.string(),
   power: powerStateSchema,
@@ -112,6 +161,8 @@ export const diskStateSchema = z.strictObject({
   /** Filled with the problem `which-disk`. */
   candidates: z.array(diskCandidateSchema),
   space: diskSpaceSchema.nullable(),
+  /** The last SMART read, kept while the disk sleeps; null until the disk is first read. */
+  health: diskHealthSchema.nullable(),
 });
 
 export type DiskState = z.infer<typeof diskStateSchema>;

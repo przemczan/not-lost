@@ -1,5 +1,5 @@
 import { getDisk, IN_MEMORY, insertDisk, migrate, openDatabase, type Database, type DiskRow } from "@notlost/core";
-import { FakeUsbPort, FakeZfsPort, type FakeDatasetSeed } from "@notlost/host/fakes";
+import { FakeSmartPort, FakeUsbPort, FakeZfsPort, type FakeDatasetSeed } from "@notlost/host/fakes";
 import type { AuditRecord } from "../audit/audit-log.ts";
 import { createDiskDevices } from "./disk-service.ts";
 import { createFakeHelperClient, type FakeHelperClient } from "./testing.ts";
@@ -41,7 +41,8 @@ export class DiskHarness {
   readonly database: Database = openDatabase(IN_MEMORY);
   readonly usb = new FakeUsbPort();
   readonly zfs = new FakeZfsPort();
-  readonly client: FakeHelperClient = createFakeHelperClient({ usb: this.usb, zfs: this.zfs });
+  readonly smart = new FakeSmartPort();
+  readonly client: FakeHelperClient = createFakeHelperClient({ usb: this.usb, zfs: this.zfs, smart: this.smart });
   readonly audit: AuditRecord[] = [];
   #disks: DiskDevices | undefined;
   #count = 0;

@@ -1,4 +1,4 @@
-import { PoolInUseElsewhere, UsbDeviceAbsent, ZfsOperationFailed } from "@notlost/host";
+import { PoolInUseElsewhere, UsbDeviceAbsent, ZfsOperationFailed, type SmartPort } from "@notlost/host";
 import type { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
 import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
 
@@ -28,8 +28,15 @@ export interface FakeHelperClient extends HelperClient {
  * A helper client straight on the fake host ports: no socket, so tests that use fake timers need no real I/O.
  * It does not run the helper's own checks (known targets, locks); `startTestHelper` does, and the integration test uses it.
  */
-export function createFakeHelperClient(ports: { readonly usb: FakeUsbPort; readonly zfs: FakeZfsPort }): FakeHelperClient {
-  const { usb, zfs } = ports;
+/** The fake host ports behind the client. Without `smart`, `disk.readHealth` fails as an unknown operation. */
+export interface FakeHelperPorts {
+  readonly usb: FakeUsbPort;
+  readonly zfs: FakeZfsPort;
+  readonly smart?: SmartPort;
+}
+
+export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient {
+  const { usb, zfs, smart } = ports;
   const handlers: Record<string, Handler> = {
     "usb.list": async () => ({ devices: await usb.listDisks() }),
     "usb.status": async (args) => ({ status: await usb.status(text(args, "busId")) }),
@@ -42,6 +49,14 @@ export function createFakeHelperClient(ports: { readonly usb: FakeUsbPort; reado
         throw new HelperError("NotFound", `USB device ${busId} has no block device.`);
       for (const blockDevice of device.blockDevices) await usb.spinDown(blockDevice);
       return {};
+    },
+    "disk.readHealth": async (args) => {
+      if (smart === undefined) throw new HelperError("UnknownOperation", "disk.readHealth");
+      const busId = text(args, "busId");
+      const device = (await usb.listDisks()).find((candidate) => candidate.busId === busId);
+      const blockDevice = device?.blockDevices[0];
+      if (blockDevice === undefined) throw new HelperError("NotFound", `USB device ${busId} has no block device.`);
+      return smart.read(blockDevice);
     },
     "zpool.listImportable": async () => ({ pools: await zfs.listImportablePools() }),
     "zpool.listImported": async () => ({ pools: await zfs.listImportedPools() }),

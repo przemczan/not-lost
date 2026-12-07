@@ -47,6 +47,20 @@ export function formatClock(value: string | null | undefined): string {
   return format(clockFormat, value);
 }
 
+/** How long ago a time was, against `now` in ms: "just now", "5 min ago", "2 h ago", "3 days ago"; an em dash when there is none. */
+export function formatTimeAgo(value: string | null | undefined, now: number): string {
+  if (value === null || value === undefined) return MISSING_VALUE;
+  const time = Date.parse(value);
+  if (Number.isNaN(time)) return value;
+  const minutes = Math.floor(Math.max(0, now - time) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
 /** A time in UTC, for the audit log; an em dash when there is none. */
 export function formatUtcTime(value: string | null | undefined): string {
   return format(utcFormat, value);

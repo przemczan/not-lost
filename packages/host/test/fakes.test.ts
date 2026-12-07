@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CommandFailed, UsbDeviceAbsent } from "../src/errors.ts";
 import { FakeRsyncPort } from "../src/fakes/rsync.ts";
+import { FakeSmartPort, healthySmartReport } from "../src/fakes/smart.ts";
 import { FakeSmbPort } from "../src/fakes/smb.ts";
 import { FakeUsbPort } from "../src/fakes/usb.ts";
 import { FakeZfsPort } from "../src/fakes/zfs.ts";
@@ -170,5 +171,27 @@ describe("FakeZfsPort", () => {
         createdAtEpochSeconds: 1767225600,
       }),
     ]);
+  });
+});
+
+describe("FakeSmartPort", () => {
+  it("answers a healthy ATA report until a disk is given its own reading, and logs each read", async () => {
+    const smart = new FakeSmartPort();
+    expect(await smart.read("sdb")).toEqual({ kind: "report", report: healthySmartReport() });
+    smart.setReport("sdc", { pendingSectors: 8 });
+    smart.setReading("sdd", { kind: "unavailable", reason: "No pass-through." });
+    expect(await smart.read("sdc")).toMatchObject({ kind: "report", report: { protocol: "ata", passed: true, pendingSectors: 8 } });
+    expect(await smart.read("sdd")).toEqual({ kind: "unavailable", reason: "No pass-through." });
+    smart.setDefaultReading({ kind: "unavailable", reason: "None." });
+    expect(await smart.read("sde")).toEqual({ kind: "unavailable", reason: "None." });
+    expect(smart.reads).toEqual(["sdb", "sdc", "sdd", "sde"]);
+  });
+
+  it("fails one read when told to", async () => {
+    const smart = new FakeSmartPort();
+    smart.failures.failNext("read", new CommandFailed(["smartctl"], 2, "open failed"));
+    await expect(smart.read("sdb")).rejects.toBeInstanceOf(CommandFailed);
+    await smart.read("sdb");
+    expect(smart.reads).toEqual(["sdb"]);
   });
 });

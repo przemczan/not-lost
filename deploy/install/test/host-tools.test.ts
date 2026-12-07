@@ -34,31 +34,39 @@ describe("check_zfs", () => {
   });
 });
 
-describe("check_rsync, check_mount_cifs and check_hdparm", () => {
+describe("check_rsync, check_mount_cifs, check_hdparm and check_smartctl", () => {
   it("are ok when installed", () => {
     expect(check("check_rsync", { rsync: "echo 'rsync  version 3.2.7  protocol version 31'" }).stdout).toBe(
       "ok rsync rsync  version 3.2.7  protocol version 31\n",
     );
     expect(check("check_mount_cifs", { "mount.cifs": "true" }).stdout).toMatch(/^ok mount\.cifs \//);
     expect(check("check_hdparm", { hdparm: "true" }).stdout).toMatch(/^ok hdparm \//);
+    expect(check("check_smartctl", { smartctl: "true" }).stdout).toMatch(/^ok smartctl \//);
   });
 
   it("are missing when not", () => {
     expect(check("PATH=/nonexistent; check_rsync", {}).stdout).toMatch(/^missing rsync /);
     expect(check("PATH=/nonexistent; check_mount_cifs", {}).stdout).toMatch(/^missing mount\.cifs /);
     expect(check("PATH=/nonexistent; check_hdparm", {}).stdout).toMatch(/^missing hdparm /);
+    expect(check("PATH=/nonexistent; check_smartctl", {}).stdout).toMatch(/^missing smartctl .*smartmontools/);
   });
 });
 
 describe("check_host_tools", () => {
   it("prints one line per tool and fails when one is not ok", () => {
-    const result = check("check_host_tools", { zfs: "echo zfs-2.0.7", rsync: "echo rsync", "mount.cifs": "true", hdparm: "true" });
+    const result = check("check_host_tools", {
+      zfs: "echo zfs-2.0.7",
+      rsync: "echo rsync",
+      "mount.cifs": "true",
+      hdparm: "true",
+      smartctl: "true",
+    });
     expect(
       result.stdout
         .trim()
         .split("\n")
         .map((line) => line.split(" ")[0]),
-    ).toEqual(["old", "ok", "ok", "ok"]);
+    ).toEqual(["old", "ok", "ok", "ok", "ok"]);
     expect(result.status).toBe(1);
   });
 

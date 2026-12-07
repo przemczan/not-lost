@@ -9,13 +9,25 @@ import type {
   SleepStep,
 } from "@notlost/contracts";
 import type { Database, DiskRow } from "@notlost/core";
-import { clearProblem, getDisk, listDisks, recordSpace, recordWake, setDiskPort, setProblem, updateDiskSettings } from "@notlost/core";
+import {
+  clearProblem,
+  getDisk,
+  getHealth,
+  listDisks,
+  recordHealth,
+  recordSpace,
+  recordWake,
+  setDiskPort,
+  setProblem,
+  updateDiskSettings,
+} from "@notlost/core";
 import type { Clock } from "../../clock.ts";
 import type { HelperClient } from "../../helper/index.ts";
 import type { AuditLog } from "../audit/audit-log.ts";
 import { Additions } from "./addition.ts";
 import { deriveState, findInSnapshot, toDetail, toSummary } from "./disk-state.ts";
 import { isPersistedProblem, toDiskError } from "./errors.ts";
+import { performHealthRead } from "./health-read.ts";
 import { checkLabel } from "./labels.ts";
 import { LeaseBook } from "./leases.ts";
 import { busyRetrier, OperationQueue } from "./operation-queue.ts";
@@ -71,6 +83,8 @@ class DiskService implements DiskDevices {
   readonly #wakes = new Map<string, Promise<AwakeDisk>>();
   readonly #lastEmitted = new Map<string, string>();
   readonly #listeners = new Set<StateListener>();
+  /** The disks whose health read is queued or running, so a refresh never queues a second one. */
+  readonly #healthReads = new Set<string>();
   #rebuilt = false;
   #closed = false;
 
@@ -295,6 +309,7 @@ class DiskService implements DiskDevices {
         helperAvailable: this.#presence.helperAvailable,
         progress: this.#progress.get(disk.id) ?? null,
         leases: this.#leaseBook,
+        health: getHealth(this.#database.db, disk.id),
       },
       this.#clock(),
     );
@@ -333,7 +348,42 @@ class DiskService implements DiskDevices {
     const { snapshot } = this.#presence;
     if (disk.problemCode === "not-found" && findInSnapshot(disk, snapshot).kind !== "notFound") clearProblem(this.#database.db, disk.id);
     const pool = snapshot?.imported.find((candidate) => candidate.guid === disk.poolGuid);
-    if (pool !== undefined) this.#saveSpace(disk, pool);
+    if (pool !== undefined) {
+      this.#saveSpace(disk, pool);
+      this.#refreshHealth(disk.id);
+    }
+  }
+
+  /** While a disk stays awake, its health is read again once the last read is `healthRefreshMs` old. */
+  #refreshHealth(diskId: string): void {
+    // A wake or a sleep in progress: the wake reads the health itself when it is done.
+    if (this.#progress.has(diskId)) return;
+    const health = getHealth(this.#database.db, diskId);
+    const stale = health === null || this.#clock().getTime() - Date.parse(health.readAt) >= this.#timings.healthRefreshMs;
+    if (stale) this.#readHealth(diskId);
+  }
+
+  /**
+   * Queues a SMART read on the disk's operation queue, behind whatever runs now, so it never races a wake or a sleep;
+   * it reads only a disk that is awake with its pool imported. Nothing waits on it and it never fails: a read that
+   * gives no report is saved as `unknown`. A second read while one is queued or running is not queued.
+   */
+  #readHealth(diskId: string): void {
+    if (this.#closed || this.#healthReads.has(diskId)) return;
+    this.#healthReads.add(diskId);
+    void this.#queue
+      .run(diskKey(diskId), async () => {
+        const disk = getDisk(this.#database.db, diskId);
+        if (disk === undefined || this.#closed) return;
+        const health = await performHealthRead(this.#env, disk);
+        if (health === null || this.#closed || getDisk(this.#database.db, diskId) === undefined) return;
+        recordHealth(this.#database.db, diskId, health);
+        this.#emit(diskId);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.#healthReads.delete(diskId);
+      });
   }
 
   #saveSpace(disk: DiskRow, pool: ImportedPool): void {
@@ -385,6 +435,8 @@ class DiskService implements DiskDevices {
       recordSpace(db, diskId, { sizeBytes: result.pool.sizeBytes, allocatedBytes: result.pool.allocatedBytes, at });
       if (result.locked) setProblem(db, diskId, { code: "locked", message: LOCKED_MESSAGE, at });
       else clearProblem(db, diskId);
+      // Queued behind this wake: the wake reports awake first and never waits on the read.
+      this.#readHealth(diskId);
       return { poolName: result.poolName, poolGuid: result.poolGuid, locked: result.locked };
     } catch (error) {
       const failure = toDiskError(error);

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultMigrationsFolder } from "./database.ts";
-import { IN_MEMORY, migrate, openDatabase, schemaInfo } from "./index.ts";
+import { getHealth, IN_MEMORY, migrate, openDatabase, recordHealth, schemaInfo } from "./index.ts";
 import { disks } from "./schema.ts";
 
 let directory = "";
@@ -60,6 +60,31 @@ describe("migrate", () => {
     migrate(database);
 
     expect(database.db.select({ spinDownOnSleep: disks.spinDownOnSleep }).from(disks).all()).toEqual([{ spinDownOnSleep: true }]);
+    database.sqlite.close();
+  });
+
+  it("adds an empty health table, so a disk saved before it has no health yet", () => {
+    const before = join(directory, "drizzle");
+    cpSync(defaultMigrationsFolder, before, { recursive: true });
+    const journalPath = join(before, "meta", "_journal.json");
+    const journal: unknown = JSON.parse(readFileSync(journalPath, "utf8"));
+    if (!isJournal(journal)) throw new Error("The migration journal has no entries.");
+    journal.entries = journal.entries.filter((entry) => entry.tag < "0010");
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const database = openDatabase(IN_MEMORY);
+    migrate(database, before);
+    database.sqlite
+      .prepare(
+        `INSERT INTO disks (id, label, usb_vendor, usb_product, usb_serial, usb_port, created_at, updated_at)
+         VALUES ('d1', 'Old', '1058', '2621', 'WX12', '2-1', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+      )
+      .run();
+
+    migrate(database);
+
+    expect(getHealth(database.db, "d1")).toBeNull();
+    recordHealth(database.db, "d1", { report: null, unavailableReason: "no data", readAt: "2026-01-02T00:00:00.000Z" });
+    expect(getHealth(database.db, "d1")).toMatchObject({ unavailableReason: "no data" });
     database.sqlite.close();
   });
 });

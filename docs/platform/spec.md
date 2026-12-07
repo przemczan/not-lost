@@ -58,7 +58,7 @@ See [0005](decisions/0005-management-command.md).
 - Config: `/etc/notlost/config.env`. Secrets key: `/etc/notlost/credentials/master.key`, root only.
 - Data and backups: `/var/lib/notlost/`. Logs: journald.
 - A daily timer backs up the database, keeping 7; a backup is also made before each migration. Backups do not contain the key, which the user keeps separately.
-- The installer installs `rsync`, `cifs-utils` and `hdparm`. ZFS tools are only checked; `notlost doctor` reports them.
+- The installer installs `rsync`, `cifs-utils`, `hdparm` and `smartmontools`. ZFS tools are only checked; `notlost doctor` reports them.
 
 See [0006](decisions/0006-layout-backups-and-host-tools.md).
 
