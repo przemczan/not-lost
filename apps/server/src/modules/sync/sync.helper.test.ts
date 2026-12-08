@@ -2,11 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auditPageSchema, jobDetailSchema, runDetailSchema, runLogPageSchema } from "@notlost/contracts";
-import { insertDisk } from "@notlost/core";
 import { relocateMountpoints, startTestHelper, type TestHelper } from "@notlost/helper/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHelperClient } from "../../helper/index.ts";
 import { startTestServer, type TestServer } from "../../test-support.ts";
+import { seedDisk } from "../disks/test-kit.ts";
 
 const SHARE = { address: "//nas/photos", username: "me", password: "secret" } as const;
 
@@ -39,22 +39,7 @@ beforeEach(async () => {
     clock: () => new Date(),
     diskTimings: { presenceIntervalMs: 25, wakePollMs: 10 },
   });
-  insertDisk(
-    server.app.database.db,
-    {
-      id: "d1",
-      label: "Photos disk",
-      usbVendor: "0781",
-      usbProduct: "5583",
-      usbSerial: "S1",
-      usbPort: "2-1",
-      usbModel: null,
-      sizeBytes: null,
-      poolName: "tank",
-      poolGuid,
-    },
-    new Date().toISOString(),
-  );
+  seedDisk(server.app.database.db, { id: "d1", label: "Photos disk", serial: "S1", busId: "2-1", poolName: "tank", guid: poolGuid });
   await server.signIn();
   await server.app.services.sync.ready;
 });
@@ -66,7 +51,7 @@ afterEach(async () => {
 });
 
 describe("sync jobs and runs on a real helper", () => {
-  it("creates a job, runs it through the disk's queue and audits the mirror's deletions", async () => {
+  it("creates a job, runs it through the pool's queue and audits the mirror's deletions", async () => {
     const created = await server.request({
       method: "POST",
       url: "/api/jobs",
@@ -74,7 +59,7 @@ describe("sync jobs and runs on a real helper", () => {
         name: "Photos",
         ...SHARE,
         sourceSubpath: "",
-        diskId: "d1",
+        poolId: "pool-d1",
         destinationPath: "backups/photos",
         mirror: true,
         excludes: [],
@@ -99,6 +84,10 @@ describe("sync jobs and runs on a real helper", () => {
     );
     expect(run).toMatchObject({
       jobName: "Photos",
+      poolId: "pool-d1",
+      poolName: "tank",
+      diskLabel: "Photos disk",
+      diskIds: ["d1"],
       filesCopied: 1,
       bytesCopied: 7,
       filesDeleted: 2,
@@ -116,6 +105,7 @@ describe("sync jobs and runs on a real helper", () => {
     const audit = auditPageSchema.parse((await server.request({ method: "GET", url: "/api/audit" })).json());
     const mirrorDeletes = audit.entries.filter((entry) => entry.action === "mirror-delete");
     expect(mirrorDeletes).toHaveLength(1);
+    expect(mirrorDeletes[0]).toMatchObject({ pool: { id: "pool-d1", name: "tank" }, disk: { id: "d1", name: "Photos disk" } });
     expect(mirrorDeletes[0]?.detail).toBe(`Run ${runId} of job "Photos" deleted 2 files: old/a.jpg, old/b.jpg.`);
     expect(helper.fakes.smb.mountTable().size).toBe(0);
   });

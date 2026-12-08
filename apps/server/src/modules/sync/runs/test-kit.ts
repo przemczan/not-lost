@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunDetail } from "@notlost/contracts";
 import {
+  addDisk,
   encryptSecret,
   getSyncJob,
   getSyncRun,
-  insertDisk,
   insertSyncJob,
   insertSyncRun,
   openDatabase,
@@ -20,32 +20,35 @@ import type { RsyncEvent, RsyncResult, RsyncRun } from "@notlost/host";
 import type { Clock } from "../../../clock.ts";
 import { createHelperClient, type HelperClient } from "../../../helper/index.ts";
 import type { AuditRecord } from "../../audit/audit-log.ts";
-import { DiskError, type EnsuredDisk, type LeaseId } from "../../disks/index.ts";
+import { DiskError, type AwakePool, type LeaseId } from "../../disks/index.ts";
 import { NoticeRegistry } from "../../notices/notice-registry.ts";
 import type { RunDisks, RunLogger, Timers } from "./env.ts";
 import { createRunService, type RunEngine } from "./run-service.ts";
 
-interface FakeDisk {
+interface FakePool {
   readonly poolName: string;
   readonly poolGuid: string;
   locked: boolean;
 }
 
-/** The disk devices a run sees: disks that are awake, or fail or wait to wake, and a record of the run leases. */
+/** The disk devices a run sees: Pools that are awake, or fail or wait to wake, and a record of the run leases. */
 export class FakeRunDisks implements RunDisks {
   readonly ready: Promise<void> = Promise.resolve();
   /** `acquire <runId>` and `release <runId>`, in order. */
   readonly leaseLog: string[] = [];
+  /** The Pool of each run lease taken, by run id. */
+  readonly leasedPools = new Map<string, string>();
   readonly #held = new Map<LeaseId, string>();
-  readonly #disks = new Map<string, FakeDisk>();
+  readonly #pools = new Map<string, FakePool>();
   readonly #wakeFailures = new Map<string, DiskError>();
   readonly #wakeGates = new Map<string, Promise<void>>();
   #leaseCount = 0;
 
   readonly leases: RunDisks["leases"] = {
-    acquireRun: (_diskId, { runId }) => {
+    acquireRun: (poolId, { runId }) => {
       const leaseId = `lease-${++this.#leaseCount}`;
       this.#held.set(leaseId, runId);
+      this.leasedPools.set(runId, poolId);
       this.leaseLog.push(`acquire ${runId}`);
       return leaseId;
     },
@@ -57,8 +60,8 @@ export class FakeRunDisks implements RunDisks {
     },
   };
 
-  add(diskId: string, pool: { readonly poolName: string; readonly poolGuid: string }): void {
-    this.#disks.set(diskId, { ...pool, locked: false });
+  add(poolId: string, pool: { readonly poolName: string; readonly poolGuid: string }): void {
+    this.#pools.set(poolId, { ...pool, locked: false });
   }
 
   /** The runs holding a lease now. */
@@ -66,38 +69,33 @@ export class FakeRunDisks implements RunDisks {
     return [...this.#held.values()];
   }
 
-  lock(diskId: string): void {
-    const disk = this.#disks.get(diskId);
-    if (disk !== undefined) disk.locked = true;
+  lock(poolId: string): void {
+    const pool = this.#pools.get(poolId);
+    if (pool !== undefined) pool.locked = true;
   }
 
-  failWake(diskId: string, error: DiskError): void {
-    this.#wakeFailures.set(diskId, error);
+  failWake(poolId: string, error: DiskError): void {
+    this.#wakeFailures.set(poolId, error);
   }
 
-  /** Wakes of the disk wait until the returned function is called. */
-  holdWake(diskId: string): () => void {
+  /** Wakes of the Pool wait until the returned function is called. */
+  holdWake(poolId: string): () => void {
     const gate = Promise.withResolvers<void>();
-    this.#wakeGates.set(diskId, gate.promise);
+    this.#wakeGates.set(poolId, gate.promise);
     return () => {
-      this.#wakeGates.delete(diskId);
+      this.#wakeGates.delete(poolId);
       gate.resolve();
     };
   }
 
-  async ensureAwake(diskId: string, options: { readonly signal?: AbortSignal } = {}): Promise<EnsuredDisk> {
-    const gate = this.#wakeGates.get(diskId);
+  async ensurePoolAwake(poolId: string, options: { readonly signal?: AbortSignal } = {}): Promise<AwakePool> {
+    const gate = this.#wakeGates.get(poolId);
     if (gate !== undefined) await untilAborted(gate, options.signal);
-    const failure = this.#wakeFailures.get(diskId);
+    const failure = this.#wakeFailures.get(poolId);
     if (failure !== undefined) throw failure;
-    const disk = this.#disks.get(diskId);
-    if (disk === undefined) throw new DiskError("unknown-disk", "No such disk.");
-    return { diskId, poolName: disk.poolName, poolGuid: disk.poolGuid, locked: disk.locked };
-  }
-
-  get(diskId: string): { poolName: string; poolGuid: string } | null {
-    const disk = this.#disks.get(diskId);
-    return disk === undefined ? null : { poolName: disk.poolName, poolGuid: disk.poolGuid };
+    const pool = this.#pools.get(poolId);
+    if (pool === undefined) throw new DiskError("unknown-pool", "No such pool.");
+    return { poolId, poolName: pool.poolName, poolGuid: pool.poolGuid, locked: pool.locked };
   }
 }
 
@@ -180,7 +178,8 @@ function heldCopy(): { readonly run: RsyncRun; readonly control: HeldCopy } {
 
 export interface JobSeed {
   readonly name?: string;
-  readonly diskId?: string;
+  /** Default `pool-d1`, the Pool of `addDisk()`. */
+  readonly poolId?: string;
   readonly sourceSubpath?: string;
   readonly destinationPath?: string;
   readonly mirror?: boolean;
@@ -254,26 +253,41 @@ export class RunHarness {
     return this.runs;
   }
 
-  addDisk(diskId = "d1", poolName = "tank"): void {
-    const poolGuid = this.helper.fakes.zfsHost.addPool({ name: poolName, imported: true });
-    mkdirSync(join(this.#poolRoot, poolName));
-    insertDisk(
+  /** A Disk with one Single Pool, `pool-<diskId>`, imported; returns the Pool's id. */
+  addDisk(diskId = "d1", poolName = "tank"): string {
+    return this.addDiskWithPools(diskId, [poolName])[0] ?? "";
+  }
+
+  /** A Disk with a Single Pool per name, `pool-<diskId>` then `pool-<diskId>-2` and on, each imported; returns their ids. */
+  addDiskWithPools(diskId: string, poolNames: readonly string[]): string[] {
+    const pools = poolNames.map((name, index) => {
+      const guid = this.helper.fakes.zfsHost.addPool({ name, imported: true });
+      mkdirSync(join(this.#poolRoot, name));
+      const id = index === 0 ? `pool-${diskId}` : `pool-${diskId}-${index + 1}`;
+      this.disks.add(id, { poolName: name, poolGuid: guid });
+      return { id, name, guid };
+    });
+    addDisk(
       this.database.db,
       {
-        id: diskId,
-        label: `Disk ${diskId}`,
-        usbVendor: "0781",
-        usbProduct: "5583",
-        usbSerial: diskId,
-        usbPort: "2-1",
-        usbModel: null,
-        sizeBytes: null,
-        poolName,
-        poolGuid,
+        disk: {
+          id: diskId,
+          label: `Disk ${diskId}`,
+          usbVendor: "0781",
+          usbProduct: "5583",
+          usbSerial: diskId,
+          usbPort: "2-1",
+          usbModel: null,
+          sizeBytes: null,
+        },
+        pools: pools.map((pool) => ({
+          pool: { ...pool, layout: "single" as const },
+          members: [{ diskId, vdevGuid: null, partitionUuid: null, wholeDisk: null }],
+        })),
       },
       new Date().toISOString(),
     );
-    this.disks.add(diskId, { poolName, poolGuid });
+    return pools.map((pool) => pool.id);
   }
 
   /** A child dataset of an added pool, such as `backups`, mounted in a folder of its own below the pool's. */
@@ -301,7 +315,7 @@ export class RunHarness {
         name,
         shareId,
         sourceSubpath: seed.sourceSubpath ?? "",
-        diskId: seed.diskId ?? "d1",
+        poolId: seed.poolId ?? "pool-d1",
         destinationPath: seed.destinationPath ?? `backups/${id.slice(0, 8)}`,
         mirror: seed.mirror ?? false,
         excludes: [...(seed.excludes ?? [])],
@@ -349,7 +363,8 @@ export class RunHarness {
       id,
       jobId,
       jobName: job.job.name,
-      diskId: job.job.diskId,
+      poolId: job.job.poolId,
+      poolName: job.poolName,
       diskLabel: job.diskLabel,
       trigger: "manual",
       queuedAt: new Date().toISOString(),

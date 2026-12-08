@@ -1,13 +1,14 @@
-import type { SyncRunRow } from "@notlost/core";
+import type { Db, SyncRunRow } from "@notlost/core";
 import type { AuditLog } from "../../audit/audit-log.ts";
+import { poolAuditSubject } from "../../audit/pool-subject.ts";
 
 /** A mirror run that deleted files is audited, whatever its status; a dry run deleted nothing. */
-export function auditMirrorDeletions(audit: Pick<AuditLog, "record">, row: SyncRunRow, deletedPaths: readonly string[]): void {
+export function auditMirrorDeletions(db: Db, audit: Pick<AuditLog, "record">, row: SyncRunRow, deletedPaths: readonly string[]): void {
   const filesDeleted = row.filesDeleted ?? 0;
   if (row.settings?.mirror !== true || row.dryRun || filesDeleted <= 0) return;
   audit.record({
     action: "mirror-delete",
-    disk: { id: row.diskId, name: row.diskLabel },
+    ...poolAuditSubject(db, { id: row.poolId, name: row.poolName }),
     result: row.status === "succeeded" ? "succeeded" : "failed",
     detail: mirrorDeleteDetail(row, filesDeleted, deletedPaths),
   });

@@ -1,4 +1,4 @@
-import type { HelperResult } from "@notlost/contracts";
+import type { HelperResult, HostPoolMember } from "@notlost/contracts";
 
 export type UsbDevice = HelperResult<"usb.list">["devices"][number];
 
@@ -41,4 +41,12 @@ export function findDisk(disk: DiskFingerprint, devices: readonly UsbDevice[]): 
 /** Whether this device is the disk, for listing which USB disks are already added. */
 export function isAddedDisk(disk: DiskFingerprint, device: UsbDevice): boolean {
   return findDisk(disk, [device]).kind === "found";
+}
+
+/**
+ * The member of a pool listing that sits on this USB device: the leaf device whose disk is one of the device's block
+ * devices (devices 0006). A Pool itself is recognised by its GUID, never its name.
+ */
+export function memberOnDevice(members: readonly HostPoolMember[], device: UsbDevice): HostPoolMember | undefined {
+  return members.find((member) => device.blockDevices.includes(member.disk));
 }

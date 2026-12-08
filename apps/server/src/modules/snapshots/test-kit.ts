@@ -87,7 +87,7 @@ export class SnapshotHarness {
     return this.h.client.callsTo("zfs.destroySnapshots").map((call) => JSON.parse(call.slice(call.indexOf(" ") + 1)) as never);
   }
 
-  /** Runs the after-run hook as a run of the disk would, of a job whose destination is `data/photos` unless given. */
+  /** Runs the after-run hook as a run on the disk's Pool would, of a job whose destination is `data/photos` unless given. */
   async runHook(
     disk: KnownDisk,
     options: { readonly signal?: AbortSignal; readonly destination?: string } = {},
@@ -95,11 +95,11 @@ export class SnapshotHarness {
     void this.snapshots;
     if (this.#hook === undefined) throw new Error("The hook is not registered.");
     const log: string[] = [];
-    const context: Pick<AfterRunContext, "disk" | "signal" | "step" | "log"> & {
+    const context: Pick<AfterRunContext, "pool" | "signal" | "step" | "log"> & {
       readonly run: { readonly settings: { readonly destinationPath: string } };
     } = {
       run: { settings: { destinationPath: options.destination ?? "data/photos" } },
-      disk: { diskId: disk.id, poolName: disk.poolName, poolGuid: disk.guid },
+      pool: { poolId: disk.poolId, poolName: disk.poolName, poolGuid: disk.guid },
       signal: options.signal ?? new AbortController().signal,
       step: (name) => void log.push(`step ${name}`),
       log: (kind, text) => void log.push(`${kind} ${text}`),

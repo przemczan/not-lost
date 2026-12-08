@@ -43,31 +43,31 @@ export function useBrowseLocation(): { location: BrowseLocation; go: (next: Brow
   return { location, go: (next) => setSearch(browseSearch(next)) };
 }
 
-export const filesQueryKey = (diskId: string) => ["files", diskId] as const;
-const listingQueryKey = (diskId: string, { dataset, snapshot, path, page }: BrowseLocation) =>
-  [...filesQueryKey(diskId), dataset ?? "", snapshot ?? "", path, page] as const;
+export const filesQueryKey = (poolId: string) => ["files", poolId] as const;
+const listingQueryKey = (poolId: string, { dataset, snapshot, path, page }: BrowseLocation) =>
+  [...filesQueryKey(poolId), dataset ?? "", snapshot ?? "", path, page] as const;
 
-const diskPath = (route: { readonly path: string }, diskId: string) => route.path.replace(":diskId", encodeURIComponent(diskId));
+const poolPath = (route: { readonly path: string }, poolId: string) => route.path.replace(":poolId", encodeURIComponent(poolId));
 
-export function listingUrl(diskId: string, { dataset, snapshot, path, page }: BrowseLocation): string {
+export function listingUrl(poolId: string, { dataset, snapshot, path, page }: BrowseLocation): string {
   const params = new URLSearchParams();
   if (dataset !== undefined) params.set("dataset", dataset);
   if (snapshot !== undefined) params.set("snapshot", snapshot);
   params.set("path", path);
   params.set("page", String(page));
-  return `${diskPath(listFilesRoute, diskId)}?${params.toString()}`;
+  return `${poolPath(listFilesRoute, poolId)}?${params.toString()}`;
 }
 
 /**
  * One page of a folder. Every request keeps the browse session open, so it is only asked while the disk is awake
  * and the session wasn't ended here. Another page of the same folder keeps the page shown until it arrives.
  */
-export function useFileListing(diskId: string, location: BrowseLocation, enabled: boolean) {
-  const key = listingQueryKey(diskId, location);
+export function useFileListing(poolId: string, location: BrowseLocation, enabled: boolean) {
+  const key = listingQueryKey(poolId, location);
   const sameFolder = (other: readonly unknown[]) => other[2] === key[2] && other[3] === key[3] && other[4] === key[4];
   return useQuery({
     queryKey: key,
-    queryFn: () => fetchJson(listFilesRoute.response, listingUrl(diskId, location)),
+    queryFn: () => fetchJson(listFilesRoute.response, listingUrl(poolId, location)),
     enabled,
     placeholderData: (previous, previousQuery) =>
       previousQuery !== undefined && sameFolder(previousQuery.queryKey) ? previous : undefined,
@@ -75,11 +75,11 @@ export function useFileListing(diskId: string, location: BrowseLocation, enabled
 }
 
 /** End browsing: the server lets the lease go, and the listings asked so far are forgotten. */
-export function useEndBrowsing(diskId: string) {
+export function useEndBrowsing(poolId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => sendJson("DELETE", diskPath(endBrowseSessionRoute, diskId)),
-    onSuccess: () => queryClient.removeQueries({ queryKey: filesQueryKey(diskId) }),
+    mutationFn: () => sendJson("DELETE", poolPath(endBrowseSessionRoute, poolId)),
+    onSuccess: () => queryClient.removeQueries({ queryKey: filesQueryKey(poolId) }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["disks"] }),
   });
 }

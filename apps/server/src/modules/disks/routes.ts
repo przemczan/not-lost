@@ -12,10 +12,13 @@ import {
   importAnywayRoute,
   listDisksRoute,
   listUsbDisksRoute,
+  poolIdParamsSchema,
   sleepDiskRoute,
+  sleepPoolRoute,
   startAdditionRoute,
   updateDiskRoute,
   wakeDiskRoute,
+  wakePoolRoute,
   type DiskEvent,
   type ErrorBody,
 } from "@notlost/contracts";
@@ -41,6 +44,7 @@ const refusalStatus: Partial<Record<DiskErrorCode, 400 | 404 | 409>> = {
   "browse-open": 409,
   "not-applicable": 409,
   "unknown-disk": 404,
+  "unknown-pool": 404,
 };
 
 const errorSchemas = { 400: errorBodySchema, 404: errorBodySchema, 409: errorBodySchema } as const;
@@ -61,7 +65,7 @@ function refuse(reply: FastifyReply, error: unknown): void {
   if (error instanceof DiskError) {
     const status = refusalStatus[error.code];
     if (status !== undefined) {
-      const code = error.code === "unknown-disk" ? "not-found" : error.code;
+      const code = error.code === "unknown-disk" || error.code === "unknown-pool" ? "not-found" : error.code;
       void reply.code(status).send({ code, message: error.message });
       return;
     }
@@ -96,7 +100,7 @@ function frame(event: DiskEvent): string {
   return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 }
 
-/** The disks routes, from their contracts. All sit under `/api`, so the session guard and the CSRF check cover them. */
+/** The disks and pools routes, from their contracts. All sit under `/api`, so the session guard and the CSRF check cover them. */
 export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, options: DiskRoutesOptions = {}): void {
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const heartbeatMs = options.heartbeatMs ?? DISK_EVENTS_HEARTBEAT_MS;
@@ -264,13 +268,50 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
   });
 
   typed.route({
-    method: importAnywayRoute.method,
-    url: importAnywayRoute.path,
-    schema: { params: diskIdParamsSchema, body: importAnywayRoute.body, response: acceptedSchemas },
+    method: wakePoolRoute.method,
+    url: wakePoolRoute.path,
+    schema: { params: poolIdParamsSchema, response: acceptedSchemas },
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        await startInBackground(app, disks.importAnyway(request.params.diskId, request.body));
+        await startInBackground(app, disks.wakePool(request.params.poolId));
+        void reply.code(202).send(undefined);
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: sleepPoolRoute.method,
+    url: sleepPoolRoute.path,
+    schema: { params: poolIdParamsSchema, body: sleepPoolRoute.body, response: acceptedSchemas },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        await startInBackground(
+          app,
+          disks.sleepPool(request.params.poolId, request.body.endBrowsing === undefined ? {} : { endBrowsing: request.body.endBrowsing }),
+        );
+        void reply.code(202).send(undefined);
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: importAnywayRoute.method,
+    url: importAnywayRoute.path,
+    schema: { params: poolIdParamsSchema, body: importAnywayRoute.body, response: acceptedSchemas },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        await startInBackground(app, disks.importAnyway(request.params.poolId, request.body));
         void reply.code(202).send(undefined);
         return undefined;
       } catch (error) {

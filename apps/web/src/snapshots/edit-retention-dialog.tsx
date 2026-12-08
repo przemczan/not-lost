@@ -63,16 +63,16 @@ function readDraft(draft: Draft): { policy: RetentionPolicy | null; errors: Part
  * is asleep, why it can't say. Reports how many would go, for the Save button.
  */
 function PrunePreview({
-  diskId,
+  poolId,
   body,
   edited,
 }: {
-  readonly diskId: string;
+  readonly poolId: string;
   readonly body: PreviewRetentionBody;
   /** The dataset being edited; the rows of the datasets below it say they inherit. Null for the disk's policy. */
   readonly edited: string | null;
 }) {
-  const preview = useRetentionPreview(diskId, body);
+  const preview = useRetentionPreview(poolId, body);
   if (preview.isPending) {
     return (
       <output className="flex items-center gap-2 type-body text-fg-2">
@@ -135,8 +135,8 @@ function PrunePreview({
 }
 
 /** How many `dataset@name` the preview of `body` would remove, once it is known; for "Save and remove N". */
-function usePrunedCount(diskId: string, body: PreviewRetentionBody | null): number | null {
-  const preview = useRetentionPreview(diskId, body);
+function usePrunedCount(poolId: string, body: PreviewRetentionBody | null): number | null {
+  const preview = useRetentionPreview(poolId, body);
   return preview.data?.available === true && preview.data.wouldRemove.length > 0 ? preview.data.wouldRemove.length : null;
 }
 
@@ -144,7 +144,7 @@ function usePrunedCount(diskId: string, body: PreviewRetentionBody | null): numb
 export type RetentionTarget = { kind: "disk" } | { kind: "dataset"; dataset: DatasetSummary; datasets: readonly DatasetSummary[] };
 
 export interface EditRetentionDialogProps {
-  diskId: string;
+  poolId: string;
   target: RetentionTarget;
   settings: RetentionSettings;
   onClose: () => void;
@@ -170,15 +170,15 @@ function inheritingFrom(dataset: DatasetSummary, datasets: readonly DatasetSumma
  * Lowering the effective counts shows what the next prune would remove and makes Save a danger button, which
  * confirms the lowering.
  */
-export function EditRetentionDialog({ diskId, target, settings, onClose }: EditRetentionDialogProps) {
+export function EditRetentionDialog({ poolId, target, settings, onClose }: EditRetentionDialogProps) {
   const dataset = target.kind === "dataset" ? target.dataset : null;
   const inherited = dataset === null ? null : inheritedRetention(dataset, settings);
   const saved = dataset === null ? settings.disk : dataset.retention.policy;
   const [mode, setMode] = useState<Mode>(dataset !== null && dataset.retention.source !== "own" ? "parent" : "own");
   const [draft, setDraft] = useState<Draft>(draftOf(saved));
   const [showErrors, setShowErrors] = useState(false);
-  const saveDisk = useSaveRetention(diskId);
-  const saveDataset = useSaveDatasetRetention(diskId);
+  const saveDisk = useSaveRetention(poolId);
+  const saveDataset = useSaveDatasetRetention(poolId);
   const save = dataset === null ? saveDisk : saveDataset;
 
   const read = readDraft(draft);
@@ -193,7 +193,7 @@ export function EditRetentionDialog({ diskId, target, settings, onClose }: EditR
       : dataset === null
         ? { policy: ownPolicy }
         : { dataset: dataset.name, policy: ownPolicy };
-  const pruned = usePrunedCount(diskId, previewBody);
+  const pruned = usePrunedCount(poolId, previewBody);
 
   const reset = () => {
     saveDisk.reset();
@@ -303,7 +303,7 @@ export function EditRetentionDialog({ diskId, target, settings, onClose }: EditR
             {mode === "own" && counts}
           </>
         )}
-        {lowered && previewBody !== null && <PrunePreview diskId={diskId} body={previewBody} edited={dataset?.name ?? null} />}
+        {lowered && previewBody !== null && <PrunePreview poolId={poolId} body={previewBody} edited={dataset?.name ?? null} />}
         {save.isError && (
           <Alert tone="danger" title="Couldn't save the retention">
             {errorMessage(save.error)}

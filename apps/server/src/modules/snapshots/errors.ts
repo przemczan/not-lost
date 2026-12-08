@@ -3,7 +3,7 @@ import { DiskError } from "../disks/index.ts";
 import { SnapshotError } from "./types.ts";
 
 /**
- * The pool went away between `requireAwake` and the helper call: the helper's own check ("Pool X is not imported."),
+ * The pool went away between `requirePoolAwake` and the helper call: the helper's own check ("Pool X is not imported."),
  * or ZFS's answer for the pool itself. A missing snapshot of an imported pool is not this.
  */
 export function isPoolGone(error: unknown, pool: string): boolean {
@@ -21,8 +21,9 @@ export function messageOf(error: unknown): string {
 export function toSnapshotError(error: unknown, pool: string | null): unknown {
   if (error instanceof SnapshotError) return error;
   if (error instanceof DiskError) {
+    if (error.code === "unknown-pool") return new SnapshotError("not-found", "There is no such pool.", { cause: error });
     if (error.code === "unknown-disk") return new SnapshotError("not-found", "There is no such disk.", { cause: error });
-    // `not-found` from the disk means unplugged, not unknown: the pool is out of reach, as when asleep.
+    // `not-found` from the Pool means a Disk is unplugged, not unknown: the pool is out of reach, as when asleep.
     if (error.code === "not-found") return new SnapshotError("asleep", error.message, { cause: error });
     return new SnapshotError(error.code, error.message, { cause: error });
   }

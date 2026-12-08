@@ -10,7 +10,7 @@ export const LABEL_MAX = 200;
 const DATASET_MISSING = "Choose a dataset.";
 
 export interface TakeSnapshotDialogProps {
-  diskId: string;
+  poolId: string;
   /** The pool's datasets, parents first; undefined while they load. */
   datasets: readonly DatasetSummary[] | undefined;
   /** The scope's dataset, filled in; null in the whole disk, where the field starts empty. */
@@ -34,11 +34,11 @@ function coverageHint(datasets: readonly DatasetSummary[], chosen: string | null
  * Take snapshot: a snapshot of one dataset, recursive over the datasets below it, with an optional label. The whole
  * disk has none of its own: picking the root dataset covers the pool. It needs the disk awake.
  */
-export function TakeSnapshotDialog({ diskId, datasets, dataset: scope, onClose }: TakeSnapshotDialogProps) {
+export function TakeSnapshotDialog({ poolId, datasets, dataset: scope, onClose }: TakeSnapshotDialogProps) {
   const [dataset, setDataset] = useState<string | null>(scope);
   const [label, setLabel] = useState("");
   const [showErrors, setShowErrors] = useState(false);
-  const take = useTakeSnapshot(diskId);
+  const take = useTakeSnapshot(poolId);
   const datasetError = showErrors && dataset === null ? DATASET_MISSING : undefined;
   const hint = datasets === undefined ? undefined : coverageHint(datasets, dataset);
 

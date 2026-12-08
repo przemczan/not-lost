@@ -5,6 +5,25 @@ import { InvalidBlockDevice } from "../errors.ts";
  * What only ZFS has (snapshots, holds, `zfs version`) stays on `ZfsPort`.
  */
 
+/**
+ * A pool's shape (devices 0006), read from its ZFS labels: `single`, one leaf device; `mirror`, a two-way mirror of
+ * two leaf devices on two different disks; `other`, anything else (raidz, a stripe, a wider mirror, both sides on one
+ * disk, log, cache or spare devices), which NotLost never touches. A pool whose labels can't be read is `other`.
+ */
+export type PoolLayout = "single" | "mirror" | "other";
+
+/** One leaf device of a pool on a disk, read from its ZFS label (`zdb -l`), read-only. File-backed leaves have none. */
+export interface PoolMember {
+  /** The leaf vdev's GUID (`guid` in its label), decimal text. */
+  readonly vdevGuid: string;
+  /** The kernel name of the disk holding it, such as `sdb`. */
+  readonly disk: string;
+  /** The GPT unique id (`PARTUUID`, lower case) of the Partition it is on; null for a Whole disk. */
+  readonly partitionUuid: string | null;
+  /** The label's `whole_disk`: ZFS made the pool on the whole disk and partitioned it itself. */
+  readonly wholeDisk: boolean;
+}
+
 export interface ImportablePool {
   readonly name: string;
   /** Decimal text: a GUID does not fit a JavaScript number. */
@@ -14,6 +33,9 @@ export interface ImportablePool {
   readonly heldElsewhere: boolean;
   /** Kernel names of the disks holding the pool's leaf vdevs, such as `sdb`. Empty for file-backed vdevs. */
   readonly devices: readonly string[];
+  readonly layout: PoolLayout;
+  /** The leaf devices present, each with its vdev GUID; a missing side of a mirror is not listed. */
+  readonly members: readonly PoolMember[];
 }
 
 export interface ImportedPool {
@@ -25,20 +47,23 @@ export interface ImportedPool {
   readonly health: string;
   /** Kernel names of the disks holding the pool's leaf vdevs, such as `sdb`. Empty for file-backed vdevs. */
   readonly devices: readonly string[];
+  readonly layout: PoolLayout;
+  /** The leaf devices present, each with its vdev GUID; a missing side of a mirror is not listed. */
+  readonly members: readonly PoolMember[];
 }
 
 export type CanMount = "on" | "off" | "noauto";
 
-export type DatasetType = "filesystem" | "volume";
+export type DatasetType = "filesystem" | "zvol";
 
 export interface Dataset {
   readonly name: string;
-  /** Volumes are listed so their snapshots can be chosen by dataset; they are never mounted (snapshots 0005). */
+  /** Zvols are listed so their snapshots can be chosen by dataset; they are never mounted (snapshots 0005). */
   readonly type: DatasetType;
   readonly mounted: boolean;
-  /** `null` for `none`, `legacy` and `-`, and for a volume. */
+  /** `null` for `none`, `legacy` and `-`, and for a zvol. */
   readonly mountpoint: string | null;
-  /** `null` for a volume. */
+  /** `null` for a zvol. */
   readonly canMount: CanMount | null;
   /** `encryption` is anything but `off`. */
   readonly encrypted: boolean;
@@ -68,7 +93,9 @@ export function assertDeviceRef(device: string): void {
 }
 
 export interface FileSystemPort {
+  /** Each pool's `layout` and `members` come from the ZFS label of each of its leaf devices (`zdb -l`), read-only. */
   listImportablePools(): Promise<ImportablePool[]>;
+  /** As `listImportablePools`, `layout` and `members` from the labels. */
   listImportedPools(): Promise<ImportedPool[]>;
   /** Never forced unless asked. Throws `PoolInUseElsewhere` when another system holds the pool. */
   importPool(guid: string, options?: { readonly force?: boolean }): Promise<void>;

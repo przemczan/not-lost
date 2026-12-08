@@ -1,4 +1,4 @@
-import { clearProblem, setProblem } from "@notlost/core";
+import { setDiskProblem, setPoolProblem } from "@notlost/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HelperError, HelperUnavailable } from "../../helper/index.ts";
 import { DiskHarness } from "./test-kit.ts";
@@ -54,8 +54,8 @@ describe("the presence poll", () => {
     await tick(60_000);
 
     expect(h.client.callsTo("usb.list").length).toBeGreaterThanOrEqual(12);
-    expect(h.client.callsTo("zpool.listImported").length).toBeGreaterThanOrEqual(12);
-    expect(h.client.callsTo("zpool.listImportable")).toEqual([]);
+    expect(h.client.callsTo("pool.listImported").length).toBeGreaterThanOrEqual(12);
+    expect(h.client.callsTo("pool.listImportable")).toEqual([]);
   });
 
   it("saves the space of an imported pool and tells listeners when the state changes", async () => {
@@ -65,7 +65,7 @@ describe("the presence poll", () => {
     await ready();
 
     expect(h.disks.state(disk.id).space).toMatchObject({ sizeBytes: 1 << 30, allocatedBytes: 1 << 20 });
-    expect(h.row(disk.id)).toMatchObject({ poolSizeBytes: 1 << 30, poolAllocatedBytes: 1 << 20 });
+    expect(h.poolRow(disk.poolId)).toMatchObject({ sizeBytes: 1 << 30, allocatedBytes: 1 << 20 });
     expect(changes).toContain(`${disk.id}:awake`);
     // The first pass also reads the awake disk's health, which is one more change.
     await tick(0);
@@ -127,7 +127,7 @@ describe("recognising a disk", () => {
     expect(state.problem?.code).toBe("which-disk");
     expect(state.candidates.map((candidate) => candidate.busId)).toEqual(["3-1", "3-2"]);
     expect(h.row(disk.id)?.problemCode).toBeNull();
-    expect(await outcome(h.disks.ensureAwake(disk.id))).toMatchObject({ code: "which-disk" });
+    expect(await outcome(h.disks.ensurePoolAwake(disk.poolId))).toMatchObject({ code: "which-disk" });
 
     await expect(h.disks.confirmPort(disk.id, "9-9")).rejects.toMatchObject({ code: "not-applicable" });
     await h.disks.confirmPort(disk.id, "3-2");
@@ -141,7 +141,7 @@ describe("recognising a disk", () => {
     await ready();
 
     expect(h.disks.state(disk.id).power).toBe("not-found");
-    expect(await outcome(h.disks.ensureAwake(disk.id))).toMatchObject({ code: "not-found" });
+    expect(await outcome(h.disks.ensurePoolAwake(disk.poolId))).toMatchObject({ code: "not-found" });
     expect(h.row(disk.id)?.problemCode).toBe("not-found");
 
     h.usb.addDevice({ busId: "2-9", vendor: "0781", product: "5583", serial: h.row(disk.id)?.usbSerial ?? "" });
@@ -155,39 +155,40 @@ describe("waking", () => {
     const disk = h.add({ poolPresent: false, datasets: [{ name: "data" }] });
     await ready();
 
-    const awake = h.disks.ensureAwake(disk.id);
+    const awake = h.disks.ensurePoolAwake(disk.poolId);
     await tick(0);
     expect(h.disks.state(disk.id)).toMatchObject({
       power: "waking",
       progress: { kind: "waking", step: "waiting-for-pool", limitMs: 90_000 },
     });
     expect(await h.usb.status(disk.busId)).toBe("bound");
-    expect(h.client.callsTo("zpool.listImportable")).toHaveLength(1);
+    expect(h.client.callsTo("pool.listImportable")).toHaveLength(1);
 
     await tick(2000);
-    expect(h.client.callsTo("zpool.listImportable")).toHaveLength(2);
+    expect(h.client.callsTo("pool.listImportable")).toHaveLength(2);
     await tick(1999);
-    expect(h.client.callsTo("zpool.listImportable")).toHaveLength(2);
+    expect(h.client.callsTo("pool.listImportable")).toHaveLength(2);
     disk.addPool();
     await tick(1);
 
-    expect(await awake).toMatchObject({ diskId: disk.id, poolName: disk.poolName, poolGuid: disk.guid, locked: false });
-    expect(h.client.callsTo("zpool.listImportable")).toHaveLength(3);
+    expect(await awake).toMatchObject({ poolId: disk.poolId, poolName: disk.poolName, poolGuid: disk.guid, locked: false });
+    expect(h.client.callsTo("pool.listImportable")).toHaveLength(3);
     expect(h.disks.state(disk.id)).toMatchObject({ power: "awake", poolImported: true, progress: null, problem: null });
-    expect(h.row(disk.id)).toMatchObject({ lastWokenAt: expect.any(String), poolSizeBytes: 1 << 30 });
+    expect(h.row(disk.id)).toMatchObject({ lastWokenAt: expect.any(String) });
+    expect(h.poolRow(disk.poolId)).toMatchObject({ sizeBytes: 1 << 30 });
   });
 
   it("fails with not-ready after 90 seconds and leaves the disk bound with the problem saved", async () => {
     const disk = h.add({ poolPresent: false });
     await ready();
 
-    const result = outcome(h.disks.ensureAwake(disk.id));
+    const result = outcome(h.disks.ensurePoolAwake(disk.poolId));
     await tick(89_999);
     expect(h.disks.state(disk.id).power).toBe("waking");
     await tick(1);
 
     expect(await result).toMatchObject({ code: "not-ready" });
-    expect(h.client.callsTo("zpool.listImportable")).toHaveLength(46);
+    expect(h.client.callsTo("pool.listImportable")).toHaveLength(46);
     expect(await h.usb.status(disk.busId)).toBe("bound");
     expect(h.row(disk.id)).toMatchObject({ problemCode: "not-ready" });
     expect(h.disks.state(disk.id).problem).toMatchObject({ code: "not-ready" });
@@ -201,9 +202,9 @@ describe("waking", () => {
     await h.disks.wake(disk.id);
 
     expect(operations()).not.toContain("usb.bind");
-    expect(operations()).not.toContain("zpool.listImportable");
-    expect(operations()).not.toContain("zpool.import");
-    expect(h.client.callsTo("zfs.mount")).toEqual([`zfs.mount ${JSON.stringify({ dataset: `${disk.poolName}/data` })}`]);
+    expect(operations()).not.toContain("pool.listImportable");
+    expect(operations()).not.toContain("pool.import");
+    expect(h.client.callsTo("dataset.mount")).toEqual([`dataset.mount ${JSON.stringify({ dataset: `${disk.poolName}/data` })}`]);
   });
 
   it("never forces the import, and keeps the problem when ZFS refuses", async () => {
@@ -211,15 +212,16 @@ describe("waking", () => {
     const refused = h.add();
     await ready();
 
-    expect(await outcome(h.disks.ensureAwake(held.id))).toMatchObject({ code: "pool-in-use-elsewhere" });
-    expect(h.row(held.id)?.problemCode).toBe("pool-in-use-elsewhere");
+    expect(await outcome(h.disks.ensurePoolAwake(held.poolId))).toMatchObject({ code: "pool-in-use-elsewhere" });
+    expect(h.poolRow(held.poolId)?.problemCode).toBe("pool-in-use-elsewhere");
+    expect(h.row(held.id)?.problemCode).toBeNull();
 
-    h.client.failNext("zpool.import", new HelperError("PoolInUseElsewhere", "pool was previously in use from another system"));
-    expect(await outcome(h.disks.ensureAwake(refused.id))).toMatchObject({
+    h.client.failNext("pool.import", new HelperError("PoolInUseElsewhere", "pool was previously in use from another system"));
+    expect(await outcome(h.disks.ensurePoolAwake(refused.poolId))).toMatchObject({
       code: "pool-in-use-elsewhere",
       message: "pool was previously in use from another system",
     });
-    expect(h.client.callsTo("zpool.importForce")).toEqual([]);
+    expect(h.client.callsTo("pool.importForce")).toEqual([]);
   });
 
   it("mounts only this pool's datasets that can mount and are not encrypted", async () => {
@@ -240,7 +242,7 @@ describe("waking", () => {
 
     await h.disks.wake(disk.id);
 
-    expect(h.client.callsTo("zfs.mount")).toEqual([`zfs.mount ${JSON.stringify({ dataset: `${disk.poolName}/plain` })}`]);
+    expect(h.client.callsTo("dataset.mount")).toEqual([`dataset.mount ${JSON.stringify({ dataset: `${disk.poolName}/plain` })}`]);
   });
 
   it("marks a disk with an encrypted dataset locked and keeps it awake", async () => {
@@ -250,20 +252,20 @@ describe("waking", () => {
     await h.disks.wake(disk.id);
 
     expect(h.disks.state(disk.id)).toMatchObject({ power: "awake", poolImported: true, problem: { code: "locked" } });
-    expect(h.row(disk.id)?.problemCode).toBe("locked");
-    expect(h.disks.requireAwake(disk.id)).toMatchObject({ locked: true });
-    expect(await h.disks.ensureAwake(disk.id)).toMatchObject({ locked: true });
+    expect(h.poolRow(disk.poolId)?.problemCode).toBe("locked");
+    expect(h.disks.requirePoolAwake(disk.poolId)).toMatchObject({ locked: true });
+    expect(await h.disks.ensurePoolAwake(disk.poolId)).toMatchObject({ locked: true });
   });
 
   it("wraps an unexpected error into the problem failed", async () => {
     const disk = h.add({ imported: true, datasets: [{ name: "data" }] });
     await ready();
     await h.zfsHost.fileSystem.unmountDataset(`${disk.poolName}/data`);
-    h.client.failNext("zfs.mount", new Error("kaboom"));
+    h.client.failNext("dataset.mount", new Error("kaboom"));
 
     await h.disks.wake(disk.id);
 
-    expect(h.row(disk.id)).toMatchObject({ problemCode: "failed", problemMessage: "kaboom" });
+    expect(h.poolRow(disk.poolId)).toMatchObject({ problemCode: "failed", problemMessage: "kaboom" });
     expect(h.disks.state(disk.id).problem).toMatchObject({ code: "failed", message: "kaboom" });
   });
 
@@ -272,12 +274,12 @@ describe("waking", () => {
     await ready();
     const controller = new AbortController();
 
-    const result = outcome(h.disks.ensureAwake(disk.id, { signal: controller.signal }));
+    const result = outcome(h.disks.ensurePoolAwake(disk.poolId, { signal: controller.signal }));
     controller.abort();
 
     expect(await result).toMatchObject({ code: "cancelled" });
-    expect(() => h.disks.requireAwake(h.add().id)).toThrow(DiskError);
-    expect(() => h.disks.requireAwake("nope")).toThrow(expect.objectContaining({ code: "unknown-disk" }));
+    expect(() => h.disks.requirePoolAwake(h.add().poolId)).toThrow(DiskError);
+    expect(() => h.disks.requirePoolAwake("nope")).toThrow(expect.objectContaining({ code: "unknown-pool" }));
   });
 });
 
@@ -289,12 +291,12 @@ describe("sleeping", () => {
 
     await h.disks.sleep(disk.id);
 
-    const order = h.client.calls.filter((call) => /^(zfs\.unmount|zpool\.export|usb\.spinDown|usb\.unbind|usb\.status)/.test(call));
+    const order = h.client.calls.filter((call) => /^(dataset\.unmount|pool\.export|usb\.spinDown|usb\.unbind|usb\.status)/.test(call));
     expect(order).toEqual([
-      `zfs.unmount ${JSON.stringify({ dataset: `${disk.poolName}/a/b` })}`,
-      `zfs.unmount ${JSON.stringify({ dataset: `${disk.poolName}/a` })}`,
-      `zfs.unmount ${JSON.stringify({ dataset: disk.poolName })}`,
-      `zpool.export ${JSON.stringify({ pool: disk.poolName })}`,
+      `dataset.unmount ${JSON.stringify({ dataset: `${disk.poolName}/a/b` })}`,
+      `dataset.unmount ${JSON.stringify({ dataset: `${disk.poolName}/a` })}`,
+      `dataset.unmount ${JSON.stringify({ dataset: disk.poolName })}`,
+      `pool.export ${JSON.stringify({ pool: disk.poolName })}`,
       `usb.spinDown ${JSON.stringify({ busId: disk.busId })}`,
       `usb.unbind ${JSON.stringify({ busId: disk.busId })}`,
       `usb.status ${JSON.stringify({ busId: disk.busId })}`,
@@ -347,7 +349,7 @@ describe("sleeping", () => {
   it("clears may-be-spinning once a sleep spins the disk down", async () => {
     const disk = h.add({ imported: true });
     await ready();
-    setProblem(h.database.db, disk.id, { code: "may-be-spinning", message: "earlier", at: "2026-01-01T00:00:00.000Z" });
+    setDiskProblem(h.database.db, disk.id, { code: "may-be-spinning", message: "earlier", at: "2026-01-01T00:00:00.000Z" });
 
     await h.disks.sleep(disk.id);
 
@@ -379,7 +381,7 @@ describe("sleeping", () => {
   it("shows each step while it goes", async () => {
     const disk = h.add({ imported: true });
     await ready();
-    const release = h.client.hold("zpool.export");
+    const release = h.client.hold("pool.export");
 
     const sleeping = h.disks.sleep(disk.id);
     await tick(0);
@@ -392,13 +394,13 @@ describe("sleeping", () => {
   it("stays bound and awake with the problem export-failed when the export fails", async () => {
     const disk = h.add({ imported: true });
     await ready();
-    h.client.failNext("zpool.export", new HelperError("CommandFailed", "pool is busy"));
+    h.client.failNext("pool.export", new HelperError("CommandFailed", "pool is busy"));
 
     await h.disks.sleep(disk.id);
 
     expect(await h.usb.status(disk.busId)).toBe("bound");
     expect(h.client.callsTo("usb.unbind")).toEqual([]);
-    expect(h.row(disk.id)).toMatchObject({ problemCode: "export-failed", problemMessage: "pool is busy" });
+    expect(h.poolRow(disk.poolId)).toMatchObject({ problemCode: "export-failed", problemMessage: "pool is busy" });
     expect(h.disks.state(disk.id)).toMatchObject({ power: "awake", problem: { code: "export-failed" } });
   });
 });
@@ -413,7 +415,7 @@ describe("health", () => {
     h.disks.onStateChange((state) => changes.push(state.health?.status ?? "none"));
     const release = h.client.hold("disk.readHealth");
 
-    const awake = await h.disks.ensureAwake(disk.id);
+    const awake = await h.disks.ensurePoolAwake(disk.poolId);
 
     expect(awake).toMatchObject({ poolName: disk.poolName });
     expect(h.disks.state(disk.id)).toMatchObject({ power: "awake", health: null });
@@ -464,7 +466,7 @@ describe("health", () => {
     const disk = h.add({ imported: true });
     await ready();
     // Held by a run, so the disk stays awake past the restart lease.
-    h.disks.leases.acquireRun(disk.id, { runId: "r1", keepAwake: false });
+    h.disks.leases.acquireRun(disk.poolId, { runId: "r1", keepAwake: false });
     await tick(0);
 
     await tick(ONE_HOUR - 10_000);
@@ -508,7 +510,7 @@ describe("health", () => {
 
     const sleeping = h.disks.sleep(disk.id);
     await tick(10_000);
-    expect(h.client.callsTo("zpool.export")).toEqual([]);
+    expect(h.client.callsTo("pool.export")).toEqual([]);
 
     release();
     await sleeping;
@@ -535,7 +537,7 @@ describe("health", () => {
     h.smart.failures.failNext("read", new Error("smartctl timed out"));
     await ready();
 
-    await expect(h.disks.ensureAwake(disk.id)).resolves.toMatchObject({ poolName: disk.poolName });
+    await expect(h.disks.ensurePoolAwake(disk.poolId)).resolves.toMatchObject({ poolName: disk.poolName });
     await tick(0);
 
     expect(h.disks.state(disk.id)).toMatchObject({
@@ -577,18 +579,18 @@ describe("the operation queue", () => {
   it("runs the operations of one disk one at a time", async () => {
     const disk = h.add();
     await ready();
-    const release = h.client.hold("zpool.import");
+    const release = h.client.hold("pool.import");
 
     const waking = h.disks.wake(disk.id);
     const sleeping = h.disks.sleep(disk.id);
     await tick(10_000);
-    expect(h.client.callsTo("zpool.export")).toEqual([]);
+    expect(h.client.callsTo("pool.export")).toEqual([]);
     expect(h.disks.state(disk.id).power).toBe("waking");
 
     release();
     await Promise.all([waking, sleeping]);
 
-    expect(operations().indexOf("zpool.import")).toBeLessThan(operations().indexOf("zpool.export"));
+    expect(operations().indexOf("pool.import")).toBeLessThan(operations().indexOf("pool.export"));
     expect(h.disks.state(disk.id).power).toBe("asleep");
   });
 
@@ -596,11 +598,11 @@ describe("the operation queue", () => {
     const first = h.add();
     const second = h.add();
     await ready();
-    const release = h.client.hold("zpool.import");
+    const release = h.client.hold("pool.import");
 
     const both = Promise.all([h.disks.wake(first.id), h.disks.wake(second.id)]);
     await tick(0);
-    expect(h.client.callsTo("zpool.import")).toHaveLength(2);
+    expect(h.client.callsTo("pool.import")).toHaveLength(2);
 
     release();
     await both;
@@ -610,33 +612,37 @@ describe("the operation queue", () => {
     const disk = h.add();
     await ready();
 
-    const [one, two, three] = await Promise.all([h.disks.ensureAwake(disk.id), h.disks.ensureAwake(disk.id), h.disks.wake(disk.id)]);
+    const [one, two, three] = await Promise.all([
+      h.disks.ensurePoolAwake(disk.poolId),
+      h.disks.ensurePoolAwake(disk.poolId),
+      h.disks.wake(disk.id),
+    ]);
 
     expect(one).toEqual(two);
     expect(three).toBeUndefined();
-    expect(h.client.callsTo("zpool.import")).toHaveLength(1);
+    expect(h.client.callsTo("pool.import")).toHaveLength(1);
     expect(h.client.callsTo("usb.bind")).toHaveLength(1);
   });
 
   it("tries a Busy helper call again with a pause, for up to 30 seconds", async () => {
     const disk = h.add();
     await ready();
-    h.client.failNext("zpool.import", new HelperError("Busy", "busy"));
-    h.client.failNext("zpool.import", new HelperError("Busy", "busy"));
+    h.client.failNext("pool.import", new HelperError("Busy", "busy"));
+    h.client.failNext("pool.import", new HelperError("Busy", "busy"));
 
-    const awake = h.disks.ensureAwake(disk.id);
+    const awake = h.disks.ensurePoolAwake(disk.poolId);
     await tick(5000);
 
     expect(await awake).toMatchObject({ poolName: disk.poolName });
-    expect(h.client.callsTo("zpool.import")).toHaveLength(3);
+    expect(h.client.callsTo("pool.import")).toHaveLength(3);
   });
 
   it("gives a Busy that does not end up after 30 seconds", async () => {
     const disk = h.add();
     await ready();
-    for (let count = 0; count < 100; count += 1) h.client.failNext("zpool.import", new HelperError("Busy", "still busy"));
+    for (let count = 0; count < 100; count += 1) h.client.failNext("pool.import", new HelperError("Busy", "still busy"));
 
-    const result = outcome(h.disks.ensureAwake(disk.id));
+    const result = outcome(h.disks.ensurePoolAwake(disk.poolId));
     await tick(29_000);
     expect(h.disks.state(disk.id).power).toBe("waking");
     await tick(2000);
@@ -649,8 +655,8 @@ describe("leases", () => {
   it("a run lease keeps the disk awake, and releasing the last lease sleeps it", async () => {
     const disk = h.add();
     await ready();
-    const lease = h.disks.leases.acquireRun(disk.id, { runId: "run-1", keepAwake: false });
-    await h.disks.ensureAwake(disk.id);
+    const lease = h.disks.leases.acquireRun(disk.poolId, { runId: "run-1", keepAwake: false });
+    await h.disks.ensurePoolAwake(disk.poolId);
 
     await expect(h.disks.sleep(disk.id)).rejects.toMatchObject({ code: "run-active" });
     expect(h.disks.state(disk.id).leases).toMatchObject([{ kind: "run", holderId: "run-1", expiresAt: null, keepAwake: false }]);
@@ -667,8 +673,8 @@ describe("leases", () => {
     const disk = h.add();
     await ready();
     h.disks.updateSettings(disk.id, { sleepWhenIdle: false });
-    const lease = h.disks.leases.acquireRun(disk.id, { runId: "run-1", keepAwake: false });
-    await h.disks.ensureAwake(disk.id);
+    const lease = h.disks.leases.acquireRun(disk.poolId, { runId: "run-1", keepAwake: false });
+    await h.disks.ensurePoolAwake(disk.poolId);
 
     h.disks.leases.release(lease);
     await tick(0);
@@ -679,9 +685,9 @@ describe("leases", () => {
   it("does not sleep for that wake when a released run asked to keep it awake", async () => {
     const disk = h.add();
     await ready();
-    const keeper = h.disks.leases.acquireRun(disk.id, { runId: "run-1", keepAwake: true });
-    const other = h.disks.leases.acquireRun(disk.id, { runId: "run-2", keepAwake: false });
-    await h.disks.ensureAwake(disk.id);
+    const keeper = h.disks.leases.acquireRun(disk.poolId, { runId: "run-1", keepAwake: true });
+    const other = h.disks.leases.acquireRun(disk.poolId, { runId: "run-2", keepAwake: false });
+    await h.disks.ensurePoolAwake(disk.poolId);
 
     h.disks.leases.release(keeper);
     h.disks.leases.release(other);
@@ -694,8 +700,8 @@ describe("leases", () => {
     const disk = h.add();
     await ready();
     const reasons: string[] = [];
-    await h.disks.ensureAwake(disk.id);
-    const lease = h.disks.leases.acquireBrowse(disk.id, { sessionId: "s1", onEnd: (reason) => reasons.push(reason) });
+    await h.disks.ensurePoolAwake(disk.poolId);
+    const lease = h.disks.leases.acquireBrowse(disk.poolId, { sessionId: "s1", onEnd: (reason) => reasons.push(reason) });
     expect(h.disks.state(disk.id).leases[0]?.expiresAt).toBe(new Date(Date.now() + TEN_MINUTES).toISOString());
 
     await tick(TEN_MINUTES - 1000);
@@ -717,7 +723,7 @@ describe("leases", () => {
     await h.disks.wake(disk.id);
     expect(h.disks.state(disk.id).leases).toMatchObject([{ kind: "hand", expiresAt: expect.any(String) }]);
     await tick(TEN_MINUTES - 1);
-    await h.disks.ensureAwake(disk.id);
+    await h.disks.ensurePoolAwake(disk.poolId);
     await tick(TEN_MINUTES - 1);
     expect(h.disks.state(disk.id).power).toBe("awake");
     await tick(1);
@@ -733,8 +739,8 @@ describe("leases", () => {
     await h.disks.wake(byHand.id);
 
     await tick(TEN_MINUTES - 1);
-    h.disks.leases.touchHand(byHand.id);
-    h.disks.leases.touchHand(other.id);
+    h.disks.leases.touchHand(byHand.poolId);
+    h.disks.leases.touchHand(other.poolId);
     await tick(TEN_MINUTES - 1);
     expect(h.disks.state(byHand.id).power).toBe("awake");
     expect(h.disks.state(other.id).leases.map((lease) => lease.kind)).not.toContain("hand");
@@ -747,10 +753,10 @@ describe("leases", () => {
   it("refuses a manual sleep while someone browses, unless browsing ends", async () => {
     const disk = h.add();
     await ready();
-    await h.disks.ensureAwake(disk.id);
+    await h.disks.ensurePoolAwake(disk.poolId);
     const reasons: string[] = [];
-    h.disks.leases.acquireBrowse(disk.id, { sessionId: "s1", onEnd: (reason) => reasons.push(reason) });
-    h.disks.leases.acquireBrowse(disk.id, { sessionId: "s2", onEnd: (reason) => reasons.push(reason) });
+    h.disks.leases.acquireBrowse(disk.poolId, { sessionId: "s1", onEnd: (reason) => reasons.push(reason) });
+    h.disks.leases.acquireBrowse(disk.poolId, { sessionId: "s2", onEnd: (reason) => reasons.push(reason) });
     await h.disks.wake(disk.id);
 
     await expect(h.disks.sleep(disk.id)).rejects.toMatchObject({ code: "browse-open" });
@@ -765,12 +771,12 @@ describe("leases", () => {
   it("ends browsing that began while the sleep waited its turn", async () => {
     const disk = h.add();
     await ready();
-    const release = h.client.hold("zpool.import");
+    const release = h.client.hold("pool.import");
     const waking = h.disks.wake(disk.id);
     const sleeping = h.disks.sleep(disk.id, { endBrowsing: true });
     await tick(0);
     const reasons: string[] = [];
-    h.disks.leases.acquireBrowse(disk.id, { sessionId: "s1", onEnd: (reason) => reasons.push(reason) });
+    h.disks.leases.acquireBrowse(disk.poolId, { sessionId: "s1", onEnd: (reason) => reasons.push(reason) });
 
     release();
     await Promise.all([waking, sleeping]);
@@ -792,7 +798,7 @@ describe("leases", () => {
   it("does not unbind a disk that is bound without its pool imported", async () => {
     const disk = h.add({ bound: true });
     await ready();
-    const lease = h.disks.leases.acquireRun(disk.id, { runId: "run-1", keepAwake: false });
+    const lease = h.disks.leases.acquireRun(disk.poolId, { runId: "run-1", keepAwake: false });
 
     h.disks.leases.release(lease);
     await tick(0);
@@ -807,23 +813,23 @@ describe("import anyway", () => {
     const disk = h.add();
     await ready();
 
-    await expect(h.disks.importAnyway(disk.id, { confirmed: true })).rejects.toMatchObject({ code: "not-applicable" });
+    await expect(h.disks.importAnyway(disk.poolId, { confirmed: true })).rejects.toMatchObject({ code: "not-applicable" });
 
-    setProblem(h.database.db, disk.id, { code: "pool-in-use-elsewhere", message: "held", at: new Date().toISOString() });
-    await expect(h.disks.importAnyway(disk.id, { confirmed: false })).rejects.toMatchObject({ code: "not-applicable" });
-    expect(h.client.callsTo("zpool.importForce")).toEqual([]);
+    setPoolProblem(h.database.db, disk.poolId, { code: "pool-in-use-elsewhere", message: "held", at: new Date().toISOString() });
+    await expect(h.disks.importAnyway(disk.poolId, { confirmed: false })).rejects.toMatchObject({ code: "not-applicable" });
+    expect(h.client.callsTo("pool.importForce")).toEqual([]);
     expect(h.audit).toEqual([]);
   });
 
   it("imports with force once and writes the audit entry", async () => {
     const disk = h.add({ heldElsewhere: true });
     await ready();
-    expect(await outcome(h.disks.ensureAwake(disk.id))).toMatchObject({ code: "pool-in-use-elsewhere" });
+    expect(await outcome(h.disks.ensurePoolAwake(disk.poolId))).toMatchObject({ code: "pool-in-use-elsewhere" });
 
-    await h.disks.importAnyway(disk.id, { confirmed: true });
+    await h.disks.importAnyway(disk.poolId, { confirmed: true });
 
-    expect(h.client.callsTo("zpool.importForce")).toHaveLength(1);
-    expect(h.client.callsTo("zpool.import")).toEqual([]);
+    expect(h.client.callsTo("pool.importForce")).toHaveLength(1);
+    expect(h.client.callsTo("pool.import")).toEqual([]);
     expect(h.disks.state(disk.id)).toMatchObject({ power: "awake", problem: null });
     expect(h.disks.state(disk.id).leases.map((lease) => lease.kind)).toContain("hand");
     expect(h.audit).toMatchObject([{ action: "pool-import-anyway", disk: { id: disk.id, name: `Disk ${disk.id}` }, result: "succeeded" }]);
@@ -834,15 +840,15 @@ describe("import anyway", () => {
   it("writes an audit entry with ZFS's message when the forced import fails", async () => {
     const disk = h.add({ heldElsewhere: true });
     await ready();
-    await outcome(h.disks.ensureAwake(disk.id));
-    h.client.failNext("zpool.importForce", new HelperError("CommandFailed", "cannot import: I/O error"));
+    await outcome(h.disks.ensurePoolAwake(disk.poolId));
+    h.client.failNext("pool.importForce", new HelperError("CommandFailed", "cannot import: I/O error"));
 
-    await h.disks.importAnyway(disk.id, { confirmed: true });
+    await h.disks.importAnyway(disk.poolId, { confirmed: true });
 
     expect(h.audit).toMatchObject([{ action: "pool-import-anyway", result: "failed" }]);
     expect(h.audit[0]?.detail).toContain("cannot import: I/O error");
     expect(h.audit[0]?.detail).toContain(disk.guid);
-    expect(h.client.callsTo("zpool.importForce")).toHaveLength(1);
+    expect(h.client.callsTo("pool.importForce")).toHaveLength(1);
   });
 });
 
@@ -872,7 +878,7 @@ describe("after a restart", () => {
   it("keeps the disk awake past the restart lease while a run holds it", async () => {
     const disk = h.add({ imported: true });
     await ready();
-    const lease = h.disks.leases.acquireRun(disk.id, { runId: "run-1", keepAwake: false });
+    const lease = h.disks.leases.acquireRun(disk.poolId, { runId: "run-1", keepAwake: false });
 
     await tick(TEN_MINUTES * 2);
     expect(h.disks.state(disk.id)).toMatchObject({ power: "awake", leases: [{ kind: "run" }] });
@@ -884,25 +890,24 @@ describe("after a restart", () => {
 
   it("keeps a saved problem", async () => {
     const disk = h.add({ imported: true });
-    setProblem(h.database.db, disk.id, { code: "export-failed", message: "pool is busy", at: "2026-01-01T00:00:00.000Z" });
+    setPoolProblem(h.database.db, disk.poolId, { code: "export-failed", message: "pool is busy", at: "2026-01-01T00:00:00.000Z" });
 
     await ready();
 
     expect(h.disks.state(disk.id).problem).toEqual({ code: "export-failed", message: "pool is busy", at: "2026-01-01T00:00:00.000Z" });
-    clearProblem(h.database.db, disk.id);
   });
 
   it("covers a helper that still runs an operation with the Busy retry", async () => {
     const disk = h.add({ imported: true });
     await ready();
-    h.client.failNext("zpool.export", new HelperError("Busy", "an operation is running"));
+    h.client.failNext("pool.export", new HelperError("Busy", "an operation is running"));
 
     await tick(0);
     const sleeping = h.disks.sleep(disk.id);
     await tick(1000);
     await sleeping;
 
-    expect(h.client.callsTo("zpool.export")).toHaveLength(2);
+    expect(h.client.callsTo("pool.export")).toHaveLength(2);
     expect(h.disks.state(disk.id).power).toBe("asleep");
   });
 });

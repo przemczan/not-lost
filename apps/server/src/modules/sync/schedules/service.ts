@@ -12,29 +12,30 @@ import {
   listRunsInWindow,
   listScheduledJobs,
   type Database,
+  type PoolScope,
   type ScheduledJob,
   type SyncRunRow,
 } from "@notlost/core";
 import type { Clock } from "../../../clock.ts";
 import { CATCH_UP_LIMIT_MS } from "../runs/limits.ts";
+import { poolDiskIdsIn, type PoolDiskIds } from "../pool-disks.ts";
 import { latestOccurrence, nextOccurrence } from "./occurrences.ts";
 
 /** A scheduled time not yet handled: run it, or record it as missed when it is too late. */
 export interface DueTime {
   readonly jobId: string;
   readonly jobName: string;
-  readonly diskId: string;
+  readonly poolId: string;
   readonly scheduledFor: Date;
   /** `CATCH_UP_LIMIT_MS` or more after `scheduledFor`: recorded as skipped `missed`. */
   readonly tooLate: boolean;
 }
 
-export interface ScheduleTimelineWindow {
+export interface ScheduleTimelineWindow extends PoolScope {
   /** Inclusive. */
   readonly from: Date;
   /** Exclusive. */
   readonly to: Date;
-  readonly diskId?: string;
 }
 
 /** `services.schedules`: reads only, so it is built without HTTP or the scheduler loop (the management command's `status`). */
@@ -43,9 +44,10 @@ export interface ScheduleService {
   readonly timeZone: string;
   /** ISO UTC; null when the job is disabled, has no schedule or doesn't exist. */
   nextRun(jobId: string): string | null;
-  nextForDisk(diskId: string): { readonly jobId: string; readonly at: string } | null;
-  /** Each enabled job's next run, soonest first, then by name. */
-  upcoming(query?: { readonly diskId?: string; readonly limit?: number }): UpcomingRun[];
+  /** The soonest next run of the jobs of one Pool, or of every Pool on one Disk. */
+  nextIn(scope: PoolScope): { readonly jobId: string; readonly at: string } | null;
+  /** Each enabled job's next run, soonest first, then by name; of one Pool, or of every Pool on one Disk. */
+  upcoming(query?: PoolScope & { readonly limit?: number }): UpcomingRun[];
   /** The latest scheduled time of each enabled job not yet handled, soonest first, then by name. */
   due(now: Date): DueTime[];
   /** The soonest next scheduled time of any enabled job, or null with none. */
@@ -74,16 +76,25 @@ const laterOf = (a: string | null | undefined, b: string | null | undefined): nu
   return times.length === 0 ? undefined : Math.max(...times);
 };
 
-function toTimelineRun(row: SyncRunRow): TimelineRun {
+function toTimelineRun(row: SyncRunRow, diskIds: PoolDiskIds): TimelineRun {
   return {
     id: row.id,
     jobId: row.jobId,
     jobName: row.jobName,
-    diskId: row.diskId,
+    poolId: row.poolId,
+    diskIds: diskIds(row.poolId),
     status: row.status,
     startedAt: row.startedAt,
     endedAt: row.endedAt,
     warning: row.warningCode === null ? null : { code: row.warningCode, message: row.warningMessage ?? "" },
+  };
+}
+
+/** The scope's own fields only, without any other a query holds. */
+function scopeOf(scope: PoolScope): PoolScope {
+  return {
+    ...(scope.poolId === undefined ? {} : { poolId: scope.poolId }),
+    ...(scope.diskId === undefined ? {} : { diskId: scope.diskId }),
   };
 }
 
@@ -103,8 +114,9 @@ function occurrencesIn(schedule: Schedule, from: Date, to: Date, timeZone: strin
 export function createScheduleService(deps: ScheduleServiceDeps): ScheduleService {
   const { database, clock, timeZone } = deps;
   const db = database.db;
+  const diskIds = poolDiskIdsIn(db);
 
-  const withSchedules = (filter: { readonly diskId?: string; readonly jobId?: string } = {}) =>
+  const withSchedules = (filter: PoolScope & { readonly jobId?: string } = {}) =>
     listScheduledJobs(db, filter).flatMap((job) => {
       const schedule = readSchedule(job.schedule);
       return schedule === null ? [] : [{ job, schedule }];
@@ -114,7 +126,9 @@ export function createScheduleService(deps: ScheduleServiceDeps): ScheduleServic
     jobs
       .flatMap(({ job, schedule }) => {
         const at = nextOccurrence(schedule, now, timeZone);
-        return at === null ? [] : [{ jobId: job.id, jobName: job.name, diskId: job.diskId, at: at.toISOString() }];
+        return at === null
+          ? []
+          : [{ jobId: job.id, jobName: job.name, poolId: job.poolId, diskIds: diskIds(job.poolId), at: at.toISOString() }];
       })
       // Jobs come sorted by name and the sort is stable, so ties stay by name.
       .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -126,13 +140,14 @@ export function createScheduleService(deps: ScheduleServiceDeps): ScheduleServic
       return nextRuns(withSchedules({ jobId }), clock())[0]?.at ?? null;
     },
 
-    nextForDisk(diskId) {
-      const next = nextRuns(withSchedules({ diskId }), clock())[0];
+    nextIn(scope) {
+      if (scope.poolId === undefined && scope.diskId === undefined) return null;
+      const next = nextRuns(withSchedules(scopeOf(scope)), clock())[0];
       return next === undefined ? null : { jobId: next.jobId, at: next.at };
     },
 
     upcoming(query = {}) {
-      const jobs = withSchedules(query.diskId === undefined ? {} : { diskId: query.diskId });
+      const jobs = withSchedules(scopeOf(query));
       return nextRuns(jobs, clock()).slice(0, query.limit ?? UPCOMING_RUNS_DEFAULT_LIMIT);
     },
 
@@ -148,7 +163,7 @@ export function createScheduleService(deps: ScheduleServiceDeps): ScheduleServic
             {
               jobId: job.id,
               jobName: job.name,
-              diskId: job.diskId,
+              poolId: job.poolId,
               scheduledFor: latest,
               tooLate: now.getTime() - latest.getTime() >= CATCH_UP_LIMIT_MS,
             },
@@ -162,8 +177,8 @@ export function createScheduleService(deps: ScheduleServiceDeps): ScheduleServic
       return next === undefined ? null : new Date(next.at);
     },
 
-    timeline({ from, to, diskId }) {
-      const jobs = withSchedules(diskId === undefined ? {} : { diskId });
+    timeline({ from, to, ...scope }) {
+      const jobs = withSchedules(scopeOf(scope));
       const lastRuns = lastFinishedRunTimes(
         db,
         jobs.map(({ job }) => job.id),
@@ -174,7 +189,8 @@ export function createScheduleService(deps: ScheduleServiceDeps): ScheduleServic
           occurrencesIn(schedule, from, to, timeZone).map((at) => ({
             jobId: job.id,
             jobName: job.name,
-            diskId: job.diskId,
+            poolId: job.poolId,
+            diskIds: diskIds(job.poolId),
             at: at.toISOString(),
             expectedDurationMs: durations.get(job.id) ?? null,
           })),
@@ -185,8 +201,8 @@ export function createScheduleService(deps: ScheduleServiceDeps): ScheduleServic
         from: from.toISOString(),
         to: to.toISOString(),
         now: clock().toISOString(),
-        ...(diskId === undefined ? {} : { diskId }),
-      }).map(toTimelineRun);
+        ...scopeOf(scope),
+      }).map((row) => toTimelineRun(row, diskIds));
       return { scheduled, runs };
     },
   };

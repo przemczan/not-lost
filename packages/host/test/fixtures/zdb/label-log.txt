@@ -1,0 +1,32 @@
+# source: `zdb -l /dev/nvme0n1p2` on OpenZFS 2.1, the log device of a pool with one data disk
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+------------------------------------
+LABEL 0
+------------------------------------
+    version: 5000
+    name: 'fast'
+    state: 0
+    txg: 40
+    pool_guid: 7777
+    errata: 0
+    hostid: 2831164162
+    hostname: 'nas'
+    top_guid: 7702
+    guid: 7702
+    vdev_children: 2
+    vdev_tree:
+        type: 'disk'
+        id: 1
+        guid: 7702
+        path: '/dev/nvme0n1p2'
+        whole_disk: 0
+        metaslab_array: 0
+        metaslab_shift: 0
+        ashift: 9
+        asize: 16101933056
+        is_log: 1
+        create_txg: 30
+    features_for_read:
+        com.delphix:hole_birth
+        com.delphix:embedded_data
+    labels = 0 1 2 3

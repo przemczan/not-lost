@@ -76,7 +76,7 @@ describe("requests", () => {
   it("answers helper.status through the real handler", async () => {
     const { socketPath } = await start();
     expect(await request(socketPath, "helper.status")).toEqual([
-      { type: "result", result: { version: "1.2.3", protocol: 1, keyPresent: true, runs: 0 } },
+      { type: "result", result: { version: "1.2.3", protocol: 2, keyPresent: true, runs: 0 } },
     ]);
   });
 
@@ -112,6 +112,21 @@ describe("requests", () => {
     expect(host.logger.lines[0]?.fields).toMatchObject({ operation: "rm.all", outcome: "refused", code: "UnknownOperation" });
     expect(host.logger.lines[0]?.fields["durationMs"]).toEqual(expect.any(Number));
     expect(JSON.stringify(host.logger.lines)).not.toContain("path");
+  });
+
+  it("refuses the protocol 1 names of the renamed pool and dataset operations", async () => {
+    const { socketPath } = await start();
+    const renamed = [
+      ["zpool.listImportable", {}],
+      ["zpool.listImported", {}],
+      ["zpool.import", { guid: "111" }],
+      ["zpool.importForce", { guid: "111" }],
+      ["zpool.export", { pool: "tank" }],
+      ["zfs.listDatasets", { pool: "tank" }],
+      ["zfs.mount", { dataset: "tank/data" }],
+      ["zfs.unmount", { dataset: "tank/data" }],
+    ] as const;
+    for (const [name, args] of renamed) expect(await request(socketPath, name, args), name).toEqual([errorLine("UnknownOperation")]);
   });
 
   it("does not treat object prototype names as operations", async () => {
@@ -275,7 +290,7 @@ describe("logging", () => {
     const { socketPath, host } = await start();
     const confirmation = { id: randomUUID(), typed: "WD Elements typed-secret" };
     expect(await request(socketPath, "disk.wipe", { busId: "2-4", confirmation })).toEqual([errorLine("UnknownOperation")]);
-    expect(await request(socketPath, "zpool.export", { pool: "tank", confirmation })).toEqual([errorLine("InvalidArguments")]);
+    expect(await request(socketPath, "pool.export", { pool: "tank", confirmation })).toEqual([errorLine("InvalidArguments")]);
     await vi.waitFor(() => expect(host.logger.lines).toHaveLength(2));
     const logged = JSON.stringify(host.logger.lines);
     for (const argument of ["typed-secret", "typed"]) expect(logged).not.toContain(argument);

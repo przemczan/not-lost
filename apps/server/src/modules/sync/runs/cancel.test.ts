@@ -32,7 +32,7 @@ describe("Cancel", () => {
   });
 
   it("stops a run that waits for its disk", async () => {
-    harness.disks.holdWake("d1");
+    harness.disks.holdWake("pool-d1");
     const { run } = await harness.runs.start(harness.addJob(), { trigger: "manual" });
     await harness.reached(run.id, "waking");
 

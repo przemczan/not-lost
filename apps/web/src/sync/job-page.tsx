@@ -113,7 +113,7 @@ function JobDetails({ job }: { readonly job: JobDetail }) {
         items={[
           { label: "Share", value: shareSource(job), mono: true },
           { label: "User name", value: job.username, mono: true },
-          { label: "Disk", value: <Link to={`/disks/${encodeURIComponent(job.diskId)}`}>{job.diskLabel}</Link> },
+          { label: "Disk", value: <Link to={`/disks/${encodeURIComponent(job.diskIds[0] ?? "")}`}>{job.diskLabel}</Link> },
           { label: "Folder", value: job.destinationPath, mono: true },
           { label: "Schedule", value: describeSchedule(job.schedule) },
           { label: "Next run", value: nextRunText(job) },

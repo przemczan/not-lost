@@ -5,7 +5,7 @@ import type { RunLogger } from "./env.ts";
 
 /** What a start does with the runs the last one left queued or running. */
 export interface RecoveryPlan {
-  /** Back into their disks' queues. */
+  /** Back into their Pools' queues. */
   readonly queued: readonly SyncRunRow[];
   /** Running rows whose copy the helper still has, running or finished: attach and carry on. */
   readonly attach: readonly (SyncRunRow & { readonly helperHandle: string })[];

@@ -27,16 +27,26 @@ export class FakeFileSystem implements FileSystemPort {
     this.failures.check("listImportablePools");
     return [...this.state.pools.values()]
       .filter((pool) => !pool.imported)
-      .map(({ name, guid, heldElsewhere, devices }) => ({ name, guid, state: "ONLINE", heldElsewhere, devices }));
+      .map(({ name, guid, heldElsewhere, devices, layout, members }) => ({
+        name,
+        guid,
+        state: "ONLINE",
+        heldElsewhere,
+        devices,
+        layout,
+        members: [...members],
+      }));
   }
   async listImportedPools(): Promise<ImportedPool[]> {
     this.failures.check("listImportedPools");
     return [...this.state.pools.values()]
       .filter((pool) => pool.imported)
-      .map(({ name, guid, devices }) => ({
+      .map(({ name, guid, devices, layout, members }) => ({
         name,
         guid,
         devices,
+        layout,
+        members: [...members],
         sizeBytes: 1 << 30,
         allocatedBytes: 1 << 20,
         freeBytes: (1 << 30) - (1 << 20),
@@ -78,7 +88,7 @@ export class FakeFileSystem implements FileSystemPort {
     this.failures.check("mountDataset");
     const dataset = this.state.findDataset(name);
     if (dataset === undefined) throw failure("not-found", `cannot open '${name}': dataset does not exist`);
-    if (dataset.type === "volume") throw failure("unknown", `cannot mount '${name}': operation not applicable to datasets of this type`);
+    if (dataset.type === "zvol") throw failure("unknown", `cannot mount '${name}': operation not applicable to datasets of this type`);
     if (dataset.canMount === "off") throw failure("unknown", `cannot mount '${name}': 'canmount' property is set to 'off'`);
     if (dataset.mounted) throw failure("unknown", `cannot mount '${name}': filesystem already mounted`);
     dataset.mounted = true;

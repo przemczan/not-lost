@@ -13,6 +13,7 @@ import {
   type RunWarning,
 } from "@notlost/contracts";
 import type { SyncJobWithShare, SyncRunRow } from "@notlost/core";
+import type { PoolDiskIds } from "./pool-disks.ts";
 import { readSchedule } from "./schedules/service.ts";
 
 export interface JobRuns {
@@ -57,14 +58,16 @@ function runProgress(row: SyncRunRow): RunProgress | null {
   };
 }
 
-export function toRunSummary(row: SyncRunRow): RunSummary {
+export function toRunSummary(row: SyncRunRow, diskIds: PoolDiskIds): RunSummary {
   const warning = runWarning(row);
   return {
     id: row.id,
     jobId: row.jobId,
     jobName: row.jobName,
-    diskId: row.diskId,
+    poolId: row.poolId,
+    poolName: row.poolName,
     diskLabel: row.diskLabel,
+    diskIds: diskIds(row.poolId),
     trigger: row.trigger,
     dryRun: row.dryRun,
     keepAwake: row.keepAwake,
@@ -85,9 +88,9 @@ export function toRunSummary(row: SyncRunRow): RunSummary {
   };
 }
 
-export function toRunDetail(row: SyncRunRow, plannedSteps: readonly RunStep[]): RunDetail {
+export function toRunDetail(row: SyncRunRow, plannedSteps: readonly RunStep[], diskIds: PoolDiskIds): RunDetail {
   return {
-    ...toRunSummary(row),
+    ...toRunSummary(row, diskIds),
     steps: row.steps.map((record) => ({ ...record })),
     plannedSteps: [...plannedSteps],
     settings: row.settings === null ? null : { ...row.settings, excludes: [...row.settings.excludes] },
@@ -102,29 +105,31 @@ export function toRunDetail(row: SyncRunRow, plannedSteps: readonly RunStep[]): 
 }
 
 /** `nextRunAt` comes from the schedule service, which knows the host's time zone. */
-export function toJobSummary(job: SyncJobWithShare, runs: JobRuns, nextRunAt: string | null): JobSummary {
+export function toJobSummary(job: SyncJobWithShare, runs: JobRuns, nextRunAt: string | null, diskIds: PoolDiskIds): JobSummary {
   return {
     id: job.job.id,
     name: job.job.name,
     address: job.share.address,
     username: job.share.username,
     sourceSubpath: job.job.sourceSubpath,
-    diskId: job.job.diskId,
+    poolId: job.job.poolId,
+    poolName: job.poolName,
     diskLabel: job.diskLabel,
+    diskIds: diskIds(job.job.poolId),
     destinationPath: job.job.destinationPath,
     mirror: job.job.mirror,
     excludes: [...job.job.excludes],
     enabled: job.job.enabled,
     schedule: readSchedule(job.job.schedule),
     nextRunAt,
-    activeRun: runs.activeRun === undefined ? null : toRunSummary(runs.activeRun),
-    lastRun: runs.lastRun === undefined ? null : toRunSummary(runs.lastRun),
+    activeRun: runs.activeRun === undefined ? null : toRunSummary(runs.activeRun, diskIds),
+    lastRun: runs.lastRun === undefined ? null : toRunSummary(runs.lastRun, diskIds),
     createdAt: job.job.createdAt,
     updatedAt: job.job.updatedAt,
   };
 }
 
 /** Never the password: only whether one is saved. */
-export function toJobDetail(job: SyncJobWithShare, runs: JobRuns, nextRunAt: string | null): JobDetail {
-  return { ...toJobSummary(job, runs, nextRunAt), passwordSet: job.share.encryptedPassword !== "" };
+export function toJobDetail(job: SyncJobWithShare, runs: JobRuns, nextRunAt: string | null, diskIds: PoolDiskIds): JobDetail {
+  return { ...toJobSummary(job, runs, nextRunAt, diskIds), passwordSet: job.share.encryptedPassword !== "" };
 }

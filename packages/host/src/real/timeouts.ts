@@ -5,6 +5,8 @@ export const SPIN_DOWN_TIMEOUT_MS = 30_000;
 /** `smartctl -x` reads every log the disk has, which takes a while through a USB bridge. */
 export const SMART_TIMEOUT_MS = 60_000;
 export const ZFS_QUICK_TIMEOUT_MS = 30_000;
+/** `zdb -l` reads four labels of one device; a pool listing reads one per leaf, so a hung disk mustn't stall it. */
+export const ZDB_LABEL_TIMEOUT_MS = 10_000;
 /** Import and export wait for the pool's disks and can take minutes. */
 export const ZFS_POOL_TIMEOUT_MS = 300_000;
 /** `lsblk` and `wipefs --no-act` read a few sectors of one disk. */

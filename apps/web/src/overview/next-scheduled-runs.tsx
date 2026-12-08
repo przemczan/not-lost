@@ -28,7 +28,7 @@ function ScheduledRunRow({ run, diskLabel }: { readonly run: UpcomingRun; readon
         <Link to={jobPath(run.jobId)} className="type-label text-fg-1 hover:underline">
           {run.jobName}
         </Link>
-        <Link to={diskPath(run.diskId)} className="type-caption text-fg-3 hover:underline">
+        <Link to={diskPath(run.diskIds[0] ?? "")} className="type-caption text-fg-3 hover:underline">
           {diskLabel ?? MISSING_VALUE}
         </Link>
       </span>
@@ -72,7 +72,7 @@ export function NextScheduledRuns({ diskLabels }: NextScheduledRunsProps) {
         ) : (
           <ol aria-label="Next scheduled runs" className="m-0 flex list-none flex-col gap-3 p-0">
             {runs.map((run) => (
-              <ScheduledRunRow key={run.jobId} run={run} diskLabel={diskLabels.get(run.diskId)} />
+              <ScheduledRunRow key={run.jobId} run={run} diskLabel={diskLabels.get(run.diskIds[0] ?? "")} />
             ))}
           </ol>
         ))}

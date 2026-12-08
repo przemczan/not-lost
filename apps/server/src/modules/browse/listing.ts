@@ -27,7 +27,7 @@ export interface Listing extends ListingEnd {
   readonly entries: readonly BrowseEntry[];
 }
 
-export type Dataset = HelperResult<"zfs.listDatasets">["datasets"][number];
+export type Dataset = HelperResult<"dataset.list">["datasets"][number];
 
 /** A dataset that can be a browse scope: a mounted filesystem with an absolute mountpoint, not `canmount=off`. */
 export function isBrowsable(dataset: Dataset): dataset is Dataset & { readonly mountpoint: string } {

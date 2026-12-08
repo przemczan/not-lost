@@ -2,7 +2,7 @@ import type { BrowseEntry, DatasetSummary, DiskDetail, FileListingPage } from "@
 import { Alert, Breadcrumbs, Button, Card, EmptyState, Icon, Pagination } from "@notlost/design-system";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
-import { DiskAsleepCard, errorCode } from "../disks/index.ts";
+import { DiskAsleepCard, diskPoolId, errorCode } from "../disks/index.ts";
 import { useDatasets, useSnapshots } from "../snapshots/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
 import { childPath, datasetErrors, datasetLabel, pathCrumbs } from "./browse-labels.ts";
@@ -84,14 +84,14 @@ function NotInSnapshot({
 
 /** What the Files card shows for a listing: the table and its pages, or why there is none. */
 function ListingBody({
-  diskId,
+  poolId,
   location,
   listing,
   loadingPage,
   go,
   onBrowseDataset,
 }: {
-  readonly diskId: string;
+  readonly poolId: string;
   readonly location: BrowseLocation;
   readonly listing: FileListingPage;
   readonly loadingPage: boolean;
@@ -102,7 +102,7 @@ function ListingBody({
   if (listing.total === 0) return <EmptyState icon="folder-open" title="This folder is empty" description="It has no files or folders." />;
   return (
     <>
-      <FilesTable diskId={diskId} location={location} entries={listing.entries} onBrowseDataset={onBrowseDataset} />
+      <FilesTable poolId={poolId} location={location} entries={listing.entries} onBrowseDataset={onBrowseDataset} />
       <div className="px-4 py-3">
         <Pagination
           aria-label="File pages"
@@ -131,9 +131,12 @@ export function DiskFiles({ disk }: { readonly disk: DiskDetail }) {
   // Once the disk sleeps, waking it is a new start: it lists again without Browse again.
   if (ended && !awake) setEnded(false);
 
-  const listing = useFileListing(disk.id, location, awake && !ended);
-  const snapshots = useSnapshots(disk.id, location.dataset ?? null, awake);
-  const datasets = useDatasets(disk.id, awake);
+  // Datasets, snapshots and files are the Disk's one Pool's.
+  const poolId = diskPoolId(disk);
+  const pool = poolId ?? "";
+  const listing = useFileListing(pool, location, awake && !ended && poolId !== null);
+  const snapshots = useSnapshots(pool, location.dataset ?? null, awake && poolId !== null);
+  const datasets = useDatasets(pool, awake && poolId !== null);
   const code = listing.isError ? errorCode(listing.error) : undefined;
 
   // A listing refused because the disk was asleep or waking is asked again once the disk is awake.
@@ -205,7 +208,7 @@ export function DiskFiles({ disk }: { readonly disk: DiskDetail }) {
   else
     inside = (
       <ListingBody
-        diskId={disk.id}
+        poolId={pool}
         location={location}
         listing={data}
         loadingPage={listing.isPlaceholderData}

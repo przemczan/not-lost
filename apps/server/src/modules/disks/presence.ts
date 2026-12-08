@@ -2,7 +2,7 @@ import type { HelperResult } from "@notlost/contracts";
 import type { HelperClient } from "../../helper/index.ts";
 import type { UsbDevice } from "./recognition.ts";
 
-export type ImportedPool = HelperResult<"zpool.listImported">["pools"][number];
+export type ImportedPool = HelperResult<"pool.listImported">["pools"][number];
 
 /** What the host showed at the last pass that reached the helper. */
 export interface PresenceSnapshot {
@@ -10,8 +10,13 @@ export interface PresenceSnapshot {
   readonly imported: readonly ImportedPool[];
 }
 
+/** The Pool with this GUID, when the snapshot lists it imported: a Pool is recognised by its GUID, never its name. */
+export function importedPool(snapshot: PresenceSnapshot | null, guid: string): ImportedPool | undefined {
+  return snapshot?.imported.find((pool) => pool.guid === guid);
+}
+
 /**
- * Looks at the host every few seconds through `usb.list` and `zpool.listImported`. It never asks for the
+ * Looks at the host every few seconds through `usb.list` and `pool.listImported`. It never asks for the
  * importable pools: that scan can spin disks up (devices 0002). A pass that fails keeps the last snapshot and only
  * marks the helper unreachable; nothing is saved from it.
  */
@@ -81,7 +86,7 @@ export class PresenceTracker {
 
   async #pass(): Promise<void> {
     try {
-      const [{ devices }, { pools }] = await Promise.all([this.#helper.call("usb.list", {}), this.#helper.call("zpool.listImported", {})]);
+      const [{ devices }, { pools }] = await Promise.all([this.#helper.call("usb.list", {}), this.#helper.call("pool.listImported", {})]);
       this.#snapshot = { devices, imported: pools };
       this.#helperAvailable = true;
     } catch {

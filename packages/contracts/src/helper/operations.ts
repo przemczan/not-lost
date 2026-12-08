@@ -15,7 +15,7 @@ import {
 import { smartReadingSchema } from "../smart.ts";
 import { rsyncRunResultSchema, rsyncRunSummarySchema } from "./rsync.ts";
 
-export const HELPER_PROTOCOL_VERSION = 1;
+export const HELPER_PROTOCOL_VERSION = 2;
 export const MAX_RSYNC_EXCLUDES = 100;
 export const MAX_EXCLUDE_LENGTH = 1024;
 export const MAX_DESTROY_NAMES = 500;
@@ -69,12 +69,33 @@ const usbDeviceSchema = z.strictObject({
   sizeBytes: z.number().nullable(),
 });
 
+/**
+ * A pool's shape as the host reads it (devices 0006): `single`, one device; `mirror`, a two-way mirror; `other`,
+ * anything else (raidz, a stripe, a wider mirror, log, cache or spare devices), which NotLost never touches.
+ */
+export const hostPoolLayoutSchema = z.enum(["single", "mirror", "other"]);
+export type HostPoolLayout = z.infer<typeof hostPoolLayoutSchema>;
+
+/** One leaf device of a pool, read from its ZFS label (`zdb -l`), read-only. */
+export const hostPoolMemberSchema = z.strictObject({
+  /** Decimal text, as a pool GUID. */
+  vdevGuid: z.string(),
+  /** The kernel name of the disk holding it, such as `sdb`. */
+  disk: z.string(),
+  /** The GPT unique id (`PARTUUID`) of the Partition it is on; null for a Whole disk. */
+  partitionUuid: z.string().nullable(),
+  wholeDisk: z.boolean(),
+});
+export type HostPoolMember = z.infer<typeof hostPoolMemberSchema>;
+
 const importablePoolSchema = z.strictObject({
   name: z.string(),
   guid: z.string(),
   state: z.string(),
   heldElsewhere: z.boolean(),
   devices: z.array(z.string()).readonly(),
+  layout: hostPoolLayoutSchema,
+  members: z.array(hostPoolMemberSchema).readonly(),
 });
 
 const importedPoolSchema = z.strictObject({
@@ -85,14 +106,16 @@ const importedPoolSchema = z.strictObject({
   freeBytes: z.number(),
   health: z.string(),
   devices: z.array(z.string()).readonly(),
+  layout: hostPoolLayoutSchema,
+  members: z.array(hostPoolMemberSchema).readonly(),
 });
 
 const datasetSchema = z.strictObject({
   name: z.string(),
-  type: z.enum(["filesystem", "volume"]),
+  type: z.enum(["filesystem", "zvol"]),
   mounted: z.boolean(),
   mountpoint: z.string().nullable(),
-  /** Null for a volume. */
+  /** Null for a zvol. */
   canMount: z.enum(["on", "off", "noauto"]).nullable(),
   encrypted: z.boolean(),
 });
@@ -129,7 +152,7 @@ const rsyncExcludeSchema = z
   .max(MAX_EXCLUDE_LENGTH)
   .refine((pattern) => !/[\0\n]/.test(pattern), { message: "Must not contain NUL or a newline" });
 
-/** Every v1 operation, the helper's whole allow-list. The rules behind each are in docs/platform/helper-spec.md. */
+/** Every protocol 2 operation, the helper's whole allow-list. The rules behind each are in docs/platform/helper-spec.md. */
 export const helperOperations = {
   "helper.status": operation(
     "unary",
@@ -152,23 +175,23 @@ export const helperOperations = {
   /** Takes a bus ID like usb.spinDown; reads only, so it never wakes or changes the disk (helper spec, disk.readHealth). */
   "disk.readHealth": operation("unary", false, busId, smartReadingSchema),
 
-  "zpool.listImportable": operation("unary", false, noArguments, z.strictObject({ pools: z.array(importablePoolSchema) })),
-  "zpool.listImported": operation("unary", false, noArguments, z.strictObject({ pools: z.array(importedPoolSchema) })),
+  "pool.listImportable": operation("unary", false, noArguments, z.strictObject({ pools: z.array(importablePoolSchema) })),
+  "pool.listImported": operation("unary", false, noArguments, z.strictObject({ pools: z.array(importedPoolSchema) })),
   "zfs.version": operation(
     "unary",
     false,
     noArguments,
     z.strictObject({ major: z.number(), minor: z.number(), patch: z.number(), raw: z.string() }),
   ),
-  "zpool.import": operation("unary", true, guid, nothing),
-  "zpool.importForce": operation("unary", true, guid, nothing),
-  "zpool.export": operation("unary", true, pool, nothing),
+  "pool.import": operation("unary", true, guid, nothing),
+  "pool.importForce": operation("unary", true, guid, nothing),
+  "pool.export": operation("unary", true, pool, nothing),
 
-  "zfs.listDatasets": operation("unary", false, pool, z.strictObject({ datasets: z.array(datasetSchema) })),
+  "dataset.list": operation("unary", false, pool, z.strictObject({ datasets: z.array(datasetSchema) })),
   "zfs.listSnapshots": operation("unary", false, pool, z.strictObject({ snapshots: z.array(snapshotSchema) })),
   "zfs.listHolds": operation("unary", false, datasetSnapshot, z.strictObject({ holds: z.array(snapshotHoldSchema) })),
-  "zfs.mount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
-  "zfs.unmount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
+  "dataset.mount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
+  "dataset.unmount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
   "zfs.snapshot": operation(
     "unary",
     true,

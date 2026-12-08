@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { KnownDisk } from "@notlost/core";
+import type { KnownPool, KnownTargets } from "@notlost/core";
 import { usbFingerprint, type Dataset, type ImportedPool, type FileSystemPort, type UsbDisk, type UsbPort } from "@notlost/host";
 import { parseMountInfo } from "./mountinfo.ts";
 import { notAllowed, notFound } from "./failure.ts";
@@ -7,8 +7,8 @@ import { notAllowed, notFound } from "./failure.ts";
 export interface TargetGuardOptions {
   readonly usb: UsbPort;
   readonly fileSystem: FileSystemPort;
-  /** Opens the database read-only, reads the identity of the known disks and closes it: no stale cache. */
-  readonly readKnownDisks: () => KnownDisk[];
+  /** Opens the database read-only, reads the identity of the known Disks and Pools and closes it: no stale cache. */
+  readonly readKnownTargets: () => KnownTargets;
   /** `NOTLOST_PROTECTED_POOLS`. */
   readonly protectedPools: readonly string[];
   /** The pool that holds `/`, or null when `/` is not on ZFS. */
@@ -50,7 +50,7 @@ export class TargetGuard {
   isKnownFingerprint(fingerprint: string): boolean {
     return (
       this.boundFingerprints.has(fingerprint) ||
-      this.options.readKnownDisks().some((disk) => usbFingerprint(disk.usbVendor, disk.usbProduct, disk.usbSerial) === fingerprint)
+      this.options.readKnownTargets().disks.some((disk) => usbFingerprint(disk.usbVendor, disk.usbProduct, disk.usbSerial) === fingerprint)
     );
   }
 
@@ -59,7 +59,12 @@ export class TargetGuard {
   }
 
   isKnownPoolGuid(guid: string): boolean {
-    return this.importedGuids.has(guid) || this.options.readKnownDisks().some((disk) => disk.poolGuid === guid);
+    return this.importedGuids.has(guid) || this.storedPool(guid) !== undefined;
+  }
+
+  /** The stored Pool with this GUID, with the vdev GUIDs of its members known so far; never one only the helper imported. */
+  storedPool(guid: string): KnownPool | undefined {
+    return this.options.readKnownTargets().pools.find((pool) => pool.guid === guid);
   }
 
   /** Whether a pool name is a system pool: the one holding `/` or one in `NOTLOST_PROTECTED_POOLS`. */
@@ -68,7 +73,7 @@ export class TargetGuard {
     return (await this.options.detectRootPool()) === name;
   }
 
-  /** Refuses a system pool by name. Run before every lookup in the `disks` table. */
+  /** Refuses a system pool by name. Run before every lookup of the known Disks and Pools. */
   async refuseSystemPool(name: string): Promise<void> {
     if (await this.isSystemPool(name)) throw notAllowed(`${name} is a system pool.`);
   }

@@ -63,7 +63,7 @@ function OverviewNotice({ run }: { readonly run: RunSummary }) {
             </Link>
           )}
           {isCausedByDisk(run) && (
-            <Link to={diskPath(run.diskId)} className={linkClass}>
+            <Link to={diskPath(run.diskIds[0] ?? "")} className={linkClass}>
               Open {run.diskLabel}
             </Link>
           )}

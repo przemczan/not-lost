@@ -66,7 +66,7 @@ export const jobColumns: DataTableColumn<JobSummary>[] = [
     key: "disk",
     header: "Disk",
     render: (job) => (
-      <Link to={`/disks/${encodeURIComponent(job.diskId)}`} className="hover:underline">
+      <Link to={`/disks/${encodeURIComponent(job.diskIds[0] ?? "")}`} className="hover:underline">
         {job.diskLabel}
       </Link>
     ),

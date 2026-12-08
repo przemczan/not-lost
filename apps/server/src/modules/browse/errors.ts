@@ -34,7 +34,7 @@ export type BrowseAction = "list" | "read";
  */
 function notAllowedCode(message: string, action: BrowseAction): BrowseErrorCode {
   if (message.includes("is locked")) return "locked";
-  if (/^Dataset \S+ is (a volume|not mounted)\b/.test(message)) return "not-browsable";
+  if (/^Dataset \S+ is (a zvol|not mounted)\b/.test(message)) return "not-browsable";
   if (message === "The path is not a plain relative path." || message === "The path is too long.") return "invalid-path";
   if (message === "Not a directory.") return "not-a-directory";
   if (message === "Not a regular file.") return "not-downloadable";
@@ -76,6 +76,7 @@ const DEFAULT_MESSAGES: Partial<Record<BrowseErrorCode, string>> = {
 export function toBrowseError(error: unknown, pool: string | null, action: BrowseAction): unknown {
   if (error instanceof BrowseError) return error;
   if (error instanceof DiskError) {
+    if (error.code === "unknown-pool") return new BrowseError("not-found", "There is no such pool.", { cause: error });
     if (error.code === "unknown-disk") return new BrowseError("not-found", "There is no such disk.", { cause: error });
     // `not-found` from the disk means unplugged: out of reach, as when asleep.
     return new BrowseError("asleep", error.message, { cause: error });

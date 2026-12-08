@@ -1,6 +1,6 @@
 import type { DiskDetail, SnapshotSummary } from "@notlost/contracts";
 import { Alert, Button, Card, EmptyState } from "@notlost/design-system";
-import { errorMessage } from "../disks/index.ts";
+import { diskPoolId, errorMessage } from "../disks/index.ts";
 import { runPath, useDiskQueue } from "../sync/index.ts";
 import { formatClock, formatTime, RouterButtonLink } from "../ui/index.ts";
 import { useEndBrowsing } from "./browse-queries.ts";
@@ -13,7 +13,7 @@ function browseUntil(disk: DiskDetail): string | null {
 
 /** The browse session alert, with End browsing. */
 export function BrowseSessionAlert({ disk, onEnded }: { readonly disk: DiskDetail; readonly onEnded: () => void }) {
-  const end = useEndBrowsing(disk.id);
+  const end = useEndBrowsing(diskPoolId(disk) ?? "");
   const until = browseUntil(disk);
   if (until === null && !end.isError) return null;
   return (

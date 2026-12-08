@@ -4,7 +4,7 @@ import { useState } from "react";
 import { RetentionSummary } from "../snapshots/index.ts";
 import { MISSING_VALUE } from "../ui/index.ts";
 import { useDisk } from "./disk-layout.tsx";
-import { diskUrl } from "./disk-queries.ts";
+import { diskPoolId, diskUrl } from "./disk-queries.ts";
 import { errorCode, errorMessage, useDiskWrite } from "./use-disk-action.ts";
 
 const LABEL_MISSING = "Enter a label.";
@@ -117,7 +117,7 @@ export function DiskSettingsPage() {
             { label: "USB port", value: disk.usbPort, mono: true },
             { label: "Pool", value: disk.poolName ?? MISSING_VALUE, mono: true },
             { label: "GUID", value: disk.poolGuid ?? MISSING_VALUE, mono: true },
-            { label: "Retention", value: <RetentionSummary diskId={disk.id} /> },
+            { label: "Retention", value: <RetentionSummary diskId={disk.id} poolId={diskPoolId(disk)} /> },
           ]}
         />
       </Card>

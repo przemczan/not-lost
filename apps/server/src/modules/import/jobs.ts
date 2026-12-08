@@ -19,7 +19,7 @@ const taskFieldOf: Record<JobField, string> = {
   sourceSubpath: "source",
   username: "username",
   password: "password",
-  diskId: "device_id",
+  poolId: "device_id",
   destinationPath: "destination",
   mirror: "mirror",
   excludes: "excludes",
@@ -57,7 +57,7 @@ function refusal(error: unknown): string {
   return entry === undefined || !field.success ? error.message : `${taskFieldOf[field.data]}: ${entry[1]}`;
 }
 
-/** One job per nas-sync task of the disk, mirror on and no excludes, as nas-sync always deleted (sync 0004, 0007). */
+/** One job per nas-sync task of the device, on its Disk's Pool, mirror on and no excludes, as nas-sync always deleted (sync 0004, 0007). */
 export async function importJob(jobs: JobService, disk: ImportedDisk, task: NasSyncTask, schedule: Schedule | null): Promise<JobImport> {
   const name = task.id;
   const source = splitSource(task.source);
@@ -67,7 +67,7 @@ export async function importJob(jobs: JobService, disk: ImportedDisk, task: NasS
     return { status: "not-imported", name, reason: `destination: it isn't a folder inside the pool's root, ${disk.poolRoot}.` };
   }
 
-  const existing = jobs.list({ diskId: disk.diskId }).find((job) => job.name === name && job.destinationPath === destinationPath);
+  const existing = jobs.list({ poolId: disk.poolId }).find((job) => job.name === name && job.destinationPath === destinationPath);
   if (existing !== undefined) return { status: "already-imported", name, enabled: existing.enabled, schedule: existing.schedule };
 
   try {
@@ -76,7 +76,7 @@ export async function importJob(jobs: JobService, disk: ImportedDisk, task: NasS
       ...source,
       username: task.username,
       password: task.password,
-      diskId: disk.diskId,
+      poolId: disk.poolId,
       destinationPath,
       mirror: true,
       excludes: [],

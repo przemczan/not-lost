@@ -13,10 +13,11 @@ export interface OverviewDiskQueue extends DiskQueue {
 export function queuesByDisk(activeRuns: readonly RunSummary[]): OverviewDiskQueue[] {
   const queues = new Map<string, { diskLabel: string; running: RunSummary | null; queued: RunSummary[] }>();
   for (const run of activeRuns.toReversed()) {
-    const queue = queues.get(run.diskId) ?? { diskLabel: run.diskLabel, running: null, queued: [] };
+    const diskId = run.diskIds[0] ?? "";
+    const queue = queues.get(diskId) ?? { diskLabel: run.diskLabel, running: null, queued: [] };
     if (run.status === "running") queue.running = run;
     else if (run.status === "queued") queue.queued.push(run);
-    queues.set(run.diskId, queue);
+    queues.set(diskId, queue);
   }
   return [...queues].map(([diskId, queue]) => ({ diskId, ...queue })).filter((queue) => queue.running !== null || queue.queued.length > 0);
 }

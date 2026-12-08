@@ -1,0 +1,50 @@
+# source: `zdb -l /dev/sdc2` on OpenZFS 2.1, one side of `zpool create vault mirror /dev/disk/by-partuuid/… /dev/disk/by-partuuid/…`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS. Each side's label describes the whole mirror.
+------------------------------------
+LABEL 0
+------------------------------------
+    version: 5000
+    name: 'vault'
+    state: 1
+    txg: 902
+    pool_guid: 9876543210987654321
+    errata: 0
+    hostid: 2831164162
+    hostname: 'nas'
+    top_guid: 5550001112223334445
+    guid: 222333444555666777
+    vdev_children: 1
+    vdev_tree:
+        type: 'mirror'
+        id: 0
+        guid: 5550001112223334445
+        metaslab_array: 256
+        metaslab_shift: 32
+        ashift: 12
+        asize: 499570671616
+        is_log: 0
+        create_txg: 4
+        children[0]:
+            type: 'disk'
+            id: 0
+            guid: 111222333444555666
+            path: '/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917'
+            devid: 'usb-Seagate_Expansion_NAA1B2C3-0:0-part2'
+            phys_path: 'pci-0000:00:14.0-usb-0:1:1.0-scsi-0:0:0:0'
+            whole_disk: 0
+            DTL: 520
+            create_txg: 4
+        children[1]:
+            type: 'disk'
+            id: 1
+            guid: 222333444555666777
+            path: '/dev/disk/by-partuuid/0c9b8a7d-6e5f-4a3b-9c2d-1e0f2a3b4c5d'
+            devid: 'usb-WD_Elements_25A3_575831314135-0:0-part2'
+            phys_path: 'pci-0000:00:14.0-usb-0:2:1.0-scsi-0:0:0:0'
+            whole_disk: 0
+            DTL: 521
+            create_txg: 4
+    features_for_read:
+        com.delphix:hole_birth
+        com.delphix:embedded_data
+    labels = 0 1 2 3

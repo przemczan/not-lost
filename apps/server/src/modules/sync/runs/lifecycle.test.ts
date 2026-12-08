@@ -141,7 +141,7 @@ describe("a run's lifecycle", () => {
     await expect(harness.ended(run.id)).resolves.toMatchObject({ status: "failed", error: { code: "share-mount-failed" } });
     expect(stepsOf(run.id).at(-2)).toEqual(["mounting", "failed"]);
 
-    harness.disks.lock("d1");
+    harness.disks.lock("pool-d1");
     const { run: locked } = await harness.runs.start(jobId, { trigger: "manual" });
     await expect(harness.ended(locked.id)).resolves.toMatchObject({ status: "failed", error: { code: "locked" }, settings: null });
   });
@@ -184,7 +184,7 @@ describe("a run's lifecycle", () => {
   });
 
   it("fails a run whose job was deleted before it left the queue", async () => {
-    const open = harness.disks.holdWake("d1");
+    const open = harness.disks.holdWake("pool-d1");
     const jobId = harness.addJob();
     const { run } = await harness.runs.start(jobId, { trigger: "manual" });
     deleteSyncJob(harness.database.db, jobId);
@@ -192,16 +192,17 @@ describe("a run's lifecycle", () => {
     await expect(harness.ended(run.id)).resolves.toMatchObject({ status: "failed", jobId: null, error: { code: "failed" } });
   });
 
-  it("fails a queued run whose job moved to another disk, without mounting the share", async () => {
+  it("fails a queued run whose job moved to another pool, without mounting the share", async () => {
     harness.addDisk("d2", "vault");
-    const open = harness.disks.holdWake("d1");
+    const open = harness.disks.holdWake("pool-d1");
     const jobId = harness.addJob();
     const { run } = await harness.runs.start(jobId, { trigger: "manual" });
-    updateSyncJob(harness.database.db, jobId, { job: { diskId: "d2" } });
+    updateSyncJob(harness.database.db, jobId, { job: { poolId: "pool-d2" } });
     open();
     await expect(harness.ended(run.id)).resolves.toMatchObject({
       status: "failed",
-      diskId: "d1",
+      poolId: "pool-d1",
+      poolName: "tank",
       settings: null,
       error: { code: "failed" },
     });

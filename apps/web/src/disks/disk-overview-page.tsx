@@ -18,7 +18,7 @@ import { DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
 import { leaseLabels, leaseUntil, sleepStepLabels, sleepSteps, wakeStepLabels, wakeSteps } from "./disk-labels.ts";
 import { DiskHealthSection } from "./disk-health.tsx";
-import { diskUrl } from "./disk-queries.ts";
+import { diskPoolId, diskUrl, poolUrl } from "./disk-queries.ts";
 import { useDisk } from "./disk-layout.tsx";
 import { DiskStateBadge } from "./disk-state-badge.tsx";
 import { formatSize } from "./format-bytes.ts";
@@ -55,7 +55,7 @@ function SleepingPanel({ disk }: { readonly disk: DiskDetail }) {
 function ImportAnyway({ disk, problem }: { readonly disk: DiskDetail; readonly problem: DiskProblem }) {
   const [open, setOpen] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
-  const importAnyway = useDiskWrite(() => ({ url: diskUrl(disk.id, "/import-anyway"), body: { confirmed: true } }));
+  const importAnyway = useDiskWrite(() => ({ url: poolUrl(diskPoolId(disk) ?? "", "/import-anyway"), body: { confirmed: true } }));
   const close = () => {
     setOpen(false);
     setConfirmed(false);
@@ -322,7 +322,7 @@ function DetailsCard({ disk }: { readonly disk: DiskDetail }) {
     { label: "Sleep setting", value: disk.sleepWhenIdle ? "Sleeps when the queue is empty" : "Stays awake" },
     {
       label: "Retention",
-      value: <RetentionLink diskId={disk.id} />,
+      value: <RetentionLink diskId={disk.id} poolId={diskPoolId(disk)} />,
     },
     { label: "Last woken", value: formatTime(disk.lastWokenAt) },
     { label: "Next run", value: <DiskNextRun diskId={disk.id} /> },

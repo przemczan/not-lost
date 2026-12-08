@@ -1,4 +1,4 @@
-import type { KnownDisk } from "@notlost/core";
+import type { KnownTargets } from "@notlost/core";
 import { usbFingerprint, type DiskPreparationPort, type FileSystemPort, type UsbDisk, type UsbPort } from "@notlost/host";
 import { isDiskInUse, type BlockUsage } from "../blockUsage.ts";
 import { notAllowed, notFound } from "../failure.ts";
@@ -10,8 +10,8 @@ export interface DiskTargetGuardOptions {
   readonly diskPreparation: DiskPreparationPort;
   readonly blockUsage: BlockUsage;
   readonly preparingDisks: PreparingDisks;
-  /** Opens the database read-only, reads the `disks` table and closes it again. */
-  readonly readKnownDisks: () => KnownDisk[];
+  /** Opens the database read-only, reads the known Disks and Pools and closes it again. */
+  readonly readKnownTargets: () => KnownTargets;
   /** The pool holding `/` or one in `NOTLOST_PROTECTED_POOLS`. */
   readonly isSystemPool: (name: string) => Promise<boolean>;
 }
@@ -42,8 +42,8 @@ export class DiskTargetGuard {
   /** Whether a `disks` row has this fingerprint. Disks the helper bound since it started don't count. */
   isStoredDisk(fingerprint: string): boolean {
     return this.options
-      .readKnownDisks()
-      .some((disk) => usbFingerprint(disk.usbVendor, disk.usbProduct, disk.usbSerial) === fingerprint);
+      .readKnownTargets()
+      .disks.some((disk) => usbFingerprint(disk.usbVendor, disk.usbProduct, disk.usbSerial) === fingerprint);
   }
 
   /** A disk `disk.wipe` may take: a USB disk that isn't a stored Disk, in no system pool and not in use. */

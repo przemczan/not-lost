@@ -9,8 +9,8 @@ export const RETENTION_UNKNOWN_LINK_NAME = "Retention not loaded, open Snapshots
 export const snapshotsPath = (diskId: string) => `/disks/${encodeURIComponent(diskId)}/snapshots`;
 
 /** The disk's retention ("7 days, 4 weeks, 6 months"), linking to Disk › Snapshots; an em dash until it loads. */
-export function RetentionLink({ diskId }: { readonly diskId: string }) {
-  const retention = useRetention(diskId);
+export function RetentionLink({ diskId, poolId }: { readonly diskId: string; readonly poolId: string | null }) {
+  const retention = useRetention(poolId);
   const settings = retention.data;
   if (settings === undefined) {
     return (
@@ -26,8 +26,8 @@ export function RetentionLink({ diskId }: { readonly diskId: string }) {
  * Disk › Settings' Retention, read-only: the disk's policy with every count ("7 days, 4 weeks, 6 months, 0 years"),
  * which datasets have their own, and Edit in Snapshots (snapshots 0005). An em dash until it loads.
  */
-export function RetentionSummary({ diskId }: { readonly diskId: string }) {
-  const retention = useRetention(diskId);
+export function RetentionSummary({ diskId, poolId }: { readonly diskId: string; readonly poolId: string | null }) {
+  const retention = useRetention(poolId);
   const settings = retention.data;
   const own = settings?.datasets.map((dataset) => dataset.path) ?? [];
   return (

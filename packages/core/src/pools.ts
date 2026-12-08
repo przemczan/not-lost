@@ -1,0 +1,217 @@
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import type { Db, Executor } from "./database.ts";
+import { insertDisk, type DiskRow, type NewDisk, type StoredProblem } from "./disks.ts";
+import { datasetRetention, disks, poolMembers, pools, type PoolLayoutValue } from "./schema.ts";
+
+export type PoolRow = typeof pools.$inferSelect;
+export type PoolMemberRow = typeof poolMembers.$inferSelect;
+
+/** A Pool as Add disk saves it. The space and problem columns start empty; the policy starts at 7, 4, 6 and 0. */
+export interface NewPool {
+  readonly id: string;
+  readonly name: string;
+  readonly guid: string;
+  readonly layout: PoolLayoutValue;
+}
+
+/**
+ * What locates a member's device (devices 0006). Null while unknown: a migrated Pool's member until its first wake.
+ * `partitionUuid` stays null for a Whole disk.
+ */
+export interface MemberDevice {
+  readonly vdevGuid: string | null;
+  readonly partitionUuid: string | null;
+  readonly wholeDisk: boolean | null;
+}
+
+export interface NewPoolMember extends MemberDevice {
+  /** Null while the member's Disk isn't added. */
+  readonly diskId: string | null;
+}
+
+export interface StoredSpace {
+  readonly sizeBytes: number;
+  readonly allocatedBytes: number;
+  /** ISO UTC. */
+  readonly at: string;
+}
+
+/** A retention policy, shaped as the contracts' `RetentionPolicy`: core doesn't depend on @notlost/contracts. */
+export interface StoredRetention {
+  readonly days: number;
+  readonly weeks: number;
+  readonly months: number;
+  readonly years: number;
+}
+
+/** A dataset's own policy, by its path below the pool (snapshots 0005). */
+export interface StoredDatasetRetention {
+  readonly datasetPath: string;
+  readonly policy: StoredRetention;
+}
+
+/** A Disk with the Pools Add disk found on it, each with its members. */
+export interface NewDiskWithPools {
+  readonly disk: NewDisk;
+  readonly pools: readonly { readonly pool: NewPool; readonly members: readonly NewPoolMember[] }[];
+}
+
+/** Saves a Disk and its Pools in one transaction. */
+export function addDisk(db: Db, input: NewDiskWithPools, now: string): { disk: DiskRow; pools: PoolRow[] } {
+  return db.transaction((tx) => {
+    const disk = insertDisk(tx, input.disk, now);
+    const saved = input.pools.map(({ pool, members }) => insertPool(tx, pool, members, now));
+    return { disk, pools: saved };
+  });
+}
+
+/** A Pool and its members. Call it inside a transaction with the Disk it sits on. */
+export function insertPool(db: Executor, pool: NewPool, members: readonly NewPoolMember[], now: string): PoolRow {
+  const row = db
+    .insert(pools)
+    .values({ ...pool, createdAt: now, updatedAt: now })
+    .returning()
+    .get();
+  if (members.length > 0) {
+    db.insert(poolMembers)
+      .values(members.map((member) => ({ ...member, poolId: pool.id })))
+      .run();
+  }
+  return row;
+}
+
+/** Every Pool, by name. */
+export function listPools(db: Db): PoolRow[] {
+  return db.select().from(pools).orderBy(asc(pools.name), asc(pools.id)).all();
+}
+
+export function getPool(db: Db, id: string): PoolRow | undefined {
+  return db.select().from(pools).where(eq(pools.id, id)).get();
+}
+
+/** The Pools with a member on the Disk, by name. */
+export function listPoolsOnDisk(db: Db, diskId: string): PoolRow[] {
+  return db
+    .select()
+    .from(pools)
+    .where(inArray(pools.id, poolIdsOnDisk(db, diskId)))
+    .orderBy(asc(pools.name), asc(pools.id))
+    .all();
+}
+
+/** A subquery of the ids of the Pools with a member on the Disk, for `inArray`. */
+export function poolIdsOnDisk(db: Db, diskId: string) {
+  return db.select({ id: poolMembers.poolId }).from(poolMembers).where(eq(poolMembers.diskId, diskId));
+}
+
+/** The Pool's members, those on an added Disk first, by Disk id. */
+export function listPoolMembers(db: Db, poolId: string): PoolMemberRow[] {
+  return db
+    .select()
+    .from(poolMembers)
+    .where(eq(poolMembers.poolId, poolId))
+    .orderBy(sql`${poolMembers.diskId} IS NULL`, asc(poolMembers.diskId))
+    .all();
+}
+
+/** Every pool member: how Disks and Pools link. */
+export function listAllPoolMembers(db: Db): PoolMemberRow[] {
+  return db.select().from(poolMembers).orderBy(asc(poolMembers.poolId), asc(poolMembers.diskId)).all();
+}
+
+/**
+ * Fills a member's device facts the first wake read from the host (a migrated Pool, devices 0006). Only a member
+ * whose facts are still unknown is changed; returns whether one was.
+ */
+export function fillPoolMember(db: Db, poolId: string, diskId: string, device: MemberDevice): boolean {
+  return (
+    db
+      .update(poolMembers)
+      .set(device)
+      .where(and(eq(poolMembers.poolId, poolId), eq(poolMembers.diskId, diskId), isNull(poolMembers.vdevGuid)))
+      .run().changes > 0
+  );
+}
+
+/** The labels of the Pool's added Disks, by label, joined with ", ": what a run copies as its `disk_label`. */
+export function poolDiskLabels(db: Db, poolId: string): string {
+  return db
+    .select({ label: disks.label })
+    .from(poolMembers)
+    .innerJoin(disks, eq(disks.id, poolMembers.diskId))
+    .where(eq(poolMembers.poolId, poolId))
+    .orderBy(asc(sql`lower(${disks.label})`), asc(disks.id))
+    .all()
+    .map((row) => row.label)
+    .join(", ");
+}
+
+/** The name the Pool was last imported under: a pool renamed outside NotLost keeps its GUID (devices 0001). */
+export function recordPoolName(db: Db, id: string, name: string, now: string): void {
+  db.update(pools).set({ name, updatedAt: now }).where(eq(pools.id, id)).run();
+}
+
+/** The Pool's own problem (devices 0006): import, export and locking. */
+export function setPoolProblem(db: Db, id: string, problem: StoredProblem): void {
+  db.update(pools).set({ problemCode: problem.code, problemMessage: problem.message, problemAt: problem.at }).where(eq(pools.id, id)).run();
+}
+
+export function clearPoolProblem(db: Db, id: string): void {
+  db.update(pools).set({ problemCode: null, problemMessage: null, problemAt: null }).where(eq(pools.id, id)).run();
+}
+
+export function recordPoolSpace(db: Db, id: string, space: StoredSpace): void {
+  db.update(pools)
+    .set({ sizeBytes: space.sizeBytes, allocatedBytes: space.allocatedBytes, spaceAt: space.at })
+    .where(eq(pools.id, id))
+    .run();
+}
+
+/** The Pool's policy; null when there is no such Pool. A new Pool keeps 7 days, 4 weeks, 6 months and 0 years. */
+export function getPoolRetention(db: Db, id: string): StoredRetention | null {
+  const row = db
+    .select({ days: pools.retentionDays, weeks: pools.retentionWeeks, months: pools.retentionMonths, years: pools.retentionYears })
+    .from(pools)
+    .where(eq(pools.id, id))
+    .get();
+  return row ?? null;
+}
+
+/** The server validates the policy first (counts 0–999, at least one 1 or more). */
+export function savePoolRetention(db: Db, id: string, policy: StoredRetention): void {
+  db.update(pools)
+    .set({ retentionDays: policy.days, retentionWeeks: policy.weeks, retentionMonths: policy.months, retentionYears: policy.years })
+    .where(eq(pools.id, id))
+    .run();
+}
+
+/** The datasets' own policies of a Pool, by path. */
+export function listDatasetRetention(db: Db, poolId: string): StoredDatasetRetention[] {
+  return db
+    .select()
+    .from(datasetRetention)
+    .where(eq(datasetRetention.poolId, poolId))
+    .orderBy(asc(datasetRetention.datasetPath))
+    .all()
+    .map((row) => ({
+      datasetPath: row.datasetPath,
+      policy: { days: row.days, weeks: row.weeks, months: row.months, years: row.years },
+    }));
+}
+
+/** Sets a dataset's own policy, or with null removes it so the dataset uses its parent's. The server validates first. */
+export function saveDatasetRetention(db: Db, poolId: string, datasetPath: string, policy: StoredRetention | null, now: string): void {
+  if (policy === null) {
+    db.delete(datasetRetention)
+      .where(and(eq(datasetRetention.poolId, poolId), eq(datasetRetention.datasetPath, datasetPath)))
+      .run();
+    return;
+  }
+  db.insert(datasetRetention)
+    .values({ poolId, datasetPath, ...policy, createdAt: now, updatedAt: now })
+    .onConflictDoUpdate({
+      target: [datasetRetention.poolId, datasetRetention.datasetPath],
+      set: { ...policy, updatedAt: now },
+    })
+    .run();
+}

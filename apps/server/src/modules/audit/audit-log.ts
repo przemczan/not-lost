@@ -6,6 +6,7 @@ import {
   type AuditDisk,
   type AuditEntry,
   type AuditPage,
+  type AuditPool,
   type AuditResult,
 } from "@notlost/contracts";
 import type { Database } from "@notlost/core";
@@ -17,6 +18,7 @@ import type { Clock } from "../../clock.ts";
 export interface AuditRecord {
   readonly action: AuditAction;
   readonly disk?: AuditDisk;
+  readonly pool?: AuditPool;
   readonly result: AuditResult;
   readonly detail: string;
 }
@@ -48,11 +50,16 @@ export class AuditLog {
         action: entry.action,
         diskId: entry.disk?.id ?? null,
         diskName: entry.disk?.name ?? null,
+        poolId: entry.pool?.id ?? null,
+        poolName: entry.pool?.name ?? null,
         result: entry.result,
         detail: entry.detail,
       })
       .run();
-    this.#logger.info({ audit: { at, action: entry.action, disk: entry.disk, result: entry.result } }, "Audit entry recorded");
+    this.#logger.info(
+      { audit: { at, action: entry.action, disk: entry.disk, pool: entry.pool, result: entry.result } },
+      "Audit entry recorded",
+    );
   }
 
   list(query: AuditListQuery): AuditPage {
@@ -74,6 +81,7 @@ export class AuditLog {
         who: row.who,
         action: auditActionSchema.parse(row.action),
         disk: row.diskId === null ? null : { id: row.diskId, name: row.diskName ?? row.diskId },
+        pool: row.poolId === null ? null : { id: row.poolId, name: row.poolName ?? row.poolId },
         result: auditResultSchema.parse(row.result),
         detail: row.detail,
       })),

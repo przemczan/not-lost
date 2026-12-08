@@ -1,6 +1,6 @@
 import {
   createSnapshotRoute,
-  diskIdParamsSchema,
+  poolIdParamsSchema,
   errorBodySchema,
   getRetentionRoute,
   listDatasetsRoute,
@@ -21,7 +21,7 @@ import { SnapshotError, type SnapshotService, type SnapshotServiceErrorCode } fr
 
 type ErrorStatus = 400 | 404 | 409 | 502 | 503;
 
-/** Every other code is a disk that isn't usable now, such as `locked`: 409. */
+/** Every other code is a Pool that isn't usable now, such as `locked`: 409. */
 const refusalStatus: Partial<Record<SnapshotServiceErrorCode, ErrorStatus>> = {
   "invalid-request": 400,
   "root-dataset": 400,
@@ -59,11 +59,11 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
   typed.route({
     method: listDatasetsRoute.method,
     url: listDatasetsRoute.path,
-    schema: { params: diskIdParamsSchema, response: { 200: listDatasetsRoute.response, ...errorSchemas } },
+    schema: { params: poolIdParamsSchema, response: { 200: listDatasetsRoute.response, ...errorSchemas } },
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        return { datasets: await snapshots.listDatasets(request.params.diskId) };
+        return { datasets: await snapshots.listDatasets(request.params.poolId) };
       } catch (error) {
         return refuse(reply, error);
       }
@@ -74,7 +74,7 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
     method: listSnapshotsRoute.method,
     url: listSnapshotsRoute.path,
     schema: {
-      params: diskIdParamsSchema,
+      params: poolIdParamsSchema,
       querystring: listSnapshotsRoute.query,
       response: { 200: listSnapshotsRoute.response, ...errorSchemas },
     },
@@ -82,7 +82,7 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
     handler: async (request, reply) => {
       try {
         const { dataset } = request.query;
-        return await snapshots.list(request.params.diskId, dataset === undefined ? {} : { dataset });
+        return await snapshots.list(request.params.poolId, dataset === undefined ? {} : { dataset });
       } catch (error) {
         return refuse(reply, error);
       }
@@ -93,14 +93,14 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
     method: createSnapshotRoute.method,
     url: createSnapshotRoute.path,
     schema: {
-      params: diskIdParamsSchema,
+      params: poolIdParamsSchema,
       body: createSnapshotRoute.body,
       response: { 201: createSnapshotRoute.response, ...errorSchemas },
     },
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        const created = await snapshots.create(request.params.diskId, request.body);
+        const created = await snapshots.create(request.params.poolId, request.body);
         void reply.code(201).send(created);
         return undefined;
       } catch (error) {
@@ -113,14 +113,14 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
     method: previewSnapshotRemovalRoute.method,
     url: previewSnapshotRemovalRoute.path,
     schema: {
-      params: diskIdParamsSchema,
+      params: poolIdParamsSchema,
       body: previewSnapshotRemovalRoute.body,
       response: { 200: previewSnapshotRemovalRoute.response, ...errorSchemas },
     },
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        return await snapshots.previewRemoval(request.params.diskId, request.body);
+        return await snapshots.previewRemoval(request.params.poolId, request.body);
       } catch (error) {
         return refuse(reply, error);
       }
@@ -128,19 +128,19 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
   });
 
   const perTarget = [
-    [removeSnapshotsRoute, (diskId: string, body: SnapshotNamesBody) => snapshots.remove(diskId, body)],
-    [protectSnapshotsRoute, (diskId: string, body: SnapshotNamesBody) => snapshots.protect(diskId, body)],
-    [unprotectSnapshotsRoute, (diskId: string, body: SnapshotNamesBody) => snapshots.unprotect(diskId, body)],
+    [removeSnapshotsRoute, (poolId: string, body: SnapshotNamesBody) => snapshots.remove(poolId, body)],
+    [protectSnapshotsRoute, (poolId: string, body: SnapshotNamesBody) => snapshots.protect(poolId, body)],
+    [unprotectSnapshotsRoute, (poolId: string, body: SnapshotNamesBody) => snapshots.unprotect(poolId, body)],
   ] as const;
   for (const [route, act] of perTarget) {
     typed.route({
       method: route.method,
       url: route.path,
-      schema: { params: diskIdParamsSchema, body: route.body, response: { 200: route.response, ...errorSchemas } },
+      schema: { params: poolIdParamsSchema, body: route.body, response: { 200: route.response, ...errorSchemas } },
       errorHandler: answerValidation,
       handler: async (request, reply) => {
         try {
-          return { results: await act(request.params.diskId, request.body) };
+          return { results: await act(request.params.poolId, request.body) };
         } catch (error) {
           return refuse(reply, error);
         }
@@ -151,11 +151,11 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
   typed.route({
     method: getRetentionRoute.method,
     url: getRetentionRoute.path,
-    schema: { params: diskIdParamsSchema, response: { 200: getRetentionRoute.response, ...errorSchemas } },
+    schema: { params: poolIdParamsSchema, response: { 200: getRetentionRoute.response, ...errorSchemas } },
     errorHandler: answerValidation,
     handler: (request, reply) => {
       try {
-        return snapshots.retention.get(request.params.diskId);
+        return snapshots.retention.get(request.params.poolId);
       } catch (error) {
         return refuse(reply, error);
       }
@@ -165,12 +165,12 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
   typed.route({
     method: saveRetentionRoute.method,
     url: saveRetentionRoute.path,
-    schema: { params: diskIdParamsSchema, body: saveRetentionRoute.body, response: { 200: saveRetentionRoute.response, ...errorSchemas } },
+    schema: { params: poolIdParamsSchema, body: saveRetentionRoute.body, response: { 200: saveRetentionRoute.response, ...errorSchemas } },
     errorHandler: answerValidation,
     handler: (request, reply) => {
       const { confirmLowering, ...policy } = request.body;
       try {
-        return snapshots.retention.save(request.params.diskId, policy, confirmLowering === undefined ? {} : { confirmLowering });
+        return snapshots.retention.save(request.params.poolId, policy, confirmLowering === undefined ? {} : { confirmLowering });
       } catch (error) {
         return refuse(reply, error);
       }
@@ -181,7 +181,7 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
     method: saveDatasetRetentionRoute.method,
     url: saveDatasetRetentionRoute.path,
     schema: {
-      params: diskIdParamsSchema,
+      params: poolIdParamsSchema,
       body: saveDatasetRetentionRoute.body,
       response: { 200: saveDatasetRetentionRoute.response, ...errorSchemas },
     },
@@ -190,7 +190,7 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
       const { dataset, policy, confirmLowering } = request.body;
       try {
         return await snapshots.retention.saveDataset(
-          request.params.diskId,
+          request.params.poolId,
           dataset,
           policy,
           confirmLowering === undefined ? {} : { confirmLowering },
@@ -205,14 +205,14 @@ export function registerSnapshotRoutes(app: FastifyInstance, snapshots: Snapshot
     method: previewRetentionRoute.method,
     url: previewRetentionRoute.path,
     schema: {
-      params: diskIdParamsSchema,
+      params: poolIdParamsSchema,
       body: previewRetentionRoute.body,
       response: { 200: previewRetentionRoute.response, ...errorSchemas },
     },
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        return await snapshots.retention.preview(request.params.diskId, request.body);
+        return await snapshots.retention.preview(request.params.poolId, request.body);
       } catch (error) {
         return refuse(reply, error);
       }

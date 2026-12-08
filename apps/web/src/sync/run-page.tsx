@@ -5,7 +5,7 @@ import { Link, useParams } from "react-router";
 import { formatSize } from "../disks/index.ts";
 import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
 import { CancelRunButton } from "./cancel-run.tsx";
-import { diskPath, RunJobName } from "./run-cells.tsx";
+import { diskPath, firstDiskId, RunJobName } from "./run-cells.tsx";
 import { RunLog } from "./run-log.tsx";
 import { RunNowDialog, type RunNowJob } from "./run-now-dialog.tsx";
 import { DryRunAlert, RunOutcomeAlert } from "./run-outcome.tsx";
@@ -20,7 +20,7 @@ import { useJob, useMarkRunSeen, useRun } from "./sync-queries.ts";
 /** Run now for the run's job: the job as it is now once loaded, else as the run knew it. */
 function RunJobDialog({ run, jobId, dryRun, onClose }: { run: RunDetail; jobId: string; dryRun: boolean; onClose: () => void }) {
   const job = useJob(jobId);
-  const fallback: RunNowJob = { id: jobId, name: run.jobName, diskId: run.diskId, diskLabel: run.diskLabel, activeRun: null };
+  const fallback: RunNowJob = { id: jobId, name: run.jobName, diskIds: run.diskIds, diskLabel: run.diskLabel, activeRun: null };
   return <RunNowDialog job={job.data ?? fallback} dryRun={dryRun} onClose={onClose} />;
 }
 
@@ -28,7 +28,7 @@ function summaryItems(run: RunDetail): DescriptionItem[] {
   const would = run.dryRun;
   return [
     { label: "Job", value: <RunJobName run={run} /> },
-    { label: "Disk", value: <Link to={diskPath(run.diskId)}>{run.diskLabel}</Link> },
+    { label: "Disk", value: <Link to={diskPath(firstDiskId(run))}>{run.diskLabel}</Link> },
     ...(run.settings === null
       ? []
       : [

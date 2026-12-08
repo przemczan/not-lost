@@ -5,10 +5,14 @@ import type { DeviceRef, FileSystemPort } from "../ports/fileSystem.ts";
 export interface FileSystemHarness {
   readonly port: FileSystemPort;
   /**
-   * A new pool, exported, with the root dataset, the filesystems `data`, `data/child` and `other`, and the volume
-   * `vol`. Names are unique per call.
+   * A new pool on one device, exported, with the root dataset, the filesystems `data`, `data/child` and `other`, and
+   * the zvol `vol`. Names are unique per call.
    */
   createExportedPool(): Promise<{ name: string; guid: string }>;
+  /** A new exported two-way mirror. Absent when the host cannot make one. */
+  createExportedMirrorPool?(): Promise<{ name: string; guid: string }>;
+  /** Whether the pools' devices are disks, so members are listed; file-backed vdevs have none. */
+  readonly listsMembers: boolean;
   /** A new exported pool that another system holds. Absent when the host cannot simulate it. */
   createPoolHeldElsewhere?(): Promise<{ name: string; guid: string }>;
   /** A device whose labels may be cleared. Absent when the host has none to spare, such as file-backed pools. */
@@ -51,7 +55,14 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
     it("lists an exported pool as importable, and an imported one as imported", async () => {
       const pool = await harness.createExportedPool();
       expect(await port.listImportablePools()).toContainEqual(
-        expect.objectContaining({ name: pool.name, guid: pool.guid, heldElsewhere: false, devices: expect.any(Array) }),
+        expect.objectContaining({
+          name: pool.name,
+          guid: pool.guid,
+          heldElsewhere: false,
+          devices: expect.any(Array),
+          layout: "single",
+          members: expect.any(Array),
+        }),
       );
       expect((await port.listImportedPools()).map((imported) => imported.name)).not.toContain(pool.name);
 
@@ -64,11 +75,42 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
           health: "ONLINE",
           sizeBytes: expect.any(Number),
           devices: expect.any(Array),
+          layout: "single",
+          members: expect.any(Array),
         }),
       );
 
       await port.exportPool(pool.name);
       expect((await port.listImportablePools()).map((importable) => importable.name)).toContain(pool.name);
+    });
+
+    it("reads a pool's layout and members from its labels, the same imported or not", async () => {
+      const pool = await harness.createExportedPool();
+      const importable = (await port.listImportablePools()).find((candidate) => candidate.guid === pool.guid);
+      expect(importable?.members).toHaveLength(harness.listsMembers ? 1 : 0);
+      const shapes = (importable?.members ?? []).map((member) => ({
+        vdevGuid: /^\d+$/.test(member.vdevGuid),
+        disk: member.disk !== "",
+        // A Whole disk's member has no Partition; a Partition's has its unique id.
+        partitionUuid: member.wholeDisk ? member.partitionUuid === null : typeof member.partitionUuid === "string",
+      }));
+      expect(shapes).toEqual(shapes.map(() => ({ vdevGuid: true, disk: true, partitionUuid: true })));
+      await port.importPool(pool.guid);
+      const imported = (await port.listImportedPools()).find((candidate) => candidate.guid === pool.guid);
+      expect(imported?.layout).toBe(importable?.layout);
+      expect(imported?.members).toEqual(importable?.members);
+    });
+
+    it("lists a two-way mirror as a mirror", async ({ skip }) => {
+      const createExportedMirrorPool = harness.createExportedMirrorPool?.bind(harness);
+      skip(createExportedMirrorPool === undefined);
+      const pool = await createExportedMirrorPool!();
+      const importable = (await port.listImportablePools()).find((candidate) => candidate.guid === pool.guid);
+      expect(importable?.layout).toBe("mirror");
+      expect(importable?.members).toHaveLength(harness.listsMembers ? 2 : 0);
+      expect(new Set(importable?.members.map((member) => member.vdevGuid)).size).toBe(importable?.members.length);
+      await port.importPool(pool.guid);
+      expect((await port.listImportedPools()).find((candidate) => candidate.guid === pool.guid)?.layout).toBe("mirror");
     });
 
     it("fails to import a pool that does not exist", async () => {
@@ -85,7 +127,7 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       expect((await port.listImportedPools()).map((imported) => imported.name)).toContain(pool.name);
     });
 
-    it("lists filesystems and volumes, and mounts and unmounts one", async () => {
+    it("lists filesystems and zvols, and mounts and unmounts one", async () => {
       const pool = await importedPool();
       const mountedState = async () => (await port.listDatasets(pool)).find((dataset) => dataset.name === `${pool}/data`)?.mounted;
       const datasets = await port.listDatasets(pool);
@@ -98,7 +140,7 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       expect(filesystems.every((dataset) => dataset.mountpoint !== null)).toBe(true);
       expect(datasets.find((dataset) => dataset.name === `${pool}/vol`)).toEqual({
         name: `${pool}/vol`,
-        type: "volume",
+        type: "zvol",
         mounted: false,
         mountpoint: null,
         canMount: null,

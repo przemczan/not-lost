@@ -4,11 +4,11 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { downloadFileUrl, fileListingPageSchema, type FileListingPage } from "@notlost/contracts";
-import { insertDisk } from "@notlost/core";
 import { relocateMountpoints, startTestHelper, type TestHelper } from "@notlost/helper/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHelperClient } from "../../helper/index.ts";
 import { HOST, startTestServer, type TestServer } from "../../test-support.ts";
+import { seedDisk } from "../disks/test-kit.ts";
 
 const SNAPSHOT = "notlost-manual-20260101T000000Z";
 const AUTOSNAP = "autosnap_2026-01-01_00:00:00_daily";
@@ -32,22 +32,7 @@ beforeEach(async () => {
     helper: createHelperClient({ socketPath: helper.socketPath, callTimeoutMs: 5000 }),
     diskTimings: { presenceIntervalMs: 25, wakePollMs: 10 },
   });
-  insertDisk(
-    server.app.database.db,
-    {
-      id: "d1",
-      label: "Photos",
-      usbVendor: "0781",
-      usbProduct: "5583",
-      usbSerial: "S1",
-      usbPort: "2-1",
-      usbModel: null,
-      sizeBytes: null,
-      poolName: "tank",
-      poolGuid: guid,
-    },
-    new Date().toISOString(),
-  );
+  seedDisk(server.app.database.db, { id: "d1", label: "Photos", serial: "S1", busId: "2-1", poolName: "tank", guid, poolId: "p1" });
   await untilAwake();
 });
 
@@ -89,8 +74,8 @@ const ended = (response: IncomingMessage): Promise<boolean> =>
     response.resume();
   });
 
-const filesUrl = (query: Record<string, string>): string => `/api/disks/d1/files?${new URLSearchParams(query).toString()}`;
-const downloadUrl = (path: string, snapshot?: string, dataset?: string): string => downloadFileUrl("d1", { dataset, snapshot, path });
+const filesUrl = (query: Record<string, string>): string => `/api/pools/p1/files?${new URLSearchParams(query).toString()}`;
+const downloadUrl = (path: string, snapshot?: string, dataset?: string): string => downloadFileUrl("p1", { dataset, snapshot, path });
 
 async function list(query: Record<string, string> = {}): Promise<FileListingPage> {
   const response = await server.request({ method: "GET", url: filesUrl(query) });
@@ -107,20 +92,20 @@ describe("the browse routes", () => {
   it("need a session; ending a session needs the same origin, a listing doesn't", async () => {
     expect((await server.request({ method: "GET", url: filesUrl({}) })).statusCode).toBe(401);
     expect((await server.request({ method: "GET", url: downloadUrl("a") })).statusCode).toBe(401);
-    expect((await server.request({ method: "DELETE", url: "/api/disks/d1/browse-session" })).statusCode).toBe(401);
+    expect((await server.request({ method: "DELETE", url: "/api/pools/p1/browse-session" })).statusCode).toBe(401);
     await server.signIn();
 
     const withoutMarker = await server.request({ method: "GET", url: filesUrl({}), headers: { "x-notlost-request": "" } });
     expect(withoutMarker.statusCode).toBe(200);
     const crossSite = await server.request({
       method: "DELETE",
-      url: "/api/disks/d1/browse-session",
+      url: "/api/pools/p1/browse-session",
       headers: { origin: "http://evil.test" },
     });
     expect(crossSite.statusCode).toBe(403);
-    expect((await server.request({ method: "DELETE", url: "/api/disks/d1/browse-session" })).statusCode).toBe(204);
-    expect((await server.request({ method: "DELETE", url: "/api/disks/d1/browse-session" })).statusCode).toBe(204);
-    expect(await errorOf("/api/disks/nope/browse-session", "DELETE")).toMatchObject({ status: 404, code: "not-found" });
+    expect((await server.request({ method: "DELETE", url: "/api/pools/p1/browse-session" })).statusCode).toBe(204);
+    expect((await server.request({ method: "DELETE", url: "/api/pools/p1/browse-session" })).statusCode).toBe(204);
+    expect(await errorOf("/api/pools/nope/browse-session", "DELETE")).toMatchObject({ status: 404, code: "not-found" });
   });
 
   describe("signed in", () => {
@@ -136,7 +121,10 @@ describe("the browse routes", () => {
       expect(await errorOf(filesUrl({ page: "0" }))).toMatchObject({ status: 400, code: "invalid-request" });
       expect(await errorOf(filesUrl({ snapshot: "-bad" }))).toMatchObject({ status: 400, code: "invalid-request" });
       expect(await errorOf(filesUrl({ other: "1" }))).toMatchObject({ status: 400, code: "invalid-request" });
-      expect(await errorOf("/api/disks/nope/files")).toMatchObject({ status: 404, code: "not-found" });
+      expect(await errorOf("/api/pools/nope/files")).toMatchObject({ status: 404, code: "not-found" });
+      // The routes are the Pool's: a Disk's id names no Pool, and the old Disk routes are gone.
+      expect(await errorOf("/api/pools/d1/files")).toMatchObject({ status: 404, code: "not-found" });
+      expect((await server.request({ method: "GET", url: "/api/disks/d1/files" })).statusCode).toBe(404);
     });
 
     it("lists a folder sorted, with links, special files, odd names, child datasets and unreadable entries", async () => {
@@ -217,7 +205,7 @@ describe("the browse routes", () => {
         inSnapshotBelow: [],
         pageCount: 1,
       });
-      expect(server.app.services.browse.viewedSnapshots("d1")).toEqual(new Set([`tank@${SNAPSHOT}`]));
+      expect(server.app.services.browse.viewedSnapshots("p1")).toEqual(new Set([`tank@${SNAPSHOT}`]));
       const downloaded = await server.request({ method: "GET", url: downloadUrl("old.txt", SNAPSHOT) });
       expect([downloaded.statusCode, downloaded.body]).toEqual([200, "old"]);
 
@@ -256,7 +244,7 @@ describe("the browse routes", () => {
       });
       const downloaded = await server.request({ method: "GET", url: downloadUrl("old.txt", AUTOSNAP, "tank/data") });
       expect([downloaded.statusCode, downloaded.body]).toEqual([200, "old"]);
-      expect(server.app.services.browse.viewedSnapshots("d1")).toEqual(new Set([`tank/data@${AUTOSNAP}`]));
+      expect(server.app.services.browse.viewedSnapshots("p1")).toEqual(new Set([`tank/data@${AUTOSNAP}`]));
     });
 
     it("leads from a whole-disk root without the snapshot to the child datasets that hold it", async () => {
@@ -271,14 +259,14 @@ describe("the browse routes", () => {
         { dataset: "tank/data", path: "data" },
         { dataset: "tank/data/vm", path: "data/vm" },
       ]);
-      expect(server.app.services.browse.viewedSnapshots("d1")).toEqual(new Set());
+      expect(server.app.services.browse.viewedSnapshots("p1")).toEqual(new Set());
 
       expect((await list({ snapshot: AUTOSNAP, path: "data/vm" })).entries.map((entry) => entry.name)).toEqual(["disk.img"]);
-      expect(server.app.services.browse.viewedSnapshots("d1")).toEqual(new Set([`tank/data/vm@${AUTOSNAP}`]));
+      expect(server.app.services.browse.viewedSnapshots("p1")).toEqual(new Set([`tank/data/vm@${AUTOSNAP}`]));
     });
 
     it("refuses an unknown dataset, a volume, and a snapshot no dataset in the scope has", async () => {
-      helper.fakes.zfsHost.addDataset("tank", { name: "vol", type: "volume" });
+      helper.fakes.zfsHost.addDataset("tank", { name: "vol", type: "zvol" });
       helper.fakes.zfsHost.addSnapshot({ dataset: "tank", name: SNAPSHOT });
       expect(await errorOf(filesUrl({ dataset: "tank/nope" }))).toMatchObject({ status: 404, code: "dataset-not-found" });
       expect(await errorOf(downloadUrl("f", undefined, "tank/nope"))).toMatchObject({ status: 404, code: "dataset-not-found" });
@@ -428,14 +416,14 @@ describe("the browse routes", () => {
         const { response } = await startDownload();
         const complete = ended(response);
 
-        expect((await server.request({ method: "DELETE", url: "/api/disks/d1/browse-session" })).statusCode).toBe(204);
+        expect((await server.request({ method: "DELETE", url: "/api/pools/p1/browse-session" })).statusCode).toBe(204);
 
         expect(await complete).toBe(false);
         await vi.waitFor(() => {
           expect(poolInUse()).toBe(false);
         });
         expect(await helper.fakes.fileSystem.listImportedPools()).toHaveLength(1);
-        await expect(createHelperClient({ socketPath: helper.socketPath }).call("zpool.export", { pool: "tank" })).resolves.toEqual({});
+        await expect(createHelperClient({ socketPath: helper.socketPath }).call("pool.export", { pool: "tank" })).resolves.toEqual({});
       });
     });
   });

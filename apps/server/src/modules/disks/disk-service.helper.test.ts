@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { insertDisk } from "@notlost/core";
 import { startTestHelper, type TestHelper } from "@notlost/helper/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHelperClient } from "../../helper/index.ts";
 import { startTestServer, type TestServer } from "../../test-support.ts";
+import { seedDisk } from "./test-kit.ts";
 
 let tmpDir: string;
 let helper: TestHelper;
@@ -28,25 +28,10 @@ afterEach(async () => {
 });
 
 describe("the disks service on a real helper", () => {
-  it("wakes and sleeps a disk through the socket, with the helper's own checks", async () => {
+  it("wakes a pool and sleeps its disk through the socket, with the helper's own checks", async () => {
     helper.fakes.usb.addDevice({ busId: "2-1", vendor: "0781", product: "5583", serial: "S1", blockDevices: ["sdb"] });
     const guid = helper.fakes.zfsHost.addPool({ name: "tank", devices: ["sdb"], datasets: [{ name: "data" }] });
-    insertDisk(
-      server.app.database.db,
-      {
-        id: "d1",
-        label: "Photos",
-        usbVendor: "0781",
-        usbProduct: "5583",
-        usbSerial: "S1",
-        usbPort: "2-1",
-        usbModel: null,
-        sizeBytes: null,
-        poolName: "tank",
-        poolGuid: guid,
-      },
-      new Date().toISOString(),
-    );
+    seedDisk(server.app.database.db, { id: "d1", label: "Photos", serial: "S1", busId: "2-1", poolName: "tank", guid, poolId: "p1" });
     const listImportable = vi.spyOn(helper.fakes.fileSystem, "listImportablePools");
     const { disks } = server.app.services;
     // The first pass ran before the disk was added; the next one sees it.
@@ -57,7 +42,9 @@ describe("the disks service on a real helper", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(listImportable).not.toHaveBeenCalled();
 
-    await expect(disks.ensureAwake("d1")).resolves.toMatchObject({ poolName: "tank", locked: false });
+    await expect(disks.ensurePoolAwake("p1")).resolves.toMatchObject({ poolId: "p1", poolName: "tank", locked: false });
+    // The first wake filled the member's facts from the host.
+    expect(disks.getPool("p1")?.members).toMatchObject([{ diskId: "d1", wholeDisk: true, partitionUuid: null }]);
     expect(disks.state("d1")).toMatchObject({ power: "awake", poolImported: true });
 
     await disks.sleep("d1");

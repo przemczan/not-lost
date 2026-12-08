@@ -24,6 +24,14 @@ export const auditDiskSchema = z.strictObject({
 
 export type AuditDisk = z.infer<typeof auditDiskSchema>;
 
+/** The Pool an entry is about (devices 0006); null on entries written before Pools, and on those about no Pool. */
+export const auditPoolSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+});
+
+export type AuditPool = z.infer<typeof auditPoolSchema>;
+
 export const auditEntrySchema = z.strictObject({
   id: z.number().int(),
   /** ISO UTC. */
@@ -32,6 +40,7 @@ export const auditEntrySchema = z.strictObject({
   who: z.string(),
   action: auditActionSchema,
   disk: auditDiskSchema.nullable(),
+  pool: auditPoolSchema.nullable(),
   result: auditResultSchema,
   detail: z.string(),
 });

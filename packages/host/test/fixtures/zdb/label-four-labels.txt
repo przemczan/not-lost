@@ -1,0 +1,52 @@
+# source: `zdb -l /dev/sdb1` on OpenZFS 0.8, which prints each of the four labels in full
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS. Labels 2 and 3 are trimmed to their heading.
+------------------------------------
+LABEL 0
+------------------------------------
+    version: 5000
+    name: 'old'
+    state: 1
+    txg: 5
+    pool_guid: 3141592653589793238
+    errata: 0
+    hostname: 'oldnas'
+    top_guid: 2718281828459045235
+    guid: 2718281828459045235
+    vdev_children: 1
+    vdev_tree:
+        type: 'disk'
+        id: 0
+        guid: 2718281828459045235
+        path: '/dev/sdb1'
+        whole_disk: 0
+        metaslab_array: 256
+        metaslab_shift: 31
+        ashift: 12
+        asize: 250054705152
+        is_log: 0
+        create_txg: 4
+    features_for_read:
+        com.delphix:hole_birth
+        com.delphix:embedded_data
+------------------------------------
+LABEL 1
+------------------------------------
+    version: 5000
+    name: 'renamed'
+    state: 1
+    txg: 5
+    pool_guid: 1
+    top_guid: 2
+    guid: 2
+    vdev_children: 1
+    vdev_tree:
+        type: 'disk'
+        id: 0
+        guid: 2
+        whole_disk: 1
+------------------------------------
+LABEL 2
+------------------------------------
+------------------------------------
+LABEL 3
+------------------------------------

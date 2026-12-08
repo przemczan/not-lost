@@ -6,7 +6,7 @@ export type RunPhase = "queued" | "waking" | "mounting" | "copying" | "unmountin
 /** A queued or running run this server works on: its lease and how to stop it. Memory only; the row is the truth. */
 export class ActiveRun {
   readonly id: string;
-  readonly diskId: string;
+  readonly poolId: string;
   readonly leaseId: LeaseId;
   phase: RunPhase;
   cancelRequested = false;
@@ -15,14 +15,14 @@ export class ActiveRun {
   readonly #stop = new AbortController();
   readonly #afterRun = new AbortController();
 
-  constructor(id: string, diskId: string, leaseId: LeaseId, phase: RunPhase = "queued") {
+  constructor(id: string, poolId: string, leaseId: LeaseId, phase: RunPhase = "queued") {
     this.id = id;
-    this.diskId = diskId;
+    this.poolId = poolId;
     this.leaseId = leaseId;
     this.phase = phase;
   }
 
-  /** Aborts the wait for the disk. */
+  /** Aborts the wait for the Pool. */
   get stopSignal(): AbortSignal {
     return this.#stop.signal;
   }

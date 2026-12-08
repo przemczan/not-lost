@@ -6,17 +6,17 @@ import { poolOfDataset } from "../targets.ts";
 import type { Handlers } from "../types.ts";
 
 type ZfsOperationName =
-  | "zpool.listImportable"
-  | "zpool.listImported"
+  | "pool.listImportable"
+  | "pool.listImported"
   | "zfs.version"
-  | "zpool.import"
-  | "zpool.importForce"
-  | "zpool.export"
-  | "zfs.listDatasets"
+  | "pool.import"
+  | "pool.importForce"
+  | "pool.export"
+  | "dataset.list"
   | "zfs.listSnapshots"
   | "zfs.listHolds"
-  | "zfs.mount"
-  | "zfs.unmount"
+  | "dataset.mount"
+  | "dataset.unmount"
   | "zfs.snapshot"
   | "zfs.hold"
   | "zfs.release"
@@ -64,7 +64,7 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
 
   async function importKnownPool(guid: string, force: boolean): Promise<Record<string, never>> {
     await importablePool(guid);
-    if (force && !guard.isKnownPoolGuid(guid)) throw notAllowed(`Pool ${guid} is not a known disk's.`);
+    if (force && !guard.isKnownPoolGuid(guid)) throw notAllowed(`Pool ${guid} is not a known pool.`);
     await locks.run(poolLockKey(guid), async () => {
       await (force ? fileSystem.importPool(guid, { force: true }) : fileSystem.importPool(guid));
       guard.noteImported(guid);
@@ -73,14 +73,15 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
   }
 
   return {
-    "zpool.listImportable": async () => ({ pools: await fileSystem.listImportablePools() }),
-    "zpool.listImported": async () => ({ pools: await fileSystem.listImportedPools() }),
+    // Layout and members come from the pools' labels (devices 0006); the port lists them with each pool.
+    "pool.listImportable": async () => ({ pools: await fileSystem.listImportablePools() }),
+    "pool.listImported": async () => ({ pools: await fileSystem.listImportedPools() }),
     "zfs.version": () => zfs.version(),
 
-    "zpool.import": ({ guid }) => importKnownPool(guid, false),
-    "zpool.importForce": ({ guid }) => importKnownPool(guid, true),
+    "pool.import": ({ guid }) => importKnownPool(guid, false),
+    "pool.importForce": ({ guid }) => importKnownPool(guid, true),
 
-    "zpool.export": async ({ pool }) => {
+    "pool.export": async ({ pool }) => {
       const found = await guard.knownImportedPool(pool);
       await locks.run(poolLockKey(found.guid), async () => {
         if (poolUse.isUsed(pool)) throw busy(`Pool ${pool} is in use.`);
@@ -89,7 +90,7 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
       return {};
     },
 
-    "zfs.listDatasets": async ({ pool }) => {
+    "dataset.list": async ({ pool }) => {
       await guard.knownImportedPool(pool);
       return { datasets: await fileSystem.listDatasets(pool) };
     },
@@ -103,10 +104,10 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
       return { holds: await zfs.listHolds(dataset, name) };
     },
 
-    "zfs.mount": ({ dataset }) => mountOrUnmount(dataset, true),
-    "zfs.unmount": ({ dataset }) => mountOrUnmount(dataset, false),
+    "dataset.mount": ({ dataset }) => mountOrUnmount(dataset, true),
+    "dataset.unmount": ({ dataset }) => mountOrUnmount(dataset, false),
 
-    // Recursive below the dataset, a filesystem or a volume (both are listed); allowed while a run uses the pool.
+    // Recursive below the dataset, a filesystem or a zvol (both are listed); allowed while a run uses the pool.
     "zfs.snapshot": async ({ dataset, name, label }) => {
       const { pool } = await guard.knownDataset(dataset);
       await locks.run(poolLockKey(pool.guid), () => zfs.createSnapshot(dataset, name, label === undefined ? undefined : { label }));

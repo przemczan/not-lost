@@ -27,9 +27,9 @@ const tick = async (milliseconds: number): Promise<void> => {
 
 const policy = (days: number, weeks = 0, months = 0, years = 0): RetentionPolicy => ({ days, weeks, months, years });
 
-/** An awake disk with `data`, `data/child` below it, `database` beside it and the volume `vol`. */
+/** An awake disk with `data`, `data/child` below it, `database` beside it and the zvol `vol`. */
 async function nestedDisk(): Promise<KnownDisk> {
-  return s.awakeDisk({ datasets: [{ name: "data" }, { name: "data/child" }, { name: "database" }, { name: "vol", type: "volume" }] });
+  return s.awakeDisk({ datasets: [{ name: "data" }, { name: "data/child" }, { name: "database" }, { name: "vol", type: "zvol" }] });
 }
 
 /** Automatic snapshots of these UTC days at noon, such as `20260308`. */
@@ -58,11 +58,11 @@ describe("the snapshot list", () => {
         holds: ["notlost", "backup-tool"],
       },
     );
-    const stop = s.snapshots.registerViewedProvider((diskId) =>
-      diskId === disk.id ? new Set([`${disk.poolName}/data@notlost-auto-20260304T120000Z`]) : new Set<string>(),
+    const stop = s.snapshots.registerViewedProvider((poolId) =>
+      poolId === disk.poolId ? new Set([`${disk.poolName}/data@notlost-auto-20260304T120000Z`]) : new Set<string>(),
     );
 
-    const list = await s.snapshots.list(disk.id, {});
+    const list = await s.snapshots.list(disk.poolId, {});
 
     expect(list.scope).toEqual({ dataset: null });
     expect(
@@ -87,7 +87,7 @@ describe("the snapshot list", () => {
     expect(s.h.client.callsTo("zfs.listHolds")).toHaveLength(6);
 
     stop();
-    const after = await s.snapshots.list(disk.id, {});
+    const after = await s.snapshots.list(disk.poolId, {});
     expect(after.snapshots.at(-1)).toMatchObject({ beingViewed: false, actions: ["protect", "remove"] });
   });
 
@@ -97,7 +97,7 @@ describe("the snapshot list", () => {
     s.seedOn([`${disk.poolName}/data/child`], { name, createdAt: "2026-03-01T00:00:00Z", label: "child", holds: ["notlost"] });
     s.seedOn([`${disk.poolName}/data`], { name, createdAt: "2026-03-01T00:00:05Z", label: "data" });
 
-    const [row] = (await s.snapshots.list(disk.id, {})).snapshots;
+    const [row] = (await s.snapshots.list(disk.poolId, {})).snapshots;
 
     expect(row).toMatchObject({
       datasets: [`${disk.poolName}/data`, `${disk.poolName}/data/child`],
@@ -106,7 +106,7 @@ describe("the snapshot list", () => {
       protection: "partly-protected",
       actions: ["protect", "unprotect"],
     });
-    const [childRow] = (await s.snapshots.list(disk.id, { dataset: `${disk.poolName}/data/child` })).snapshots;
+    const [childRow] = (await s.snapshots.list(disk.poolId, { dataset: `${disk.poolName}/data/child` })).snapshots;
     expect(childRow).toMatchObject({ datasets: [`${disk.poolName}/data/child`], label: "child", protection: "protected" });
   });
 
@@ -118,19 +118,19 @@ describe("the snapshot list", () => {
     s.seedOn([`${pool}/database`], { name: "on-database", createdAt: "2026-03-03T00:00:00Z" });
     s.seedOn([`${pool}/data`, `${pool}/data/child`], { name: "notlost-auto-20260304T000000Z", createdAt: "2026-03-04T00:00:00Z" });
 
-    const scoped = await s.snapshots.list(disk.id, { dataset: `${pool}/data` });
+    const scoped = await s.snapshots.list(disk.poolId, { dataset: `${pool}/data` });
     expect(scoped.scope).toEqual({ dataset: `${pool}/data` });
     expect(scoped.snapshots.map(({ name, datasets }) => ({ name, datasets }))).toEqual([
       { name: "notlost-auto-20260304T000000Z", datasets: [`${pool}/data`] },
       { name: "on-data", datasets: [`${pool}/data`] },
     ]);
-    const whole = await s.snapshots.list(disk.id, {});
+    const whole = await s.snapshots.list(disk.poolId, {});
     expect(whole.snapshots.find((row) => row.name === "notlost-auto-20260304T000000Z")?.datasets).toEqual([
       `${pool}/data`,
       `${pool}/data/child`,
     ]);
     expect(whole.snapshots).toHaveLength(4);
-    await expect(s.snapshots.list(disk.id, { dataset: `${pool}/dat` })).rejects.toMatchObject({ code: "dataset-not-found" });
+    await expect(s.snapshots.list(disk.poolId, { dataset: `${pool}/dat` })).rejects.toMatchObject({ code: "dataset-not-found" });
   });
 
   it("refuses an unknown disk, a sleeping one and an unplugged one", async () => {
@@ -139,9 +139,9 @@ describe("the snapshot list", () => {
     await s.h.disks.ready;
 
     await expect(s.snapshots.list("nope", {})).rejects.toMatchObject({ code: "not-found" });
-    await expect(s.snapshots.list(asleep.id, {})).rejects.toMatchObject({ code: "asleep" });
-    await expect(s.snapshots.list(unplugged.id, {})).rejects.toMatchObject({ code: "asleep" });
-    await expect(s.snapshots.listDatasets(asleep.id)).rejects.toMatchObject({ code: "asleep" });
+    await expect(s.snapshots.list(asleep.poolId, {})).rejects.toMatchObject({ code: "asleep" });
+    await expect(s.snapshots.list(unplugged.poolId, {})).rejects.toMatchObject({ code: "asleep" });
+    await expect(s.snapshots.listDatasets(asleep.poolId)).rejects.toMatchObject({ code: "asleep" });
     expect(s.h.client.callsTo("zfs.listSnapshots")).toEqual([]);
   });
 });
@@ -154,14 +154,14 @@ describe("the dataset list", () => {
         { name: "data/child" },
         { name: "data/off", canMount: "off" },
         { name: "secret", encrypted: true },
-        { name: "vol", type: "volume" },
+        { name: "vol", type: "zvol" },
       ],
     });
     const pool = disk.poolName;
     s.seedOn([`${pool}/data`], ...autos("20260308", "20260309"));
     s.seedOn([`${pool}/data/child`], ...autos("20260309"));
-    s.snapshots.retention.save(disk.id, policy(3, 0, 0, 1), { confirmLowering: true });
-    await s.snapshots.retention.saveDataset(disk.id, `${pool}/data`, policy(10, 0, 0, 1), {});
+    s.snapshots.retention.save(disk.poolId, policy(3, 0, 0, 1), { confirmLowering: true });
+    await s.snapshots.retention.saveDataset(disk.poolId, `${pool}/data`, policy(10, 0, 0, 1), {});
     const now = new Date().toISOString();
     for (const [id, target] of [
       ["j1", `${pool}/data`],
@@ -175,7 +175,7 @@ describe("the dataset list", () => {
           name: `Job ${id}`,
           shareId: `share-${id}`,
           sourceSubpath: "",
-          diskId: disk.id,
+          poolId: disk.poolId,
           destinationPath: "data/x",
           mirror: false,
           excludes: [],
@@ -187,7 +187,8 @@ describe("the dataset list", () => {
         id: `run-${id}`,
         jobId: id,
         jobName: `Job ${id}`,
-        diskId: disk.id,
+        poolId: disk.poolId,
+        poolName: pool,
         diskLabel: "Disk",
         trigger: "manual",
         status: "succeeded",
@@ -198,7 +199,7 @@ describe("the dataset list", () => {
       });
     }
 
-    const datasets = await s.snapshots.listDatasets(disk.id);
+    const datasets = await s.snapshots.listDatasets(disk.poolId);
 
     expect(
       datasets.map(({ name, path, type, mountpoint, browsable, snapshotCount }) => ({
@@ -222,15 +223,15 @@ describe("the dataset list", () => {
       },
       { name: `${pool}/data/off`, path: "data/off", type: "filesystem", mountpoint: null, browsable: false, snapshotCount: 0 },
       { name: `${pool}/secret`, path: "secret", type: "filesystem", mountpoint: `/${pool}/secret`, browsable: false, snapshotCount: 0 },
-      { name: `${pool}/vol`, path: "vol", type: "volume", mountpoint: null, browsable: false, snapshotCount: 0 },
+      { name: `${pool}/vol`, path: "vol", type: "zvol", mountpoint: null, browsable: false, snapshotCount: 0 },
     ]);
     expect(datasets.map((dataset) => dataset.retention)).toEqual([
-      { source: "disk", from: null, policy: policy(3, 0, 0, 1) },
+      { source: "pool", from: null, policy: policy(3, 0, 0, 1) },
       { source: "own", from: `${pool}/data`, policy: policy(10, 0, 0, 1) },
       { source: "parent", from: `${pool}/data`, policy: policy(10, 0, 0, 1) },
       { source: "parent", from: `${pool}/data`, policy: policy(10, 0, 0, 1) },
-      { source: "disk", from: null, policy: policy(3, 0, 0, 1) },
-      { source: "disk", from: null, policy: policy(3, 0, 0, 1) },
+      { source: "pool", from: null, policy: policy(3, 0, 0, 1) },
+      { source: "pool", from: null, policy: policy(3, 0, 0, 1) },
     ]);
     expect(datasets[1]?.jobs).toEqual([
       { id: "j1", name: "Job j1" },
@@ -245,7 +246,7 @@ describe("a manual snapshot", () => {
     const disk = await nestedDisk();
     const pool = disk.poolName;
 
-    const created = await s.snapshots.create(disk.id, { dataset: `${pool}/data`, label: "  Before upgrade  " });
+    const created = await s.snapshots.create(disk.poolId, { dataset: `${pool}/data`, label: "  Before upgrade  " });
     expect(created).toMatchObject({
       name: "notlost-manual-20260310T120000Z",
       datasets: [`${pool}/data`],
@@ -260,7 +261,7 @@ describe("a manual snapshot", () => {
     expect(await s.namesOn(`${pool}/database`)).toEqual([]);
 
     await tick(1000);
-    const blank = await s.snapshots.create(disk.id, { dataset: pool, label: "   " });
+    const blank = await s.snapshots.create(disk.poolId, { dataset: pool, label: "   " });
     expect(blank).toMatchObject({ name: "notlost-manual-20260310T120001Z", datasets: [pool], label: null });
     expect(s.h.client.callsTo("zfs.snapshot")[1]).not.toContain("label");
     expect(await s.namesOn(`${pool}/database`)).toEqual(["notlost-manual-20260310T120001Z"]);
@@ -269,23 +270,25 @@ describe("a manual snapshot", () => {
 
   it("refuses a dataset the pool doesn't have, and a label the contract would refuse", async () => {
     const disk = await s.awakeDisk();
-    await expect(s.snapshots.create(disk.id, { dataset: `${disk.poolName}/nope` })).rejects.toMatchObject({ code: "dataset-not-found" });
-    await expect(s.snapshots.create(disk.id, { dataset: disk.poolName, label: "a".repeat(201) })).rejects.toThrow(/200/);
-    await expect(s.snapshots.create(disk.id, { dataset: disk.poolName, label: "bad\u0007bell" })).rejects.toThrow(/control characters/);
+    await expect(s.snapshots.create(disk.poolId, { dataset: `${disk.poolName}/nope` })).rejects.toMatchObject({
+      code: "dataset-not-found",
+    });
+    await expect(s.snapshots.create(disk.poolId, { dataset: disk.poolName, label: "a".repeat(201) })).rejects.toThrow(/200/);
+    await expect(s.snapshots.create(disk.poolId, { dataset: disk.poolName, label: "bad\u0007bell" })).rejects.toThrow(/control characters/);
     expect(s.h.client.callsTo("zfs.snapshot")).toEqual([]);
   });
 
   it("needs the disk awake, and treats a pool gone since as asleep", async () => {
     const asleep = s.h.add();
     const disk = await s.awakeDisk();
-    await expect(s.snapshots.create(asleep.id, { dataset: asleep.poolName })).rejects.toMatchObject({ code: "asleep" });
+    await expect(s.snapshots.create(asleep.poolId, { dataset: asleep.poolName })).rejects.toMatchObject({ code: "asleep" });
 
     // Exported behind the server's back: the next presence pass hasn't seen it yet.
     await s.h.zfsHost.fileSystem.exportPool(disk.poolName);
     expect(s.h.disks.state(disk.id).poolImported).toBe(true);
-    await expect(s.snapshots.create(disk.id, { dataset: disk.poolName })).rejects.toMatchObject({ code: "asleep" });
+    await expect(s.snapshots.create(disk.poolId, { dataset: disk.poolName })).rejects.toMatchObject({ code: "asleep" });
     s.h.client.failNext("zfs.listSnapshots", new HelperError("NotFound", `Pool ${disk.poolName} is not imported.`));
-    await expect(s.snapshots.list(disk.id, {})).rejects.toMatchObject({ code: "asleep" });
+    await expect(s.snapshots.list(disk.poolId, {})).rejects.toMatchObject({ code: "asleep" });
   });
 
   it("answers disk-busy, zfs-failed and helper-unavailable", async () => {
@@ -293,20 +296,20 @@ describe("a manual snapshot", () => {
     const body = { dataset: disk.poolName };
 
     s.h.client.failNext("zfs.snapshot", new HelperError("Busy", `Pool ${disk.poolName} is in use.`));
-    await expect(s.snapshots.create(disk.id, body)).rejects.toMatchObject({ code: "disk-busy" });
+    await expect(s.snapshots.create(disk.poolId, body)).rejects.toMatchObject({ code: "disk-busy" });
 
-    await s.snapshots.create(disk.id, body);
-    await expect(s.snapshots.create(disk.id, body)).rejects.toMatchObject({
+    await s.snapshots.create(disk.poolId, body);
+    await expect(s.snapshots.create(disk.poolId, body)).rejects.toMatchObject({
       code: "zfs-failed",
       message: expect.stringContaining("dataset already exists"),
     });
     // A missing snapshot of an imported pool is not a pool gone.
     s.h.client.failNext("zfs.listHolds", new HelperError("NotFound", `Snapshot ${disk.poolName}@x does not exist.`));
     s.seed(disk.poolName, { name: "notlost-auto-20260301T000000Z", createdAt: "2026-03-01T00:00:00Z", holds: ["notlost"] });
-    await expect(s.snapshots.list(disk.id, {})).rejects.toMatchObject({ code: "zfs-failed" });
+    await expect(s.snapshots.list(disk.poolId, {})).rejects.toMatchObject({ code: "zfs-failed" });
 
     s.h.client.setUnavailable(true);
-    await expect(s.snapshots.list(disk.id, {})).rejects.toMatchObject({ code: "helper-unavailable" });
+    await expect(s.snapshots.list(disk.poolId, {})).rejects.toMatchObject({ code: "helper-unavailable" });
   });
 });
 
@@ -345,7 +348,7 @@ describe("removal", () => {
     const pool = disk.poolName;
     const data = `${pool}/data`;
 
-    const preview = await s.snapshots.previewRemoval(disk.id, { names: asked });
+    const preview = await s.snapshots.previewRemoval(disk.poolId, { names: asked });
 
     expect(preview.removable).toEqual([
       { dataset: pool, name: "notlost-auto-20260301T000000Z", reclaimBytes: 100 },
@@ -383,7 +386,7 @@ describe("removal", () => {
 
   it("previews a dataset scope on that dataset only", async () => {
     const disk = await seeded();
-    const preview = await s.snapshots.previewRemoval(disk.id, {
+    const preview = await s.snapshots.previewRemoval(disk.poolId, {
       dataset: disk.poolName,
       names: ["notlost-auto-20260305T000000Z", "notlost-auto-20260306T000000Z"],
     });
@@ -401,7 +404,7 @@ describe("removal", () => {
 
   it("has a total of 0 when nothing can go, without a dry run", async () => {
     const disk = await seeded();
-    await expect(s.snapshots.previewRemoval(disk.id, { names: ["notlost-auto-20260303T000000Z"] })).resolves.toMatchObject({
+    await expect(s.snapshots.previewRemoval(disk.poolId, { names: ["notlost-auto-20260303T000000Z"] })).resolves.toMatchObject({
       removable: [],
       totalReclaimBytes: 0,
     });
@@ -411,12 +414,12 @@ describe("removal", () => {
   it("needs confirmOther for an Other snapshot before any zfs change", async () => {
     const disk = await seeded();
     await expect(
-      s.snapshots.remove(disk.id, { names: ["notlost-auto-20260301T000000Z", "autosnap_2026-03-07_daily"] }),
+      s.snapshots.remove(disk.poolId, { names: ["notlost-auto-20260301T000000Z", "autosnap_2026-03-07_daily"] }),
     ).rejects.toMatchObject({
       code: "confirmation-required",
       message: expect.stringContaining("not made by NotLost"),
     });
-    await expect(s.snapshots.protect(disk.id, { names: ["autosnap_2026-03-07_daily"], confirmOther: false })).rejects.toMatchObject({
+    await expect(s.snapshots.protect(disk.poolId, { names: ["autosnap_2026-03-07_daily"], confirmOther: false })).rejects.toMatchObject({
       code: "confirmation-required",
     });
     expect(s.h.client.callsTo("zfs.destroySnapshots")).toEqual([]);
@@ -429,7 +432,7 @@ describe("removal", () => {
     const pool = disk.poolName;
     const data = `${pool}/data`;
 
-    const results = await s.snapshots.remove(disk.id, { names: asked, confirmOther: true });
+    const results = await s.snapshots.remove(disk.poolId, { names: asked, confirmOther: true });
 
     expect(results.map(({ dataset, name, ok }) => [dataset, name, ok])).toEqual([
       [pool, "notlost-auto-20260301T000000Z", true],
@@ -466,6 +469,7 @@ describe("removal", () => {
       {
         action: "snapshot-remove",
         disk: { id: disk.id, name: `Disk ${disk.id}` },
+        pool: { id: disk.poolId, name: disk.poolName },
         result: "failed",
         detail: expect.stringContaining(`${pool}@notlost-auto-20260301T000000Z: removed; ${data}@notlost-auto-20260301T000000Z: removed;`),
       },
@@ -476,12 +480,12 @@ describe("removal", () => {
 
   it("removes in a dataset scope on that dataset only, and audits it as succeeded", async () => {
     const disk = await seeded();
-    const results = await s.snapshots.remove(disk.id, { dataset: `${disk.poolName}/data`, names: ["notlost-auto-20260301T000000Z"] });
+    const results = await s.snapshots.remove(disk.poolId, { dataset: `${disk.poolName}/data`, names: ["notlost-auto-20260301T000000Z"] });
     expect(results).toEqual([{ dataset: `${disk.poolName}/data`, name: "notlost-auto-20260301T000000Z", ok: true, message: null }]);
     expect(await s.namesOn(`${disk.poolName}/data`)).not.toContain("notlost-auto-20260301T000000Z");
     expect(await s.namesOn(disk.poolName)).toContain("notlost-auto-20260301T000000Z");
     expect(s.h.audit).toMatchObject([{ action: "snapshot-remove", result: "succeeded" }]);
-    await expect(s.snapshots.remove(disk.id, { dataset: `${disk.poolName}/nope`, names: ["x"] })).rejects.toMatchObject({
+    await expect(s.snapshots.remove(disk.poolId, { dataset: `${disk.poolName}/nope`, names: ["x"] })).rejects.toMatchObject({
       code: "dataset-not-found",
     });
   });
@@ -493,7 +497,7 @@ describe("removal", () => {
       [disk.poolName, `${disk.poolName}/data`, `${disk.poolName}/more`],
       ...names.map((name) => ({ name, createdAt: "2026-03-01T00:00:00Z" })),
     );
-    await expect(s.snapshots.remove(disk.id, { names })).rejects.toMatchObject({ code: "invalid-request" });
+    await expect(s.snapshots.remove(disk.poolId, { names })).rejects.toMatchObject({ code: "invalid-request" });
     expect(s.h.client.callsTo("zfs.destroySnapshots")).toEqual([]);
   });
 });
@@ -507,7 +511,7 @@ describe("protection", () => {
     s.seedOn([data], { name: "notlost-auto-20260301T000000Z", createdAt: "2026-03-01T00:00:00Z", holds: ["notlost"] });
     s.seedOn([pool], { name: "notlost-manual-20260302T000000Z", createdAt: "2026-03-02T00:00:00Z", holds: ["zrepl"] });
 
-    const protectedNow = await s.snapshots.protect(disk.id, { names: ["notlost-auto-20260301T000000Z", "notlost-x"] });
+    const protectedNow = await s.snapshots.protect(disk.poolId, { names: ["notlost-auto-20260301T000000Z", "notlost-x"] });
     expect(protectedNow).toEqual([
       { dataset: pool, name: "notlost-auto-20260301T000000Z", ok: true, message: null },
       { dataset: data, name: "notlost-auto-20260301T000000Z", ok: true, message: "already protected" },
@@ -516,12 +520,12 @@ describe("protection", () => {
     expect(s.h.client.callsTo("zfs.hold")).toEqual([
       `zfs.hold ${JSON.stringify({ dataset: pool, name: "notlost-auto-20260301T000000Z" })}`,
     ]);
-    expect((await s.snapshots.list(disk.id, {})).snapshots.find((one) => one.name === "notlost-auto-20260301T000000Z")).toMatchObject({
+    expect((await s.snapshots.list(disk.poolId, {})).snapshots.find((one) => one.name === "notlost-auto-20260301T000000Z")).toMatchObject({
       protection: "protected",
       actions: ["unprotect"],
     });
 
-    const released = await s.snapshots.unprotect(disk.id, {
+    const released = await s.snapshots.unprotect(disk.poolId, {
       dataset: pool,
       names: ["notlost-auto-20260301T000000Z", "notlost-manual-20260302T000000Z"],
     });
@@ -530,14 +534,14 @@ describe("protection", () => {
       { dataset: pool, name: "notlost-manual-20260302T000000Z", ok: true, message: "was not protected" },
     ]);
     expect(s.h.client.callsTo("zfs.release")).toHaveLength(1);
-    expect(await s.snapshots.list(disk.id, {})).toMatchObject({
+    expect(await s.snapshots.list(disk.poolId, {})).toMatchObject({
       snapshots: expect.arrayContaining([
         expect.objectContaining({ name: "notlost-auto-20260301T000000Z", protection: "partly-protected" }),
       ]),
     });
     expect(s.h.audit).toMatchObject([
-      { action: "snapshot-protect", result: "failed", disk: { id: disk.id } },
-      { action: "snapshot-unprotect", result: "succeeded", disk: { id: disk.id } },
+      { action: "snapshot-protect", result: "failed", disk: { id: disk.id }, pool: { id: disk.poolId } },
+      { action: "snapshot-unprotect", result: "succeeded", disk: { id: disk.id }, pool: { id: disk.poolId } },
     ]);
     expect(s.h.audit[1]?.detail).toBe(
       `${pool}@notlost-auto-20260301T000000Z: unprotected; ${pool}@notlost-manual-20260302T000000Z: was not protected.`,
@@ -548,7 +552,7 @@ describe("protection", () => {
     const disk = await s.awakeDisk();
     s.seedOn([`${disk.poolName}/data`], { name: "autosnap_2026-03-03_daily", createdAt: "2026-03-03T00:00:00Z" });
 
-    const results = await s.snapshots.protect(disk.id, { names: ["autosnap_2026-03-03_daily"], confirmOther: true });
+    const results = await s.snapshots.protect(disk.poolId, { names: ["autosnap_2026-03-03_daily"], confirmOther: true });
 
     expect(results).toEqual([{ dataset: `${disk.poolName}/data`, name: "autosnap_2026-03-03_daily", ok: true, message: null }]);
     expect(s.h.audit).toMatchObject([
@@ -572,7 +576,7 @@ describe("protection", () => {
     });
 
     await expect(
-      s.snapshots.protect(disk.id, { names: ["notlost-auto-20260301T000000Z", "notlost-auto-20260302T000000Z"] }),
+      s.snapshots.protect(disk.poolId, { names: ["notlost-auto-20260301T000000Z", "notlost-auto-20260302T000000Z"] }),
     ).rejects.toMatchObject({ code: "disk-busy" });
     expect(s.h.audit).toMatchObject([{ action: "snapshot-protect", result: "failed", detail: expect.stringContaining("Stopped") }]);
   });
@@ -620,7 +624,7 @@ describe("the after-run hook", () => {
     s.seedOn([data], { name: "notlost-auto-20260302T120000Z", createdAt: "2026-03-02T12:00:00Z", holds: ["zrepl"] });
     s.seedOn([data], { name: "notlost-auto-20260303T120000Z", createdAt: "2026-03-03T12:00:00Z" });
     s.snapshots.registerViewedProvider(() => new Set([`${data}@notlost-auto-20260303T120000Z`, `${data}@notlost-auto-20260306T120000Z`]));
-    s.snapshots.retention.save(disk.id, policy(1), { confirmLowering: true });
+    s.snapshots.retention.save(disk.poolId, policy(1), { confirmLowering: true });
 
     const { outcome, log } = await s.runHook(disk);
 
@@ -656,6 +660,7 @@ describe("the after-run hook", () => {
       {
         action: "snapshot-prune",
         disk: { id: disk.id, name: `Disk ${disk.id}` },
+        pool: { id: disk.poolId, name: disk.poolName },
         result: "succeeded",
         detail: [
           `${child}@notlost-auto-20260306T120000Z: removed`,
@@ -673,15 +678,15 @@ describe("the after-run hook", () => {
     const data = `${pool}/data`;
     const child = `${pool}/data/child`;
     s.seedOn([data, child], ...autos("20260308", "20260309"));
-    s.snapshots.retention.save(disk.id, policy(1), { confirmLowering: true });
-    await s.snapshots.retention.saveDataset(disk.id, data, policy(3), {});
+    s.snapshots.retention.save(disk.poolId, policy(1), { confirmLowering: true });
+    await s.snapshots.retention.saveDataset(disk.poolId, data, policy(3), {});
 
     await s.runHook(disk);
     // `child` inherits `data`'s 3 days whole.
     expect(await s.namesOn(child)).toHaveLength(3);
     expect(await s.namesOn(data)).toHaveLength(3);
 
-    await s.snapshots.retention.saveDataset(disk.id, child, policy(1), { confirmLowering: true });
+    await s.snapshots.retention.saveDataset(disk.poolId, child, policy(1), { confirmLowering: true });
     await tick(1000);
     await s.runHook(disk);
     expect(await s.namesOn(child)).toEqual(["notlost-auto-20260310T120001Z"]);
@@ -700,7 +705,7 @@ describe("the after-run hook", () => {
       createdAt: new Date(Date.parse("2025-01-01T00:00:00Z") + i * 1000).toISOString(),
     }));
     s.seedOn([data], ...old);
-    s.snapshots.retention.save(disk.id, policy(1), { confirmLowering: true });
+    s.snapshots.retention.save(disk.poolId, policy(1), { confirmLowering: true });
 
     await s.runHook(disk);
 
@@ -769,9 +774,9 @@ describe("the after-run hook", () => {
 
     const hook = s.runHook(disk);
     await tick(0);
-    const manual = s.snapshots.create(disk.id, { dataset: disk.poolName, label: "By hand" });
+    const manual = s.snapshots.create(disk.poolId, { dataset: disk.poolName, label: "By hand" });
     await tick(0);
-    expect(s.trace).toEqual(["start zfs.listDatasets", "end zfs.listDatasets", "start zfs.snapshot"]);
+    expect(s.trace).toEqual(["start dataset.list", "end dataset.list", "start zfs.snapshot"]);
     release();
     await Promise.all([hook, manual]);
 
@@ -792,9 +797,9 @@ describe("the hand lease", () => {
     await s.h.disks.wake(disk.id);
 
     await tick(TEN_MINUTES - 1000);
-    await s.snapshots.create(disk.id, { dataset: disk.poolName });
+    await s.snapshots.create(disk.poolId, { dataset: disk.poolName });
     await tick(TEN_MINUTES - 1000);
-    await s.snapshots.retention.preview(disk.id, { policy: DEFAULT_RETENTION });
+    await s.snapshots.retention.preview(disk.poolId, { policy: DEFAULT_RETENTION });
     await tick(TEN_MINUTES - 1000);
     expect(s.h.disks.state(disk.id).power).toBe("awake");
 
@@ -805,8 +810,8 @@ describe("the hand lease", () => {
 
   it("is never taken by one", async () => {
     const disk = await s.awakeDisk();
-    await s.snapshots.create(disk.id, { dataset: disk.poolName });
-    await s.snapshots.list(disk.id, {});
+    await s.snapshots.create(disk.poolId, { dataset: disk.poolName });
+    await s.snapshots.list(disk.poolId, {});
     expect(s.h.disks.state(disk.id).leases.map((lease) => lease.kind)).not.toContain("hand");
   });
 });
@@ -815,23 +820,23 @@ describe("retention", () => {
   it("defaults to 7 days, 4 weeks, 6 months and 0 years, and works while the disk is asleep", async () => {
     const disk = s.h.add();
     await s.h.disks.ready;
-    expect(s.snapshots.retention.get(disk.id)).toEqual({ disk: DEFAULT_RETENTION, datasets: [] });
+    expect(s.snapshots.retention.get(disk.poolId)).toEqual({ disk: DEFAULT_RETENTION, datasets: [] });
     expect(() => s.snapshots.retention.get("nope")).toThrow(expect.objectContaining({ code: "not-found" }));
-    expect(s.snapshots.retention.save(disk.id, policy(8, 4, 6, 1), {})).toEqual({ disk: policy(8, 4, 6, 1), datasets: [] });
+    expect(s.snapshots.retention.save(disk.poolId, policy(8, 4, 6, 1), {})).toEqual({ disk: policy(8, 4, 6, 1), datasets: [] });
   });
 
   it("asks for confirmation when a count of the disk's policy goes down, and destroys nothing on save", async () => {
     const disk = await s.awakeDisk();
     s.seed(disk.poolName, { name: "notlost-auto-20260101T000000Z", createdAt: "2026-01-01T00:00:00Z" });
 
-    expect(s.snapshots.retention.save(disk.id, policy(10, 4, 6, 2), {}).disk).toEqual(policy(10, 4, 6, 2));
-    expect(() => s.snapshots.retention.save(disk.id, policy(10, 4, 6, 1), {})).toThrow(
+    expect(s.snapshots.retention.save(disk.poolId, policy(10, 4, 6, 2), {}).disk).toEqual(policy(10, 4, 6, 2));
+    expect(() => s.snapshots.retention.save(disk.poolId, policy(10, 4, 6, 1), {})).toThrow(
       expect.objectContaining({ code: "confirmation-required" }),
     );
-    expect(s.snapshots.retention.get(disk.id).disk).toEqual(policy(10, 4, 6, 2));
-    s.snapshots.retention.save(disk.id, policy(1), { confirmLowering: true });
-    expect(s.snapshots.retention.get(disk.id).disk).toEqual(policy(1));
-    expect(() => s.snapshots.retention.save(disk.id, policy(0), { confirmLowering: true })).toThrow(/At least one count/);
+    expect(s.snapshots.retention.get(disk.poolId).disk).toEqual(policy(10, 4, 6, 2));
+    s.snapshots.retention.save(disk.poolId, policy(1), { confirmLowering: true });
+    expect(s.snapshots.retention.get(disk.poolId).disk).toEqual(policy(1));
+    expect(() => s.snapshots.retention.save(disk.poolId, policy(0), { confirmLowering: true })).toThrow(/At least one count/);
     expect(() => s.snapshots.retention.save("nope", DEFAULT_RETENTION, {})).toThrow(expect.objectContaining({ code: "not-found" }));
     expect(await s.names(disk.poolName)).toEqual(["notlost-auto-20260101T000000Z"]);
     expect(s.h.client.callsTo("zfs.destroySnapshots")).toEqual([]);
@@ -842,28 +847,28 @@ describe("retention", () => {
     const pool = disk.poolName;
 
     // From the disk's 7/4/6/0 to 10/4/6/0: nothing goes down.
-    await expect(s.snapshots.retention.saveDataset(disk.id, `${pool}/data`, policy(10, 4, 6), {})).resolves.toEqual({
+    await expect(s.snapshots.retention.saveDataset(disk.poolId, `${pool}/data`, policy(10, 4, 6), {})).resolves.toEqual({
       disk: DEFAULT_RETENTION,
       datasets: [{ path: "data", policy: policy(10, 4, 6) }],
     });
     // `data/child` inherits 10 days; its own 9 lowers it.
-    await expect(s.snapshots.retention.saveDataset(disk.id, `${pool}/data/child`, policy(9, 4, 6), {})).rejects.toMatchObject({
+    await expect(s.snapshots.retention.saveDataset(disk.poolId, `${pool}/data/child`, policy(9, 4, 6), {})).rejects.toMatchObject({
       code: "confirmation-required",
     });
-    await s.snapshots.retention.saveDataset(disk.id, `${pool}/data/child`, policy(9, 4, 6), { confirmLowering: true });
+    await s.snapshots.retention.saveDataset(disk.poolId, `${pool}/data/child`, policy(9, 4, 6), { confirmLowering: true });
     // Back to the disk's 7 days lowers `data`.
-    await expect(s.snapshots.retention.saveDataset(disk.id, `${pool}/data`, null, {})).rejects.toMatchObject({
+    await expect(s.snapshots.retention.saveDataset(disk.poolId, `${pool}/data`, null, {})).rejects.toMatchObject({
       code: "confirmation-required",
     });
-    const settings = await s.snapshots.retention.saveDataset(disk.id, `${pool}/data`, null, { confirmLowering: true });
+    const settings = await s.snapshots.retention.saveDataset(disk.poolId, `${pool}/data`, null, { confirmLowering: true });
     expect(settings.datasets).toEqual([{ path: "data/child", policy: policy(9, 4, 6) }]);
 
-    await expect(s.snapshots.retention.saveDataset(disk.id, pool, policy(1), {})).rejects.toMatchObject({ code: "root-dataset" });
-    await expect(s.snapshots.retention.saveDataset(disk.id, `${pool}/nope`, policy(1), {})).rejects.toMatchObject({
+    await expect(s.snapshots.retention.saveDataset(disk.poolId, pool, policy(1), {})).rejects.toMatchObject({ code: "root-dataset" });
+    await expect(s.snapshots.retention.saveDataset(disk.poolId, `${pool}/nope`, policy(1), {})).rejects.toMatchObject({
       code: "dataset-not-found",
     });
     const asleep = s.h.add();
-    await expect(s.snapshots.retention.saveDataset(asleep.id, `${asleep.poolName}/data`, policy(1), {})).rejects.toMatchObject({
+    await expect(s.snapshots.retention.saveDataset(asleep.poolId, `${asleep.poolName}/data`, policy(1), {})).rejects.toMatchObject({
       code: "asleep",
     });
   });
@@ -871,13 +876,13 @@ describe("retention", () => {
   it("ignores a stored policy of a dataset that doesn't exist, and applies it again when the dataset comes back", async () => {
     const disk = await s.awakeDisk();
     const pool = disk.poolName;
-    saveDatasetRetention(s.h.database.db, disk.id, "data/gone", policy(30), new Date().toISOString());
-    saveDatasetRetention(s.h.database.db, disk.id, "dat", policy(40), new Date().toISOString());
+    saveDatasetRetention(s.h.database.db, disk.poolId, "data/gone", policy(30), new Date().toISOString());
+    saveDatasetRetention(s.h.database.db, disk.poolId, "dat", policy(40), new Date().toISOString());
 
     const retentionOf = async (name: string) =>
-      (await s.snapshots.listDatasets(disk.id)).find((dataset) => dataset.name === name)?.retention;
-    expect(await retentionOf(`${pool}/data`)).toEqual({ source: "disk", from: null, policy: DEFAULT_RETENTION });
-    expect(s.snapshots.retention.get(disk.id).datasets.map((dataset) => dataset.path)).toEqual(["dat", "data/gone"]);
+      (await s.snapshots.listDatasets(disk.poolId)).find((dataset) => dataset.name === name)?.retention;
+    expect(await retentionOf(`${pool}/data`)).toEqual({ source: "pool", from: null, policy: DEFAULT_RETENTION });
+    expect(s.snapshots.retention.get(disk.poolId).datasets.map((dataset) => dataset.path)).toEqual(["dat", "data/gone"]);
 
     s.h.zfsHost.addDataset(pool, { name: "data/gone" });
     s.h.zfsHost.addDataset(pool, { name: "data/gone/below" });
@@ -892,16 +897,16 @@ describe("retention", () => {
     s.seedOn([pool, `${pool}/data`, `${pool}/data/child`, `${pool}/database`], ...autos("20260308", "20260309"));
     s.seedOn([`${pool}/data`], { name: "notlost-auto-20260307T120000Z", createdAt: "2026-03-07T12:00:00Z", usedBytes: 5, label: "old" });
 
-    await expect(s.snapshots.retention.preview(asleep.id, { policy: DEFAULT_RETENTION })).resolves.toEqual({ available: false });
+    await expect(s.snapshots.retention.preview(asleep.poolId, { policy: DEFAULT_RETENTION })).resolves.toEqual({ available: false });
     await expect(s.snapshots.retention.preview("nope", { policy: DEFAULT_RETENTION })).rejects.toMatchObject({ code: "not-found" });
-    await expect(s.snapshots.retention.preview(disk.id, { policy: DEFAULT_RETENTION })).resolves.toEqual({
+    await expect(s.snapshots.retention.preview(disk.poolId, { policy: DEFAULT_RETENTION })).resolves.toEqual({
       available: true,
       wouldRemove: [],
       reclaimBytes: 0,
     });
     expect(s.h.client.callsTo("zfs.destroySnapshots")).toEqual([]);
 
-    const preview = await s.snapshots.retention.preview(disk.id, { dataset: `${pool}/data`, policy: policy(1) });
+    const preview = await s.snapshots.retention.preview(disk.poolId, { dataset: `${pool}/data`, policy: policy(1) });
     expect(preview).toEqual({
       available: true,
       wouldRemove: [
@@ -931,17 +936,17 @@ describe("retention", () => {
     });
 
     // With its own policy, `data/child` no longer follows `data`'s.
-    await s.snapshots.retention.saveDataset(disk.id, `${pool}/data/child`, policy(7, 4, 6), {});
-    const own = await s.snapshots.retention.preview(disk.id, { dataset: `${pool}/data`, policy: policy(1) });
+    await s.snapshots.retention.saveDataset(disk.poolId, `${pool}/data/child`, policy(7, 4, 6), {});
+    const own = await s.snapshots.retention.preview(disk.poolId, { dataset: `${pool}/data`, policy: policy(1) });
     expect(own.available && own.wouldRemove.map((item) => item.dataset)).toEqual([`${pool}/data`, `${pool}/data`]);
     // The disk's policy reaches every dataset without one of its own up its path.
-    const whole = await s.snapshots.retention.preview(disk.id, { policy: policy(1) });
+    const whole = await s.snapshots.retention.preview(disk.poolId, { policy: policy(1) });
     expect(whole.available && [...new Set(whole.wouldRemove.map((item) => item.dataset))].toSorted()).toEqual([
       pool,
       `${pool}/data`,
       `${pool}/database`,
     ]);
-    await expect(s.snapshots.retention.preview(disk.id, { policy: null })).rejects.toMatchObject({ code: "root-dataset" });
+    await expect(s.snapshots.retention.preview(disk.poolId, { policy: null })).rejects.toMatchObject({ code: "root-dataset" });
     expect(await s.names(pool)).toHaveLength(3);
   });
 });

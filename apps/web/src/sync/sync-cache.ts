@@ -46,7 +46,8 @@ function patchJob<Job extends JobSummary>(job: Job, run: RunSummary): Job {
 /** Whether a run page would hold this run, by its filter and scope. */
 export function runPageWouldHold(query: ListRunsQuery, run: RunSummary): boolean {
   if (query.jobId !== undefined && query.jobId !== run.jobId) return false;
-  if (query.diskId !== undefined && query.diskId !== run.diskId) return false;
+  if (query.poolId !== undefined && query.poolId !== run.poolId) return false;
+  if (query.diskId !== undefined && !run.diskIds.includes(query.diskId)) return false;
   const holds: Record<ListRunsQuery["filter"], boolean> = {
     all: true,
     active: isActiveRun(run),
@@ -94,9 +95,11 @@ export function writeRunSummary(queryClient: QueryClient, run: RunSummary): void
     }
   }
 
-  queryClient.setQueriesData<DiskQueue>({ queryKey: [...diskQueuesQueryKey, run.diskId] }, (queue) =>
-    queue === undefined ? queue : patchQueue(queue, run),
-  );
+  for (const diskId of run.diskIds) {
+    queryClient.setQueriesData<DiskQueue>({ queryKey: [...diskQueuesQueryKey, diskId] }, (queue) =>
+      queue === undefined ? queue : patchQueue(queue, run),
+    );
+  }
 
   const detail = queryClient.getQueryData<RunDetail>(runQueryKey(run.id));
   if (detail !== undefined) {

@@ -1,8 +1,9 @@
 import { diskDetailSchema, diskStateEventSchema, diskListSchema } from "@notlost/contracts";
-import { insertDisk, recordHealth } from "@notlost/core";
+import { recordHealth, setPoolProblem } from "@notlost/core";
 import { FakeSmartPort, FakeUsbPort, FakeZfsHost, healthySmartReport } from "@notlost/host/fakes";
 import { afterEach, describe, expect, it } from "vitest";
 import { startTestServer, type TestServer } from "../../test-support.ts";
+import { seedDisk } from "./test-kit.ts";
 import { createFakeHelperClient, type FakeHelperClient } from "./testing.ts";
 
 let server: TestServer;
@@ -27,22 +28,15 @@ async function start(options: { heartbeatMs?: number; signedIn?: boolean } = {})
 }
 
 function seed(id: string, label: string): void {
-  insertDisk(
-    server.app.database.db,
-    {
-      id,
-      label,
-      usbVendor: "0781",
-      usbProduct: "5583",
-      usbSerial: `S-${id}`,
-      usbPort: `2-${id}`,
-      usbModel: null,
-      sizeBytes: null,
-      poolName: `pool-${id}`,
-      poolGuid: `guid-${id}`,
-    },
-    new Date().toISOString(),
-  );
+  seedDisk(server.app.database.db, {
+    id,
+    label,
+    serial: `S-${id}`,
+    busId: `2-${id}`,
+    poolName: `pool-${id}`,
+    guid: `guid-${id}`,
+    poolId: `p-${id}`,
+  });
 }
 
 const post = (url: string, payload?: object) => server.request({ method: "POST", url, payload: payload ?? {} });
@@ -185,14 +179,14 @@ describe("the disks routes", () => {
     usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
     zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
     const { disks } = server.app.services;
-    await disks.ensureAwake("d1");
+    await disks.ensurePoolAwake("p-d1");
 
-    const run = disks.leases.acquireRun("d1", { runId: "r1", keepAwake: false });
+    const run = disks.leases.acquireRun("p-d1", { runId: "r1", keepAwake: false });
     const busy = await post("/api/disks/d1/sleep");
     expect(busy.statusCode).toBe(409);
     expect(busy.json()).toMatchObject({ code: "run-active" });
     disks.leases.release(run);
-    disks.leases.acquireBrowse("d1", { sessionId: "b1", onEnd: () => undefined });
+    disks.leases.acquireBrowse("p-d1", { sessionId: "b1", onEnd: () => undefined });
     const browsing = await post("/api/disks/d1/sleep", {});
     expect(browsing.statusCode).toBe(409);
     expect(browsing.json()).toMatchObject({ code: "browse-open" });
@@ -206,12 +200,57 @@ describe("the disks routes", () => {
     await start();
     seed("d1", "Photos");
 
-    expect((await post("/api/disks/d1/import-anyway", {})).statusCode).toBe(400);
-    expect((await post("/api/disks/d1/import-anyway", { confirmed: false })).statusCode).toBe(400);
-    const refused = await post("/api/disks/d1/import-anyway", { confirmed: true });
+    expect((await post("/api/pools/p-d1/import-anyway", {})).statusCode).toBe(400);
+    expect((await post("/api/pools/p-d1/import-anyway", { confirmed: false })).statusCode).toBe(400);
+    const refused = await post("/api/pools/p-d1/import-anyway", { confirmed: true });
     expect(refused.statusCode).toBe(409);
     expect(refused.json()).toMatchObject({ code: "not-applicable" });
-    expect((await post("/api/disks/nope/import-anyway", { confirmed: true })).statusCode).toBe(404);
+    const unknown = await post("/api/pools/nope/import-anyway", { confirmed: true });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json()).toMatchObject({ code: "not-found" });
+  });
+
+  it("imports a pool in use elsewhere with force once confirmed", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], heldElsewhere: true, datasets: [] });
+    setPoolProblem(server.app.database.db, "p-d1", { code: "pool-in-use-elsewhere", message: "held", at: new Date().toISOString() });
+
+    expect((await post("/api/pools/p-d1/import-anyway", { confirmed: true })).statusCode).toBe(202);
+    await expect.poll(() => server.app.services.disks.getPool("p-d1")?.state).toBe("imported");
+    expect(helper.callsTo("pool.importForce")).toHaveLength(1);
+  });
+
+  it("wakes and sleeps a pool with a 202, and reports an unknown pool", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+    const { disks } = server.app.services;
+
+    expect((await post("/api/pools/p-d1/wake")).statusCode).toBe(202);
+    await expect.poll(() => disks.getPool("p-d1")?.state).toBe("imported");
+    expect(disks.state("d1").power).toBe("awake");
+    const unknown = await post("/api/pools/nope/wake");
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json()).toMatchObject({ code: "not-found" });
+
+    const run = disks.leases.acquireRun("p-d1", { runId: "r1", keepAwake: false });
+    const busy = await post("/api/pools/p-d1/sleep");
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json()).toMatchObject({ code: "run-active" });
+    disks.leases.release(run);
+    disks.leases.acquireBrowse("p-d1", { sessionId: "b1", onEnd: () => undefined });
+    const browsing = await post("/api/pools/p-d1/sleep", {});
+    expect(browsing.statusCode).toBe(409);
+    expect(browsing.json()).toMatchObject({ code: "browse-open" });
+
+    expect((await post("/api/pools/p-d1/sleep", { endBrowsing: true })).statusCode).toBe(202);
+    await expect.poll(() => disks.getPool("p-d1")?.state).toBe("not-imported");
+    await expect.poll(() => disks.state("d1").power).toBe("asleep");
+    expect((await post("/api/pools/nope/sleep")).statusCode).toBe(404);
+    expect((await post("/api/pools/p-d1/sleep", { colour: "red" })).statusCode).toBe(400);
   });
 
   it("confirms a port only for a candidate", async () => {

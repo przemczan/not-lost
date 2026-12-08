@@ -1,9 +1,10 @@
 import type { RsyncRunResult, RunError, RunStep, RunStepOutcome, RunWarning } from "@notlost/contracts";
 import type { StoredRunSettings, SyncRunChange, SyncRunRow } from "@notlost/core";
-import { getSyncJob, lastEndedRunForJob } from "@notlost/core";
+import { getPool, getSyncJob, lastEndedRunForJob } from "@notlost/core";
 import { HelperError, HelperUnavailable, type HelperClient, type RsyncRunHandle } from "../../../helper/index.ts";
 import type { AuditLog } from "../../audit/audit-log.ts";
-import type { AfterRunContext, AfterRunDisk, AfterRunHook } from "../types.ts";
+import type { AfterRunContext, AfterRunHook, AfterRunPool } from "../types.ts";
+import { poolDiskIdsIn } from "../pool-disks.ts";
 import { toJobDetail } from "../views.ts";
 import type { ActiveRun } from "./active-run.ts";
 import { runAfterRunHooks } from "./after-run.ts";
@@ -25,8 +26,8 @@ export interface LifecycleEnv extends CopyLogEnv {
   readonly nextRun: (jobId: string) => string | null;
   /** Aborted by `close()`: a run stops where it is and leaves its row for the next start. */
   readonly closing: AbortSignal;
-  /** Fails the runs still waiting in the disk's queue, after its wake failed. */
-  readonly failQueued: (diskId: string, error: RunError) => void;
+  /** Fails the runs still waiting in the Pool's queue, after its wake failed. */
+  readonly failQueued: (poolId: string, error: RunError) => void;
 }
 
 /** The server shuts down: the run's row stays as it is. */
@@ -62,7 +63,7 @@ class Lifecycle {
   /** The outcome the open step gets when the next one starts. */
   #stepOutcome: RunStepOutcome = "done";
   #mountId: string | null = null;
-  #disk: AfterRunDisk | null = null;
+  #pool: AfterRunPool | null = null;
   #copy: CopyLog | null = null;
   #result: RsyncRunResult | null = null;
   #warning: RunWarning | null = null;
@@ -79,10 +80,9 @@ class Lifecycle {
 
   async resume(row: SyncRunRow, handle: string): Promise<void> {
     this.#mountId = row.mountId;
-    const disk = this.#env.disks.get(this.#run.diskId);
-    if (disk !== null && disk.poolName !== null && disk.poolGuid !== null) {
-      this.#disk = { diskId: this.#run.diskId, poolName: disk.poolName, poolGuid: disk.poolGuid };
-    }
+    // The Pool was imported when the copy started; its name now is the one it was imported under.
+    const pool = getPool(this.#env.db, this.#run.poolId);
+    if (pool !== undefined) this.#pool = { poolId: pool.id, poolName: pool.name, poolGuid: pool.guid };
     this.#run.phase = "copying";
     this.#run.handle = handle;
     const copy = new CopyLog(this.#env, this.#run.id, resumedCopy(this.#env.db, row));
@@ -106,27 +106,27 @@ class Lifecycle {
 
     run.phase = "waking";
     this.#enter("waking");
-    let disk;
+    let pool;
     try {
-      disk = await env.disks.ensureAwake(run.diskId, { signal: run.stopSignal });
+      pool = await env.disks.ensurePoolAwake(run.poolId, { signal: run.stopSignal });
     } catch (error) {
       const stopped = this.#stopped();
       if (stopped !== null) return stopped;
       const wakeFailed: RunError = { code: "wake-failed", message: messageOf(error) };
-      env.failQueued(run.diskId, wakeFailed);
+      env.failQueued(run.poolId, wakeFailed);
       return failed(wakeFailed);
     }
     const afterWake = this.#stopped();
     if (afterWake !== null) return afterWake;
-    if (disk.locked) return failed(LOCKED);
-    this.#disk = { diskId: run.diskId, poolName: disk.poolName, poolGuid: disk.poolGuid };
+    if (pool.locked) return failed(LOCKED);
+    this.#pool = { poolId: pool.poolId, poolName: pool.poolName, poolGuid: pool.poolGuid };
 
     // The run leaves the queue: from here on, an edit of the job applies to its next run only.
     const row = env.store.row(run.id);
     const job = row.jobId === null ? undefined : getSyncJob(env.db, row.jobId);
     if (job === undefined) return failed({ code: "failed", message: "The job was deleted before the run could start." });
-    // The run's disk was fixed when it was queued; the job's destination was checked for overlaps on its new disk only.
-    if (job.job.diskId !== run.diskId)
+    // The run's Pool was fixed when it was queued; the job's destination was checked for overlaps on its new Pool only.
+    if (job.job.poolId !== run.poolId)
       return failed({ code: "failed", message: "The job was moved to another disk before the run could start." });
     const settings: StoredRunSettings = {
       address: job.share.address,
@@ -166,7 +166,7 @@ class Lifecycle {
       attachment = await env.helper.startRsync({
         mountId,
         sourceSubpath: settings.sourceSubpath,
-        pool: disk.poolName,
+        pool: pool.poolName,
         destinationPath: settings.destinationPath,
         mirror: settings.mirror,
         excludes: settings.excludes,
@@ -275,8 +275,8 @@ class Lifecycle {
   async #afterRun(row: SyncRunRow): Promise<void> {
     const run = this.#run;
     run.phase = "hooks";
-    if (this.#disk === null) {
-      this.#warn({ code: "after-run-skipped", message: "The disk's pool is not known, so the after-run steps did not run." });
+    if (this.#pool === null) {
+      this.#warn({ code: "after-run-skipped", message: "The run's pool is not known, so the after-run steps did not run." });
       return;
     }
     const job = row.jobId === null ? undefined : getSyncJob(this.#env.db, row.jobId);
@@ -285,8 +285,13 @@ class Lifecycle {
       job:
         job === undefined
           ? null
-          : toJobDetail(job, { activeRun: row, lastRun: lastEndedRunForJob(this.#env.db, job.job.id) }, this.#env.nextRun(job.job.id)),
-      disk: this.#disk,
+          : toJobDetail(
+              job,
+              { activeRun: row, lastRun: lastEndedRunForJob(this.#env.db, job.job.id) },
+              this.#env.nextRun(job.job.id),
+              poolDiskIdsIn(this.#env.db),
+            ),
+      pool: this.#pool,
       signal: run.afterRunSignal,
       step: (name) => {
         this.#enter(name);
@@ -324,7 +329,7 @@ class Lifecycle {
       snapshotName: this.#snapshot?.name ?? null,
       snapshotDataset: this.#snapshot?.dataset ?? null,
     });
-    auditMirrorDeletions(this.#env.audit, ended, copy?.deletedPaths ?? []);
+    auditMirrorDeletions(this.#env.db, this.#env.audit, ended, copy?.deletedPaths ?? []);
   }
 
   /** The first warning is the run's; every one is a line in the log. */

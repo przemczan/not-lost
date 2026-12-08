@@ -135,10 +135,10 @@ export async function sendDownload(
   browse: BrowseService,
   request: FastifyRequest,
   reply: FastifyReply,
-  diskId: string,
+  poolId: string,
   query: BrowseTargetQuery,
 ): Promise<void> {
-  const file = await browse.statFile(diskId, query);
+  const file = await browse.statFile(poolId, query);
   const plan = planDownload(file, request.headers.range, headerText(request.headers["if-range"]));
   if (request.method === "HEAD" || plan.status === 416 || plan.range.length === 0) {
     reply.hijack();
@@ -146,7 +146,7 @@ export async function sendDownload(
     reply.raw.end();
     return;
   }
-  const read = await browse.readFile(diskId, query, plan.range, abortOnDisconnect(reply));
+  const read = await browse.readFile(poolId, query, plan.range, abortOnDisconnect(reply));
   // The helper may have seen the file change since the stat: the bytes it sends are what the headers announce.
   const headers = { ...plan.headers, "content-length": read.range.length };
   if (plan.status === 206) {

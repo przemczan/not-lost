@@ -1,0 +1,120 @@
+import { describe, expect, it } from "vitest";
+import { layoutFromLabel, parseZdbLabel, type ZfsLabel } from "../../src/real/parse/zdbLabel.ts";
+import { readFixture } from "../support/fixture.ts";
+
+function label(name: string): ZfsLabel {
+  const parsed = parseZdbLabel(readFixture(`zdb/${name}`));
+  if (parsed === null) throw new Error(`${name} has no label`);
+  return parsed;
+}
+
+const plain = { hasAuxiliaryVdevs: false };
+
+describe("parseZdbLabel", () => {
+  it("reads the pool, the leaf's own GUID and whole_disk, and the top-level vdev of a single disk", () => {
+    expect(label("label-single-whole-disk.txt")).toEqual({
+      poolName: "backup",
+      poolGuid: "12345678901234567890",
+      vdevGuid: "3456789012345678901",
+      vdevChildren: 1,
+      wholeDisk: true,
+      topLevel: {
+        type: "disk",
+        guid: "3456789012345678901",
+        path: "/dev/disk/by-id/usb-WD_Elements_25A3_575831314135-0:0-part1",
+        wholeDisk: true,
+        isLog: false,
+        children: [],
+      },
+    });
+  });
+
+  it("reads a mirror's children in order, and the leaf's whole_disk from its own child", () => {
+    const parsed = label("label-mirror-partitions.txt");
+    expect(parsed).toMatchObject({ poolName: "vault", poolGuid: "9876543210987654321", vdevGuid: "222333444555666777", wholeDisk: false });
+    expect(parsed.topLevel.type).toBe("mirror");
+    expect(parsed.topLevel.children).toEqual([
+      {
+        type: "disk",
+        guid: "111222333444555666",
+        path: "/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917",
+        wholeDisk: false,
+        isLog: false,
+        children: [],
+      },
+      {
+        type: "disk",
+        guid: "222333444555666777",
+        path: "/dev/disk/by-partuuid/0c9b8a7d-6e5f-4a3b-9c2d-1e0f2a3b4c5d",
+        wholeDisk: false,
+        isLog: false,
+        children: [],
+      },
+    ]);
+  });
+
+  it("reads only the first label when each of the four is printed", () => {
+    expect(label("label-four-labels.txt")).toMatchObject({
+      poolName: "old",
+      poolGuid: "3141592653589793238",
+      vdevGuid: "2718281828459045235",
+      wholeDisk: false,
+    });
+  });
+
+  it("reads the next label when the first is damaged", () => {
+    const damagedFirst = readFixture("zdb/label-single-whole-disk.txt").replace(
+      /LABEL 0\n-+\n/,
+      "LABEL 0\n------------------------------------\nfailed to unpack label 0\n------------------------------------\nLABEL 1\n------------------------------------\n",
+    );
+    expect(parseZdbLabel(damagedFirst)).toMatchObject({ poolName: "backup", vdevGuid: "3456789012345678901", wholeDisk: true });
+  });
+
+  it("finds no label on a device zdb can't unpack, nor in a spare's, which names no pool", () => {
+    expect(parseZdbLabel(readFixture("zdb/label-none.txt"))).toBeNull();
+    expect(parseZdbLabel(readFixture("zdb/label-spare.txt"))).toBeNull();
+    expect(parseZdbLabel("")).toBeNull();
+  });
+
+  it("marks a log device", () => {
+    expect(label("label-log.txt")).toMatchObject({ vdevChildren: 2, topLevel: { isLog: true } });
+  });
+});
+
+describe("layoutFromLabel", () => {
+  it("is single for one leaf top-level vdev", () => {
+    expect(layoutFromLabel(label("label-single-whole-disk.txt"), plain)).toBe("single");
+  });
+
+  it("is mirror for one two-way mirror", () => {
+    expect(layoutFromLabel(label("label-mirror-partitions.txt"), plain)).toBe("mirror");
+  });
+
+  it.each([
+    ["a raidz", "label-raidz.txt"],
+    ["a stripe over two disks", "label-stripe.txt"],
+    ["a log device", "label-log.txt"],
+  ])("is other for %s", (_, fixture) => {
+    expect(layoutFromLabel(label(fixture), plain)).toBe("other");
+  });
+
+  it("is other for a pool with cache or spare devices, which the data devices' labels don't name", () => {
+    expect(layoutFromLabel(label("label-mirror-partitions.txt"), { hasAuxiliaryVdevs: true })).toBe("other");
+    expect(layoutFromLabel(label("label-single-whole-disk.txt"), { hasAuxiliaryVdevs: true })).toBe("other");
+  });
+
+  it("is other for a three-way mirror and a mirror being replaced", () => {
+    const mirror = label("label-mirror-partitions.txt");
+    const leaf = { type: "disk", guid: "9", path: null, wholeDisk: false, isLog: false, children: [] };
+    const threeWay = { ...mirror, topLevel: { ...mirror.topLevel, children: [...mirror.topLevel.children, leaf] } };
+    const replacing = {
+      ...mirror,
+      topLevel: {
+        ...mirror.topLevel,
+        children: [mirror.topLevel.children[0] ?? leaf, { ...leaf, type: "replacing", children: [leaf, leaf] }],
+      },
+    };
+    expect(layoutFromLabel(threeWay, plain)).toBe("other");
+    expect(layoutFromLabel(replacing, plain)).toBe("other");
+  });
+});

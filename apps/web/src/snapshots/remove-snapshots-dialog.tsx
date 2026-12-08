@@ -8,7 +8,7 @@ import { datasetCount, datasetPath, kindLabels, listOfNames, refusalText, snapsh
 import { usePreviewRemoval, useRemoveSnapshots } from "./snapshot-queries.ts";
 
 export interface RemoveSnapshotsDialogProps {
-  diskId: string;
+  poolId: string;
   /** The scope's dataset; null for the whole disk, where a name goes from every dataset that holds it. */
   dataset: string | null;
   /** The selected snapshots, by name. */
@@ -59,11 +59,11 @@ function TargetLine({
  * space freed; "Remove snapshots" then removes the removable ones. Other snapshots in the selection are named, and the
  * removal waits for a tick that sends `confirmOther` (snapshots 0005). Failures show per target with ZFS's message.
  */
-export function RemoveSnapshotsDialog({ diskId, dataset, names: selected, snapshots, onRemoved, onClose }: RemoveSnapshotsDialogProps) {
+export function RemoveSnapshotsDialog({ poolId, dataset, names: selected, snapshots, onRemoved, onClose }: RemoveSnapshotsDialogProps) {
   const [names, setNames] = useState(selected);
   const [othersConfirmed, setOthersConfirmed] = useState(false);
-  const preview = usePreviewRemoval(diskId);
-  const remove = useRemoveSnapshots(diskId);
+  const preview = usePreviewRemoval(poolId);
+  const remove = useRemoveSnapshots(poolId);
   const [results, setResults] = useState<ActionResult[] | null>(null);
   const check = preview.mutate;
   const scope = dataset === null ? {} : { dataset };

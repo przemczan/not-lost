@@ -1,0 +1,52 @@
+# source: `zdb -l /dev/sdd1` on OpenZFS 2.1, one of three devices of a raidz1 pool
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+------------------------------------
+LABEL 0
+------------------------------------
+    version: 5000
+    name: 'bulk'
+    state: 1
+    txg: 77
+    pool_guid: 4444
+    errata: 0
+    hostid: 2831164162
+    hostname: 'nas'
+    top_guid: 4500
+    guid: 4501
+    vdev_children: 1
+    vdev_tree:
+        type: 'raidz'
+        id: 0
+        guid: 4500
+        nparity: 1
+        metaslab_array: 256
+        metaslab_shift: 33
+        ashift: 12
+        asize: 3000590401536
+        is_log: 0
+        create_txg: 4
+        children[0]:
+            type: 'disk'
+            id: 0
+            guid: 4501
+            path: '/dev/sdd1'
+            whole_disk: 1
+            create_txg: 4
+        children[1]:
+            type: 'disk'
+            id: 1
+            guid: 4502
+            path: '/dev/sde1'
+            whole_disk: 1
+            create_txg: 4
+        children[2]:
+            type: 'disk'
+            id: 2
+            guid: 4503
+            path: '/dev/sdf1'
+            whole_disk: 1
+            create_txg: 4
+    features_for_read:
+        com.delphix:hole_birth
+        com.delphix:embedded_data
+    labels = 0 1 2 3

@@ -8,16 +8,17 @@ import {
   getRunningRun,
   getSyncJob,
   getSyncRun,
+  addDisk,
   IN_MEMORY,
-  insertDisk,
   insertSyncJob,
   insertSyncRun,
-  lastEndedRunForDisk,
   lastEndedRunForJob,
+  lastEndedRunIn,
   lastScheduledFor,
   listJobDestinations,
   listQueuedRuns,
   listRunLog,
+  listRunsInWindow,
   listRunsPage,
   listRunsWithStatus,
   listScheduledJobs,
@@ -41,26 +42,22 @@ const at = (minute: number): string => `2026-01-01T00:${String(minute).padStart(
 
 let database: Database;
 
-function addDisk(id: string, label: string): void {
-  insertDisk(
+/** A Disk with Single Pools on it, each named after its id. */
+function addDiskWithPools(id: string, label: string, poolIds: readonly string[]): void {
+  addDisk(
     database.db,
     {
-      id,
-      label,
-      usbVendor: "0781",
-      usbProduct: "5583",
-      usbSerial: id,
-      usbPort: "2-1",
-      usbModel: null,
-      sizeBytes: null,
-      poolName: id,
-      poolGuid: id,
+      disk: { id, label, usbVendor: "0781", usbProduct: "5583", usbSerial: id, usbPort: "2-1", usbModel: null, sizeBytes: null },
+      pools: poolIds.map((poolId) => ({
+        pool: { id: poolId, name: `pool-${poolId}`, guid: `guid-${poolId}`, layout: "single" as const },
+        members: [{ diskId: id, vdevGuid: `vdev-${poolId}`, partitionUuid: null, wholeDisk: true }],
+      })),
     },
     NOW,
   );
 }
 
-function addJob(id: string, name: string, diskId = "d1"): void {
+function addJob(id: string, name: string, poolId = "p1"): void {
   insertSyncJob(database.db, {
     share: { id: `s-${id}`, address: "//nas/photos", username: "me", encryptedPassword: "blob", createdAt: NOW, updatedAt: NOW },
     job: {
@@ -68,7 +65,7 @@ function addJob(id: string, name: string, diskId = "d1"): void {
       name,
       shareId: `s-${id}`,
       sourceSubpath: "",
-      diskId,
+      poolId,
       destinationPath: `backups/${id}`,
       excludes: ["*.tmp"],
       createdAt: NOW,
@@ -82,7 +79,8 @@ function addRun(id: string, overrides: Partial<NewSyncRun> = {}): void {
     id,
     jobId: "j1",
     jobName: "Photos",
-    diskId: "d1",
+    poolId: "p1",
+    poolName: "pool-p1",
     diskLabel: "Disk one",
     trigger: "manual",
     status: "queued",
@@ -108,14 +106,14 @@ function seqs(query: Parameters<typeof listRunLog>[2]): { seqs: number[]; hasOld
 beforeEach(() => {
   database = openDatabase(IN_MEMORY);
   migrate(database);
-  addDisk("d1", "Disk one");
-  addDisk("d2", "Disk two");
+  addDiskWithPools("d1", "Disk one", ["p1"]);
+  addDiskWithPools("d2", "Disk two", ["p2"]);
 });
 
 describe("sync jobs", () => {
-  it("inserts a job with its share, and gets and lists it with the disk label", () => {
+  it("inserts a job with its share, and gets and lists it with its pool name and disk label", () => {
     addJob("j1", "photos");
-    addJob("j2", "Archive", "d2");
+    addJob("j2", "Archive", "p2");
 
     expect(getSyncJob(database.db, "j1")).toEqual({
       job: {
@@ -123,7 +121,7 @@ describe("sync jobs", () => {
         name: "photos",
         shareId: "s-j1",
         sourceSubpath: "",
-        diskId: "d1",
+        poolId: "p1",
         destinationPath: "backups/j1",
         mirror: true,
         excludes: ["*.tmp"],
@@ -134,12 +132,14 @@ describe("sync jobs", () => {
         updatedAt: NOW,
       },
       share: { id: "s-j1", address: "//nas/photos", username: "me", encryptedPassword: "blob", createdAt: NOW, updatedAt: NOW },
+      poolName: "pool-p1",
       diskLabel: "Disk one",
     });
     expect(getSyncJob(database.db, "nope")).toBeUndefined();
     expect(listSyncJobs(database.db).map((row) => row.job.id)).toEqual(["j2", "j1"]);
     expect(listSyncJobs(database.db, { diskId: "d1" }).map((row) => row.job.id)).toEqual(["j1"]);
-    expect(listJobDestinations(database.db, "d2")).toEqual([{ id: "j2", name: "Archive", destinationPath: "backups/j2" }]);
+    expect(listSyncJobs(database.db, { poolId: "p2" }).map((row) => row.job.id)).toEqual(["j2"]);
+    expect(listJobDestinations(database.db, "p2")).toEqual([{ id: "j2", name: "Archive", destinationPath: "backups/j2" }]);
   });
 
   it("finds a job by name without regard to case and refuses a duplicate name", () => {
@@ -187,9 +187,9 @@ describe("sync jobs", () => {
 describe("scheduled jobs", () => {
   const daily = { kind: "daily", time: "02:00" } as const;
 
-  it("lists only the enabled jobs with a schedule, by name, on a disk or by id", () => {
+  it("lists only the enabled jobs with a schedule, by name, on a pool, a disk or by id", () => {
     addJob("j1", "photos");
-    addJob("j2", "Archive", "d2");
+    addJob("j2", "Archive", "p2");
     addJob("j3", "Music");
     addJob("j4", "Disabled");
     updateSyncJob(database.db, "j1", { job: { schedule: daily, scheduleSetAt: at(1) } });
@@ -197,10 +197,11 @@ describe("scheduled jobs", () => {
     updateSyncJob(database.db, "j4", { job: { schedule: daily, enabled: false } });
 
     expect(listScheduledJobs(database.db)).toEqual([
-      { id: "j2", name: "Archive", diskId: "d2", schedule: { kind: "weekly", weekdays: [1, 5], time: "03:00" }, scheduleSetAt: null },
-      { id: "j1", name: "photos", diskId: "d1", schedule: daily, scheduleSetAt: at(1) },
+      { id: "j2", name: "Archive", poolId: "p2", schedule: { kind: "weekly", weekdays: [1, 5], time: "03:00" }, scheduleSetAt: null },
+      { id: "j1", name: "photos", poolId: "p1", schedule: daily, scheduleSetAt: at(1) },
     ]);
     expect(listScheduledJobs(database.db, { diskId: "d1" }).map((job) => job.id)).toEqual(["j1"]);
+    expect(listScheduledJobs(database.db, { poolId: "p2" }).map((job) => job.id)).toEqual(["j2"]);
     expect(listScheduledJobs(database.db, { jobId: "j2" }).map((job) => job.id)).toEqual(["j2"]);
     expect(listScheduledJobs(database.db, { jobId: "j3" })).toEqual([]);
     expect(listScheduledJobs(database.db, { jobId: "j4" })).toEqual([]);
@@ -268,24 +269,26 @@ describe("sync runs", () => {
     addRun("b", { queuedAt: at(2) });
     addRun("c", { queuedAt: at(1), jobId: "j2" });
     addRun("a", { queuedAt: at(2), jobId: "j2" });
-    addRun("other-disk", { diskId: "d2", queuedAt: at(0) });
+    addRun("other-pool", { poolId: "p2", poolName: "pool-p2", queuedAt: at(0) });
     addRun("running", { status: "running", step: "copying", queuedAt: at(0) });
 
-    expect(listQueuedRuns(database.db, "d1").map((row) => row.id)).toEqual(["c", "b", "a"]);
-    expect(getRunningRun(database.db, "d1")?.id).toBe("running");
-    expect(getRunningRun(database.db, "d2")).toBeUndefined();
-    expect(listRunsWithStatus(database.db, ["queued", "running"]).map((row) => row.id)).toEqual(["other-disk", "running", "c", "b", "a"]);
+    expect(listQueuedRuns(database.db, "p1").map((row) => row.id)).toEqual(["c", "b", "a"]);
+    expect(getRunningRun(database.db, "p1")?.id).toBe("running");
+    expect(getRunningRun(database.db, "p2")).toBeUndefined();
+    expect(listRunsWithStatus(database.db, ["queued", "running"]).map((row) => row.id)).toEqual(["other-pool", "running", "c", "b", "a"]);
     expect(findActiveRunForJob(database.db, "j1")?.id).toBe("b");
   });
 
-  it("finds the last ended run of a job and of a disk", () => {
+  it("finds the last ended run of a job, of a pool and of a disk", () => {
     addRun("r1", { status: "succeeded", endedAt: at(3) });
     addRun("r2", { status: "failed", endedAt: at(5), jobId: "j2" });
     addRun("r3", { status: "running" });
 
     expect(lastEndedRunForJob(database.db, "j1")?.id).toBe("r1");
-    expect(lastEndedRunForDisk(database.db, "d1")?.id).toBe("r2");
-    expect(lastEndedRunForDisk(database.db, "d2")).toBeUndefined();
+    expect(lastEndedRunIn(database.db, { poolId: "p1" })?.id).toBe("r2");
+    expect(lastEndedRunIn(database.db, { diskId: "d1" })?.id).toBe("r2");
+    expect(lastEndedRunIn(database.db, { poolId: "p2" })).toBeUndefined();
+    expect(lastEndedRunIn(database.db, { diskId: "d2" })).toBeUndefined();
   });
 
   it("updates a run", () => {
@@ -302,13 +305,13 @@ describe("sync runs", () => {
     });
   });
 
-  it("pages newest first, with filters and counts within the job and disk", () => {
+  it("pages newest first, with filters and counts within the job, pool and disk", () => {
     addRun("q", { queuedAt: at(9) });
     addRun("f1", { status: "failed", queuedAt: at(8) });
     addRun("s", { status: "skipped", queuedAt: at(7) });
     addRun("dry", { status: "succeeded", dryRun: true, queuedAt: at(6) });
     addRun("f2", { status: "failed", queuedAt: at(5), jobId: "j2" });
-    addRun("d2", { status: "succeeded", queuedAt: at(4), diskId: "d2" });
+    addRun("d2", { status: "succeeded", queuedAt: at(4), poolId: "p2", poolName: "pool-p2" });
 
     const first = listRunsPage(database.db, { filter: "all", page: 1, pageSize: 4 });
     expect(first.rows.map((row) => row.id)).toEqual(["q", "f1", "s", "dry"]);
@@ -324,6 +327,7 @@ describe("sync runs", () => {
     expect(listRunsPage(database.db, { filter: "active", diskId: "d1", page: 1, pageSize: 50 }).rows.map((row) => row.id)).toEqual(["q"]);
     expect(listRunsPage(database.db, { filter: "dry-run", page: 1, pageSize: 50 }).rows.map((row) => row.id)).toEqual(["dry"]);
     expect(listRunsPage(database.db, { filter: "all", diskId: "d2", page: 1, pageSize: 50 }).counts.all).toBe(1);
+    expect(listRunsPage(database.db, { filter: "all", poolId: "p1", page: 1, pageSize: 50 }).counts.all).toBe(5);
   });
 
   it("counts unseen notices and marks runs seen", () => {
@@ -353,6 +357,79 @@ describe("sync runs", () => {
     expect(markRunsSeen(database.db, { all: true }, at(4))).toBe(4);
     expect(countUnseenNotices(database.db)).toBe(0);
     expect(markRunsSeen(database.db, { runIds: [] }, at(5))).toBe(0);
+  });
+});
+
+describe("pool scope", () => {
+  beforeEach(() => {
+    // Disk three holds two Pools; a Mirror spans Disks one and two.
+    addDiskWithPools("d3", "Disk three", ["p3a", "p3b"]);
+    addDisk(
+      database.db,
+      {
+        disk: {
+          id: "d4",
+          label: "Disk four",
+          usbVendor: "0781",
+          usbProduct: "5583",
+          usbSerial: "d4",
+          usbPort: "2-2",
+          usbModel: null,
+          sizeBytes: null,
+        },
+        pools: [],
+      },
+      NOW,
+    );
+    database.sqlite
+      .prepare("INSERT INTO pools (id, name, guid, layout, created_at, updated_at) VALUES ('pm', 'mirror', 'guid-pm', 'mirror', ?, ?)")
+      .run(NOW, NOW);
+    database.sqlite.prepare("INSERT INTO pool_members (pool_id, disk_id, vdev_guid) VALUES ('pm', 'd2', 'vm2'), ('pm', 'd1', 'vm1')").run();
+    addJob("j1", "One", "p1");
+    addJob("j2", "Two", "p2");
+    addJob("j3a", "Three A", "p3a");
+    addJob("j3b", "Three B", "p3b");
+    addJob("jm", "Mirror", "pm");
+    for (const id of ["j1", "j2", "j3a", "j3b", "jm"])
+      updateSyncJob(database.db, id, { job: { schedule: { kind: "daily", time: "02:00" } } });
+  });
+
+  it("lists the jobs of every Pool on a Disk, of one Pool, or of a Pool on a Disk", () => {
+    const jobs = (scope: { poolId?: string; diskId?: string }) => listSyncJobs(database.db, scope).map((row) => row.job.id);
+    expect(jobs({ diskId: "d3" })).toEqual(["j3a", "j3b"]);
+    expect(jobs({ diskId: "d1" })).toEqual(["jm", "j1"]);
+    expect(jobs({ diskId: "d4" })).toEqual([]);
+    expect(jobs({ poolId: "pm" })).toEqual(["jm"]);
+    expect(jobs({ poolId: "pm", diskId: "d2" })).toEqual(["jm"]);
+    expect(jobs({ poolId: "p1", diskId: "d2" })).toEqual([]);
+    expect(listScheduledJobs(database.db, { diskId: "d3" }).map((job) => job.id)).toEqual(["j3a", "j3b"]);
+    expect(listScheduledJobs(database.db, { diskId: "d2" }).map((job) => job.id)).toEqual(["jm", "j2"]);
+  });
+
+  it("gives a Mirror's job its disks' labels, by label", () => {
+    expect(getSyncJob(database.db, "jm")).toMatchObject({ poolName: "mirror", diskLabel: "Disk one, Disk two" });
+  });
+
+  it("scopes runs to every Pool on a Disk", () => {
+    addRun("r3a", { jobId: "j3a", poolId: "p3a", poolName: "pool-p3a", status: "succeeded", startedAt: at(1), endedAt: at(2) });
+    addRun("r3b", { jobId: "j3b", poolId: "p3b", poolName: "pool-p3b", status: "failed", startedAt: at(3), endedAt: at(4) });
+    addRun("rm", { jobId: "jm", poolId: "pm", poolName: "mirror", status: "succeeded", startedAt: at(5), endedAt: at(6) });
+    addRun("r1", { status: "succeeded", startedAt: at(7), endedAt: at(8) });
+
+    const page = (scope: { poolId?: string; diskId?: string }) =>
+      listRunsPage(database.db, { filter: "all", page: 1, pageSize: 50, ...scope }).rows.map((row) => row.id);
+    expect(page({ diskId: "d3" })).toEqual(["r3b", "r3a"]);
+    expect(page({ diskId: "d2" })).toEqual(["rm"]);
+    expect(page({ diskId: "d1" }).toSorted()).toEqual(["r1", "rm"]);
+    expect(lastEndedRunIn(database.db, { diskId: "d3" })?.id).toBe("r3b");
+    expect(lastEndedRunIn(database.db, { diskId: "d2" })?.id).toBe("rm");
+    expect(lastEndedRunIn(database.db, { diskId: "d4" })).toBeUndefined();
+    const window = (scope: { poolId?: string; diskId?: string }) =>
+      listRunsInWindow(database.db, { from: at(0), to: at(30), now: at(30), ...scope }).map((row) => row.id);
+    expect(window({ diskId: "d3" })).toEqual(["r3a", "r3b"]);
+    expect(window({ diskId: "d1" })).toEqual(["rm", "r1"]);
+    expect(window({ poolId: "p3b" })).toEqual(["r3b"]);
+    expect(window({})).toEqual(["r3a", "r3b", "rm", "r1"]);
   });
 });
 
@@ -394,8 +471,8 @@ describe("run log", () => {
       appendRunBatch(database.db, {
         runId: "r1",
         lines: [line(1)],
-        // A run's disk must exist.
-        runPatch: { diskId: "no-such-disk" },
+        // A run's pool must exist.
+        runPatch: { poolId: "no-such-pool" },
         limits,
       }),
     ).toThrow(/foreign key/i);

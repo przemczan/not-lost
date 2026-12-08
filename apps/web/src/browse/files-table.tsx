@@ -7,7 +7,7 @@ import { childPath, entryTypeIcons, entryTypeLabels, isFolder, notDownloadableMe
 import { browseSearch, type BrowseLocation } from "./browse-queries.ts";
 
 interface FilesTableProps {
-  readonly diskId: string;
+  readonly poolId: string;
   readonly location: BrowseLocation;
   readonly entries: BrowseEntry[];
   /** Browse dataset on a dataset folder; undefined offers none (a dataset scope). */
@@ -37,12 +37,12 @@ function NameCell({ entry, location }: { readonly entry: BrowseEntry; readonly l
 }
 
 function ActionCell({
-  diskId,
+  poolId,
   entry,
   location,
   onBrowseDataset,
 }: {
-  readonly diskId: string;
+  readonly poolId: string;
   readonly entry: BrowseEntry;
   readonly location: BrowseLocation;
   readonly onBrowseDataset: FilesTableProps["onBrowseDataset"];
@@ -67,7 +67,7 @@ function ActionCell({
       <ButtonLink
         variant="secondary"
         size="sm"
-        href={downloadFileUrl(diskId, {
+        href={downloadFileUrl(poolId, {
           dataset: location.dataset,
           snapshot: location.snapshot,
           path: childPath(location.path, entry.name),
@@ -95,7 +95,7 @@ function ActionCell({
 const entryKey = (entry: BrowseEntry) => `${entry.reason === "not-utf8" ? "escaped" : "utf8"}:${entry.displayName}`;
 
 /** The entries of one page of a folder: Name, Type, Size, Modified, and Download or Browse dataset. */
-export function FilesTable({ diskId, location, entries, onBrowseDataset }: FilesTableProps) {
+export function FilesTable({ poolId, location, entries, onBrowseDataset }: FilesTableProps) {
   const columns: DataTableColumn<BrowseEntry>[] = [
     { key: "name", header: "Name", render: (entry) => <NameCell entry={entry} location={location} /> },
     { key: "type", header: "Type", muted: true, render: (entry) => entryTypeLabels[entry.type] },
@@ -110,7 +110,7 @@ export function FilesTable({ diskId, location, entries, onBrowseDataset }: Files
       key: "download",
       header: <span className="sr-only">Download</span>,
       align: "right",
-      render: (entry) => <ActionCell diskId={diskId} entry={entry} location={location} onBrowseDataset={onBrowseDataset} />,
+      render: (entry) => <ActionCell poolId={poolId} entry={entry} location={location} onBrowseDataset={onBrowseDataset} />,
     },
   ];
   return <DataTable columns={columns} rows={entries} rowKey={entryKey} caption="Files" highlightRowOnHover />;

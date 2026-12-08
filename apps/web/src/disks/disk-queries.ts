@@ -6,6 +6,7 @@ import {
   type DiskAddition,
   type DiskDetail,
   type DiskList,
+  type DiskSummary,
 } from "@notlost/contracts";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createContext, use } from "react";
@@ -17,6 +18,11 @@ export const additionQueryKey = (additionId: string) => ["disk-additions", addit
 export const usbDisksQueryKey = ["usb-disks"] as const;
 
 export const diskUrl = (diskId: string, action = "") => `/api/disks/${encodeURIComponent(diskId)}${action}`;
+
+export const poolUrl = (poolId: string, action = "") => `/api/pools/${encodeURIComponent(poolId)}${action}`;
+
+/** The id of the Disk's one Pool, whose routes its datasets, snapshots, retention and files are under; null for none. */
+export const diskPoolId = (disk: Pick<DiskSummary, "pools">): string | null => disk.pools[0]?.id ?? null;
 
 /** How often a query asks again while the live connection is down. */
 export const POLL_MS = 5000;
@@ -69,7 +75,7 @@ export function writeDisk(queryClient: QueryClient, disk: DiskDetail): void {
   queryClient.setQueryData<DiskDetail>(diskQueryKey(disk.id), disk);
   queryClient.setQueryData<DiskList>(disksQueryKey, (list) => {
     if (list === undefined) return list;
-    const summary = { id: disk.id, label: disk.label, model: disk.model, poolName: disk.poolName, state: disk.state };
+    const summary = { id: disk.id, label: disk.label, model: disk.model, poolName: disk.poolName, state: disk.state, pools: disk.pools };
     const known = list.disks.some((item) => item.id === disk.id);
     return { disks: known ? list.disks.map((item) => (item.id === disk.id ? summary : item)) : [...list.disks, summary] };
   });

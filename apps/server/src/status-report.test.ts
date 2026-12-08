@@ -2,8 +2,9 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { insertDisk, insertSyncJob, insertSyncRun, migrate, openDatabase } from "@notlost/core";
+import { insertSyncJob, insertSyncRun, migrate, openDatabase, setPoolProblem } from "@notlost/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { seedDisk } from "./modules/disks/test-kit.ts";
 import { writeStatus } from "./status-report.ts";
 
 const SET_AT = "2026-03-01T00:00:00.000Z";
@@ -24,22 +25,7 @@ function seed(): void {
   const database = openDatabase(databaseFile());
   try {
     migrate(database);
-    insertDisk(
-      database.db,
-      {
-        id: "d1",
-        label: "Photos disk",
-        usbVendor: "0781",
-        usbProduct: "5583",
-        usbSerial: "S1",
-        usbPort: "2-1",
-        usbModel: null,
-        sizeBytes: null,
-        poolName: "notlost-photos",
-        poolGuid: "g1",
-      },
-      SET_AT,
-    );
+    seedDisk(database.db, { id: "d1", label: "Photos disk", serial: "S1", poolName: "notlost-photos", guid: "g1", poolId: "p1" });
     insertSyncJob(database.db, {
       share: { id: "s1", address: "//nas/photos", username: "me", encryptedPassword: "blob", createdAt: SET_AT, updatedAt: SET_AT },
       job: {
@@ -47,7 +33,7 @@ function seed(): void {
         name: "Photos",
         shareId: "s1",
         sourceSubpath: "",
-        diskId: "d1",
+        poolId: "p1",
         destinationPath: "photos",
         excludes: [],
         schedule: { kind: "weekly", weekdays: [1, 3], time: "02:00" },
@@ -60,7 +46,8 @@ function seed(): void {
       id: "r1",
       jobId: "j1",
       jobName: "Photos",
-      diskId: "d1",
+      poolId: "p1",
+      poolName: "notlost-photos",
       diskLabel: "Photos disk",
       trigger: "manual",
       status: "running",
@@ -92,6 +79,17 @@ describe("status", () => {
     expect(text).toContain("Photos on Photos disk: running (copying, 42%), manual, started 2026-03-10 12:01");
     // Tuesday 10 March: the next Wednesday, then each Monday and Wednesday; one job has one next run.
     expect(text).toContain("Next 5 scheduled runs\n  2026-03-11 02:00  Photos -> Photos disk");
+  });
+
+  it("shows a Disk's Pool's problem when the Disk has none of its own", () => {
+    seed();
+    const database = openDatabase(databaseFile());
+    try {
+      setPoolProblem(database.db, "p1", { code: "locked", message: "The pool is locked.", at: SET_AT });
+    } finally {
+      database.sqlite.close();
+    }
+    expect(status()).toContain("Photos disk: pool notlost-photos, sleeps when idle, problem: The pool is locked.");
   });
 
   it("says so when there is no database, without creating one", () => {

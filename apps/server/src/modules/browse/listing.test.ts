@@ -143,8 +143,6 @@ describe("placing datasets", () => {
     expect(isBrowsable(dataset("tank/off", "/tank/off", false))).toBe(false);
     expect(isBrowsable(dataset("tank/legacy", "legacy"))).toBe(false);
     expect(isBrowsable({ ...dataset("tank/never", "/tank/never"), canMount: "off" })).toBe(false);
-    expect(isBrowsable({ name: "tank/vol", type: "volume", mounted: false, mountpoint: null, canMount: null, encrypted: false })).toBe(
-      false,
-    );
+    expect(isBrowsable({ name: "tank/vol", type: "zvol", mounted: false, mountpoint: null, canMount: null, encrypted: false })).toBe(false);
   });
 });

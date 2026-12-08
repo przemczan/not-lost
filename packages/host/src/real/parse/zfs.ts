@@ -6,8 +6,10 @@ export const DATASET_TYPES = "filesystem,volume";
 export const DATASET_COLUMNS = "name,type,mounted,mountpoint,canmount,encryption";
 export const SNAPSHOT_COLUMNS = "name,creation,used,referenced,userrefs,notlost:label";
 
+/** ZFS's `volume` is a Zvol (platform 0015). */
 function parseDatasetType(text: string): DatasetType {
-  if (text === "filesystem" || text === "volume") return text;
+  if (text === "filesystem") return text;
+  if (text === "volume") return "zvol";
   throw new Error(`Unknown dataset type: ${text}`);
 }
 
@@ -20,14 +22,14 @@ function parseCanMount(text: string): CanMount {
 export function parseDatasets(output: string): Dataset[] {
   return tabRows(output, 6).map(([name, type, mounted, mountpoint, canMount, encryption]) => {
     const datasetType = parseDatasetType(required(type));
-    const volume = datasetType === "volume";
+    const zvol = datasetType === "zvol";
     return {
       name: required(name),
       type: datasetType,
-      // A volume is never mounted and has no mountpoint or canmount: its columns are `-`.
-      mounted: !volume && mounted === "yes",
-      mountpoint: volume || mountpoint === "none" || mountpoint === "legacy" || mountpoint === "-" ? null : required(mountpoint),
-      canMount: volume ? null : parseCanMount(required(canMount)),
+      // A zvol is never mounted and has no mountpoint or canmount: its columns are `-`.
+      mounted: !zvol && mounted === "yes",
+      mountpoint: zvol || mountpoint === "none" || mountpoint === "legacy" || mountpoint === "-" ? null : required(mountpoint),
+      canMount: zvol ? null : parseCanMount(required(canMount)),
       encrypted: encryption !== "off" && encryption !== "-",
     };
   });

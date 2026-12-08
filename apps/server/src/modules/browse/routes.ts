@@ -1,6 +1,6 @@
 import {
   browseTargetQuerySchema,
-  diskIdParamsSchema,
+  poolIdParamsSchema,
   downloadFileRoute,
   endBrowseSessionRoute,
   errorBodySchema,
@@ -53,11 +53,11 @@ export function registerBrowseRoutes(app: FastifyInstance, browse: BrowseService
   typed.route({
     method: listFilesRoute.method,
     url: listFilesRoute.path,
-    schema: { params: diskIdParamsSchema, querystring: listFilesRoute.query, response: { 200: listFilesRoute.response, ...errorSchemas } },
+    schema: { params: poolIdParamsSchema, querystring: listFilesRoute.query, response: { 200: listFilesRoute.response, ...errorSchemas } },
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        return await browse.listFiles(request.params.diskId, request.query);
+        return await browse.listFiles(request.params.poolId, request.query);
       } catch (error) {
         return refuse(reply, error);
       }
@@ -69,11 +69,11 @@ export function registerBrowseRoutes(app: FastifyInstance, browse: BrowseService
     url: downloadFileRoute.path,
     // Fastify would add its own HEAD for the GET; this route answers HEAD itself, without reading the file.
     exposeHeadRoute: false,
-    schema: { params: diskIdParamsSchema, querystring: browseTargetQuerySchema, response: errorSchemas },
+    schema: { params: poolIdParamsSchema, querystring: browseTargetQuerySchema, response: errorSchemas },
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        await sendDownload(browse, request, reply, request.params.diskId, request.query);
+        await sendDownload(browse, request, reply, request.params.poolId, request.query);
         return undefined;
       } catch (error) {
         return refuse(reply, error);
@@ -84,11 +84,11 @@ export function registerBrowseRoutes(app: FastifyInstance, browse: BrowseService
   typed.route({
     method: endBrowseSessionRoute.method,
     url: endBrowseSessionRoute.path,
-    schema: { params: diskIdParamsSchema, response: { 204: z.undefined(), ...errorSchemas } },
+    schema: { params: poolIdParamsSchema, response: { 204: z.undefined(), ...errorSchemas } },
     errorHandler: answerValidation,
     handler: (request, reply) => {
       try {
-        browse.endBrowsing(request.params.diskId);
+        browse.endBrowsing(request.params.poolId);
         void reply.code(204).send();
         return undefined;
       } catch (error) {

@@ -18,6 +18,7 @@ export const problemLabels: Record<DiskProblemCode, string> = {
   "helper-unavailable": "Helper not available",
   failed: "Failed",
   "may-be-spinning": "May still be spinning",
+  "unsupported-layout": "Unsupported layout",
 };
 
 export const wakeStepLabels: Record<WakeStep, string> = {
@@ -73,6 +74,7 @@ const problemTones: Record<DiskProblemCode, BadgeTone> = {
   "helper-unavailable": "danger",
   failed: "danger",
   "may-be-spinning": "warning",
+  "unsupported-layout": "danger",
 };
 
 const powerTones: Record<PowerState, BadgeTone> = {

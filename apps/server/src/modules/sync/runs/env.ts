@@ -1,6 +1,5 @@
-import type { DiskDetail } from "@notlost/contracts";
 import type { FastifyBaseLogger } from "fastify";
-import type { DiskDevices, DiskLeases } from "../../disks/index.ts";
+import type { DiskDevices, PoolLeases } from "../../disks/index.ts";
 
 export type TimerHandle = ReturnType<typeof setTimeout>;
 
@@ -24,10 +23,9 @@ export const systemTimers: Timers = {
   },
 };
 
-/** What runs need of the disk devices service. */
-export interface RunDisks extends Pick<DiskDevices, "ready" | "ensureAwake"> {
-  readonly leases: Pick<DiskLeases, "acquireRun" | "release">;
-  get(diskId: string): Pick<DiskDetail, "poolName" | "poolGuid"> | null;
+/** What runs need of the disk devices service: they wake and lease a Pool (sync 0008). */
+export interface RunDisks extends Pick<DiskDevices, "ready" | "ensurePoolAwake"> {
+  readonly leases: Pick<PoolLeases, "acquireRun" | "release">;
 }
 
 export type RunLogger = Pick<FastifyBaseLogger, "warn" | "error">;

@@ -1,23 +1,13 @@
 import type { AuditRecord } from "../audit/audit-log.ts";
 import type { CreateJobBody, Schedule, UpdateJobBody } from "@notlost/contracts";
-import {
-  eq,
-  getSyncJob,
-  IN_MEMORY,
-  insertDisk,
-  insertSyncRun,
-  migrate,
-  openDatabase,
-  smbShares,
-  syncRuns,
-  type Database,
-} from "@notlost/core";
+import { eq, getSyncJob, IN_MEMORY, insertSyncRun, migrate, openDatabase, smbShares, syncRuns, type Database } from "@notlost/core";
 import { beforeEach, describe, expect, it } from "vitest";
 import { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import { HelperError, HelperUnavailable } from "../../helper/index.ts";
 import { createFakeHelperClient } from "../disks/testing.ts";
 import { createJobService, type JobServiceDeps } from "./jobs.ts";
 import { createScheduleService } from "./schedules/index.ts";
+import { seedDisk, seedMirrorPool } from "./test-seed.ts";
 import { SyncError, type EncryptPassword, type JobService } from "./types.ts";
 
 const NOW = "2026-01-01T00:00:00.000Z";
@@ -27,25 +17,6 @@ let audit: AuditRecord[];
 let encrypted: Parameters<EncryptPassword>[0][];
 let busy: Set<string>;
 let ids: number;
-
-function addDisk(id: string, label: string): void {
-  insertDisk(
-    database.db,
-    {
-      id,
-      label,
-      usbVendor: "0781",
-      usbProduct: "5583",
-      usbSerial: id,
-      usbPort: "2-1",
-      usbModel: null,
-      sizeBytes: null,
-      poolName: id,
-      poolGuid: id,
-    },
-    NOW,
-  );
-}
 
 const encrypt: EncryptPassword = (input) => {
   encrypted.push(input);
@@ -71,7 +42,7 @@ function body(overrides: Partial<CreateJobBody> = {}): CreateJobBody {
     username: "me",
     password: "secret",
     sourceSubpath: "",
-    diskId: "d1",
+    poolId: "pool-d1",
     destinationPath: "photos",
     mirror: true,
     excludes: [],
@@ -96,8 +67,8 @@ function storedBlob(shareId: string): string | undefined {
 beforeEach(() => {
   database = openDatabase(IN_MEMORY);
   migrate(database);
-  addDisk("d1", "Disk one");
-  addDisk("d2", "Disk two");
+  seedDisk(database.db, { id: "d1", label: "Disk one" });
+  seedDisk(database.db, { id: "d2", label: "Disk two" });
   audit = [];
   encrypted = [];
   busy = new Set();
@@ -115,7 +86,10 @@ describe("create", () => {
     expect(detail).toMatchObject({
       id: "id-2",
       name: "Photos",
+      poolId: "pool-d1",
+      poolName: "d1",
       diskLabel: "Disk one",
+      diskIds: ["d1"],
       excludes: ["*.tmp"],
       passwordSet: true,
       activeRun: null,
@@ -133,7 +107,37 @@ describe("create", () => {
     expect(jobs.get(detail.id)).toEqual(detail);
     expect(jobs.list().map((job) => job.id)).toEqual([detail.id]);
     expect(jobs.list({ diskId: "d2" })).toEqual([]);
+    expect(jobs.list({ poolId: "pool-d2" })).toEqual([]);
+    expect(jobs.list({ poolId: "pool-d1" }).map((job) => job.id)).toEqual([detail.id]);
     expect(jobs.get("nope")).toBeNull();
+  });
+
+  it("lists the jobs of every Pool on a Disk with diskId, and of one Pool with poolId (sync 0008)", async () => {
+    seedDisk(database.db, {
+      id: "d3",
+      label: "Disk three",
+      pools: [
+        { id: "p3a", name: "alpha" },
+        { id: "p3b", name: "beta" },
+      ],
+    });
+    seedMirrorPool(database.db, { id: "pm", name: "mirror" }, ["d2", "d3"]);
+    const jobs = service();
+    await jobs.create(body({ name: "A", poolId: "p3a" }));
+    await jobs.create(body({ name: "B", poolId: "p3b" }));
+    await jobs.create(body({ name: "M", poolId: "pm" }));
+    await jobs.create(body({ name: "One", poolId: "pool-d1" }));
+    const names = (filter: Parameters<JobService["list"]>[0]): string[] => jobs.list(filter).map((job) => job.name);
+    expect(names({ diskId: "d3" })).toEqual(["A", "B", "M"]);
+    expect(names({ diskId: "d2" })).toEqual(["M"]);
+    expect(names({ poolId: "p3b" })).toEqual(["B"]);
+    expect(names({ poolId: "pm", diskId: "d3" })).toEqual(["M"]);
+    expect(names({ poolId: "p3a", diskId: "d2" })).toEqual([]);
+    expect(jobs.list({ poolId: "pm" })[0]).toMatchObject({
+      poolName: "mirror",
+      diskLabel: "Disk three, Disk two",
+      diskIds: ["d2", "d3"],
+    });
   });
 
   it.each<[string, Partial<CreateJobBody>, string]>([
@@ -151,7 +155,7 @@ describe("create", () => {
     ["a password over 1 KiB", { password: "x".repeat(1025) }, "password"],
     ["no password", { password: "" }, "password"],
     ["an empty name", { name: "   " }, "name"],
-    ["an unknown disk", { diskId: "nope" }, "diskId"],
+    ["an unknown pool", { poolId: "nope" }, "poolId"],
   ])("refuses %s", async (_label, overrides, field) => {
     const error = await refusal(service().create(body(overrides)));
     expect(error.code).toBe("invalid-request");
@@ -187,13 +191,29 @@ describe("create", () => {
     expect((await refusal(jobs.create(body({ name: "Same", destinationPath: "a/b/c" })))).code).toBe("destination-overlaps");
   });
 
-  it("accepts siblings, a name prefix and the same folder on another disk", async () => {
+  it("accepts siblings, a name prefix and the same folder on another pool", async () => {
     const jobs = service();
     await jobs.create(body({ destinationPath: "a/b" }));
     await jobs.create(body({ name: "Sibling", destinationPath: "a/c" }));
     await jobs.create(body({ name: "Prefix", destinationPath: "a/bc" }));
-    await jobs.create(body({ name: "Other disk", diskId: "d2", destinationPath: "a/b" }));
+    await jobs.create(body({ name: "Other disk", poolId: "pool-d2", destinationPath: "a/b" }));
     expect(jobs.list()).toHaveLength(4);
+  });
+
+  it("checks overlaps per Pool, so the same folder on another Pool of the same Disk is fine (sync 0008)", async () => {
+    seedDisk(database.db, {
+      id: "d3",
+      pools: [
+        { id: "p3a", name: "alpha" },
+        { id: "p3b", name: "beta" },
+      ],
+    });
+    const jobs = service();
+    await jobs.create(body({ name: "Alpha", poolId: "p3a", destinationPath: "photos" }));
+    expect((await jobs.create(body({ name: "Beta", poolId: "p3b", destinationPath: "photos" }))).poolId).toBe("p3b");
+    const error = await refusal(jobs.create(body({ name: "Alpha again", poolId: "p3a", destinationPath: "photos/2024" })));
+    expect(error.code).toBe("destination-overlaps");
+    expect(error.message).toContain("Alpha");
   });
 
   it("checks the name and the folder again after the helper answered, so two creates at once can't both win", async () => {
@@ -324,25 +344,25 @@ describe("update", () => {
   it("refuses another job's name and overlaps after the disk or destination changes", async () => {
     const jobs = service();
     const first = await created(jobs, { destinationPath: "a" });
-    const second = await created(jobs, { name: "Second", diskId: "d2", destinationPath: "a" });
+    const second = await created(jobs, { name: "Second", poolId: "pool-d2", destinationPath: "a" });
     expect((await refusal(jobs.update(second, { name: "photos" }))).code).toBe("name-in-use");
-    expect((await refusal(jobs.update(second, { diskId: "d1" }))).code).toBe("destination-overlaps");
-    expect((await refusal(jobs.update(first, { diskId: "nope" }))).fields).toHaveProperty("diskId");
-    expect(jobs.get(second)?.diskId).toBe("d2");
+    expect((await refusal(jobs.update(second, { poolId: "pool-d1" }))).code).toBe("destination-overlaps");
+    expect((await refusal(jobs.update(first, { poolId: "nope" }))).fields).toHaveProperty("poolId");
+    expect(jobs.get(second)?.poolId).toBe("pool-d2");
   });
 
-  it("checks the overlap again on the disk the job is on after the helper answered", async () => {
+  it("checks the overlap again on the pool the job is on after the helper answered", async () => {
     const jobs = service();
     const moved = await created(jobs, { destinationPath: "x" });
-    await created(jobs, { name: "Second", diskId: "d2", destinationPath: "photos" });
-    // The folder change waits for the helper; the disk change writes meanwhile.
-    const [folder, disk] = await Promise.allSettled([
+    await created(jobs, { name: "Second", poolId: "pool-d2", destinationPath: "photos" });
+    // The folder change waits for the helper; the pool change writes meanwhile.
+    const [folder, pool] = await Promise.allSettled([
       jobs.update(moved, { destinationPath: "photos", password: "new" }),
-      jobs.update(moved, { diskId: "d2" }),
+      jobs.update(moved, { poolId: "pool-d2" }),
     ]);
-    expect(disk.status).toBe("fulfilled");
+    expect(pool.status).toBe("fulfilled");
     expect(folder.status === "rejected" && folder.reason instanceof SyncError && folder.reason.code).toBe("destination-overlaps");
-    expect(jobs.get(moved)).toMatchObject({ diskId: "d2", destinationPath: "x" });
+    expect(jobs.get(moved)).toMatchObject({ poolId: "pool-d2", diskIds: ["d2"], destinationPath: "x" });
   });
 
   it("maps a helper failure and changes nothing", async () => {
@@ -377,7 +397,8 @@ describe("delete", () => {
       id: "r1",
       jobId: id,
       jobName: "Photos",
-      diskId: "d1",
+      poolId: "pool-d1",
+      poolName: "d1",
       diskLabel: "Disk one",
       trigger: "manual",
       status: "queued",
@@ -395,7 +416,8 @@ describe("delete", () => {
       id: "r1",
       jobId: id,
       jobName: "Photos",
-      diskId: "d1",
+      poolId: "pool-d1",
+      poolName: "d1",
       diskLabel: "Disk one",
       trigger: "manual",
       status: "succeeded",
@@ -410,7 +432,12 @@ describe("delete", () => {
     const run = database.db.select().from(syncRuns).where(eq(syncRuns.id, "r1")).get();
     expect(run).toMatchObject({ jobId: null, jobName: "Photos" });
     expect(audit).toHaveLength(1);
-    expect(audit[0]).toMatchObject({ action: "sync-job-delete", disk: { id: "d1", name: "Disk one" }, result: "succeeded" });
+    expect(audit[0]).toMatchObject({
+      action: "sync-job-delete",
+      pool: { id: "pool-d1", name: "d1" },
+      disk: { id: "d1", name: "Disk one" },
+      result: "succeeded",
+    });
     expect(audit[0]?.detail).toBe('Deleted job "Photos" (//nas/photos to photos).');
     expect(audit[0]?.detail).not.toContain("secret");
   });

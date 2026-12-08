@@ -3,7 +3,7 @@ import { Alert, Button } from "@notlost/design-system";
 import { Link } from "react-router";
 import { formatTime } from "../ui/index.ts";
 import { isCausedByDisk } from "./run-cause.ts";
-import { diskPath } from "./run-cells.tsx";
+import { diskPath, firstDiskId } from "./run-cells.tsx";
 import { runErrorLabels, runSkipReasonLabels, runWarningText } from "./sync-labels.ts";
 
 function FailedAlert({ run }: { readonly run: RunDetail }) {
@@ -20,7 +20,7 @@ function FailedAlert({ run }: { readonly run: RunDetail }) {
       <span className="block">{runErrorLabels[error.code]}</span>
       {error.message !== "" && <span className="block font-mono">{error.message}</span>}
       {isCausedByDisk(run) && (
-        <Link to={diskPath(run.diskId)} className="hover:underline">
+        <Link to={diskPath(firstDiskId(run))} className="hover:underline">
           Open {run.diskLabel}
         </Link>
       )}

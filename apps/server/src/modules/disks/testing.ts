@@ -59,14 +59,14 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
       if (blockDevice === undefined) throw new HelperError("NotFound", `USB device ${busId} has no block device.`);
       return smart.read(blockDevice);
     },
-    "zpool.listImportable": async () => ({ pools: await fileSystem.listImportablePools() }),
-    "zpool.listImported": async () => ({ pools: await fileSystem.listImportedPools() }),
-    "zpool.import": async (args) => fileSystem.importPool(text(args, "guid")).then(() => ({})),
-    "zpool.importForce": async (args) => fileSystem.importPool(text(args, "guid"), { force: true }).then(() => ({})),
-    "zpool.export": async (args) => fileSystem.exportPool(text(args, "pool")).then(() => ({})),
-    "zfs.listDatasets": async (args) => ({ datasets: await fileSystem.listDatasets(text(args, "pool")) }),
-    "zfs.mount": async (args) => fileSystem.mountDataset(text(args, "dataset")).then(() => ({})),
-    "zfs.unmount": async (args) => fileSystem.unmountDataset(text(args, "dataset")).then(() => ({})),
+    "pool.listImportable": async () => ({ pools: await fileSystem.listImportablePools() }),
+    "pool.listImported": async () => ({ pools: await fileSystem.listImportedPools() }),
+    "pool.import": async (args) => fileSystem.importPool(text(args, "guid")).then(() => ({})),
+    "pool.importForce": async (args) => fileSystem.importPool(text(args, "guid"), { force: true }).then(() => ({})),
+    "pool.export": async (args) => fileSystem.exportPool(text(args, "pool")).then(() => ({})),
+    "dataset.list": async (args) => ({ datasets: await fileSystem.listDatasets(text(args, "pool")) }),
+    "dataset.mount": async (args) => fileSystem.mountDataset(text(args, "dataset")).then(() => ({})),
+    "dataset.unmount": async (args) => fileSystem.unmountDataset(text(args, "dataset")).then(() => ({})),
     "zfs.listSnapshots": async (args) => ({ snapshots: await zfs.listSnapshots(text(args, "pool")) }),
     "zfs.listHolds": async (args) => ({ holds: await zfs.listHolds(text(args, "dataset"), text(args, "name")) }),
     "zfs.snapshot": async (args) => {

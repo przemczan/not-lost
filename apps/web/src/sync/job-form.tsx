@@ -2,7 +2,7 @@ import { MONTHLY_LAST_DAY, type IsoWeekday, type JobDetail, type JobField } from
 import { Alert, Button, Card, Input, PasswordInput, SegmentedControl, Select, Switch, Tag, Textarea } from "@notlost/design-system";
 import { useId, useState } from "react";
 import { useNavigate } from "react-router";
-import { useDisksQuery } from "../disks/index.ts";
+import { diskPoolId, useDisksQuery } from "../disks/index.ts";
 import { hostTimeZone } from "../ui/index.ts";
 import { jobPath } from "./job-actions.tsx";
 import {
@@ -21,9 +21,13 @@ import { useCreateJob, useUpdateJob } from "./sync-queries.ts";
 export const MIRROR_DESCRIPTION =
   "Deletes files on the disk that are gone from the share. As a guard, a run never deletes when the share couldn't be mounted or is empty: it fails instead.";
 
-function DiskSelect({ value, error, onChange }: { value: string; error: string | undefined; onChange: (diskId: string) => void }) {
+/** Lists each Disk by its label; the value is the Disk's Pool's id, where the job copies to. */
+function DiskSelect({ value, error, onChange }: { value: string; error: string | undefined; onChange: (poolId: string) => void }) {
   const disks = useDisksQuery();
-  const options = (disks.data?.disks ?? []).map((disk) => ({ value: disk.id, label: disk.label }));
+  const options = (disks.data?.disks ?? []).flatMap((disk) => {
+    const poolId = diskPoolId(disk);
+    return poolId === null ? [] : [{ value: poolId, label: disk.label }];
+  });
   return (
     <Select
       label="Disk"
@@ -153,8 +157,17 @@ export function JobForm({ job, initialDiskId }: JobFormProps) {
   const create = useCreateJob();
   const update = useUpdateJob(job?.id ?? "");
   const save = job === undefined ? create : update;
-  const [values, setValues] = useState<JobFormValues>(() => (job === undefined ? emptyJobForm(initialDiskId) : jobFormOf(job)));
+  const [values, setValues] = useState<JobFormValues>(() => (job === undefined ? emptyJobForm() : jobFormOf(job)));
   const [errors, setErrors] = useState<JobFieldErrors>({});
+  // The disk chosen first is chosen by its Pool, once the disks are known.
+  const disks = useDisksQuery();
+  const [pendingDiskId, setPendingDiskId] = useState(job === undefined ? initialDiskId : undefined);
+  if (pendingDiskId !== undefined && disks.data !== undefined) {
+    setPendingDiskId(undefined);
+    const disk = disks.data.disks.find((item) => item.id === pendingDiskId);
+    const poolId = disk === undefined ? null : diskPoolId(disk);
+    if (poolId !== null) setValues((current) => (current.poolId === "" ? { ...current, poolId } : current));
+  }
 
   const set =
     <Field extends keyof JobFormValues>(field: Field) =>
@@ -244,7 +257,7 @@ export function JobForm({ job, initialDiskId }: JobFormProps) {
       </Card>
       <Card title="Destination" subtitle="Where on the disk the copy goes.">
         <div className={fieldPairClasses}>
-          <DiskSelect value={values.diskId} error={errors.diskId} onChange={set("diskId")} />
+          <DiskSelect value={values.poolId} error={errors.poolId} onChange={set("poolId")} />
           <Input
             label="Folder"
             required

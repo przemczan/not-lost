@@ -97,10 +97,10 @@ export type FileListingPage = z.infer<typeof fileListingPageSchema>;
 /**
  * The `code` of a browse request's error answer:
  * - 400 `invalid-path`: the path isn't a relative path, or has `..`, `.` or NUL; `invalid-request`: another parameter.
- * - 404 `not-found`: no such disk, file or folder; `dataset-not-found`: the pool has no dataset of that name;
+ * - 404 `not-found`: no such pool, file or folder; `dataset-not-found`: the pool has no dataset of that name;
  *   `snapshot-not-found`: neither the scope's dataset nor any dataset below it has a snapshot of that name.
  * - 409 `asleep`, `waking`, `locked`: browsing never wakes a disk and v1 doesn't unlock one (browse 0002, 0005);
- *   `not-browsable`: the dataset is a volume, unmounted or `canmount=off` (browse 0006);
+ *   `not-browsable`: the dataset is a zvol, unmounted or `canmount=off` (browse 0006);
  *   `not-a-directory`; `not-downloadable`, with the reason in the message; `session-ended`: the browse session
  *   ended while the request ran.
  * - 502 `host-error`: the host refused, such as a disabled `snapdir`; the message is the host's own.
@@ -126,38 +126,38 @@ export const browseErrorCodes = [
 export const browseErrorCodeSchema = z.enum(browseErrorCodes);
 export type BrowseErrorCode = z.infer<typeof browseErrorCodeSchema>;
 
-/** `GET /api/disks/:diskId/files?dataset=&snapshot=&path=&page=`: one page of a folder. */
+/** `GET /api/pools/:poolId/files?dataset=&snapshot=&path=&page=`: one page of a folder. */
 export const listFilesRoute = {
   method: "GET",
-  path: "/api/disks/:diskId/files",
+  path: "/api/pools/:poolId/files",
   query: listFilesQuerySchema,
   response: fileListingPageSchema,
 } as const;
 
 /**
- * `GET|HEAD /api/disks/:diskId/files/download?dataset=&snapshot=&path=`: the file's bytes as an attachment, with single
+ * `GET|HEAD /api/pools/:poolId/files/download?dataset=&snapshot=&path=`: the file's bytes as an attachment, with single
  * byte ranges (browse 0003). Errors are JSON.
  */
 export const downloadFileRoute = {
   method: ["GET", "HEAD"],
-  path: "/api/disks/:diskId/files/download",
+  path: "/api/pools/:poolId/files/download",
   query: browseTargetQuerySchema,
 } as const;
 
-/** `DELETE /api/disks/:diskId/browse-session`: 204, also when no session is open; 404 for an unknown disk. */
+/** `DELETE /api/pools/:poolId/browse-session`: 204, also when no session is open; 404 for an unknown pool. */
 export const endBrowseSessionRoute = {
   method: "DELETE",
-  path: "/api/disks/:diskId/browse-session",
+  path: "/api/pools/:poolId/browse-session",
 } as const;
 
 /** The URL a Download link points at. */
 export function downloadFileUrl(
-  diskId: string,
+  poolId: string,
   target: { readonly dataset?: string | undefined; readonly snapshot?: string | undefined; readonly path: string },
 ): string {
   const query = new URLSearchParams();
   if (target.dataset !== undefined) query.set("dataset", target.dataset);
   if (target.snapshot !== undefined) query.set("snapshot", target.snapshot);
   query.set("path", target.path);
-  return `/api/disks/${encodeURIComponent(diskId)}/files/download?${query.toString()}`;
+  return `/api/pools/${encodeURIComponent(poolId)}/files/download?${query.toString()}`;
 }

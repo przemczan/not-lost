@@ -53,11 +53,15 @@ describe("adding a disk", () => {
       usbPort: device.busId,
       usbModel: "Fake Disk",
       sizeBytes: 1_000_000_000_000,
-      poolName: "tank",
-      poolGuid: "4242",
       sleepWhenIdle: true,
       spinDownOnSleep: true,
     });
+    // One Single Pool, with its member on the Disk read from the host (devices 0006).
+    const [pool] = h.disks.get(diskId)?.pools ?? [];
+    expect(pool).toMatchObject({ name: "tank", guid: "4242", layout: "single", state: "not-imported" });
+    expect(h.members(pool?.id ?? "")).toEqual([
+      { poolId: pool?.id, diskId, vdevGuid: expect.any(String), partitionUuid: null, wholeDisk: true, missingSince: null },
+    ]);
     expect(await h.usb.status(device.busId)).toBe("unbound");
     expect(changed).toContain(diskId);
     expect(h.disks.state(diskId).power).toBe("asleep");
@@ -137,13 +141,24 @@ describe("adding a disk", () => {
 
   it("unbinds the disk again when the helper fails after it bound it", async () => {
     const device = plug();
-    h.client.failNext("zpool.listImportable", new Error("boom"));
+    h.client.failNext("pool.listImportable", new Error("boom"));
     const { additionId } = await startAndFollow(device.busId);
 
     await tick(0);
 
     expect(h.disks.getAddition(additionId)).toMatchObject({ status: "refused", refusal: { code: "failed", message: "boom" } });
     expect(await h.usb.status(device.busId)).toBe("unbound");
+  });
+
+  it("refuses a pool of another layout and saves nothing", async () => {
+    const device = plug({ hostLayout: "other" });
+    const { additionId } = await startAndFollow(device.busId);
+
+    await tick(0);
+
+    expect(h.disks.getAddition(additionId)).toMatchObject({ status: "refused", refusal: { code: "failed" } });
+    expect(h.disks.list()).toEqual([]);
+    expect(h.disks.listPools()).toEqual([]);
   });
 });
 

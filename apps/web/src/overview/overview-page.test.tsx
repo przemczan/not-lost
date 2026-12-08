@@ -156,12 +156,15 @@ describe("Overview", () => {
   it("keeps a failed schedule in its own card, with Try again", async () => {
     let failing = true;
     api({
-      upcoming: [{ jobId: "j1", jobName: "Photos", diskId: "d1", at: inAnHour() }],
+      upcoming: [{ jobId: "j1", jobName: "Photos", poolId: "p1", diskIds: ["d1"], at: inAnHour() }],
       extra: {
         [UPCOMING]: () =>
           failing
             ? Response.json({ code: "internal", message: "The scheduler is down." }, { status: 500 })
-            : Response.json({ timeZone: TEST_TIME_ZONE, runs: [{ jobId: "j1", jobName: "Photos", diskId: "d1", at: inAnHour() }] }),
+            : Response.json({
+                timeZone: TEST_TIME_ZONE,
+                runs: [{ jobId: "j1", jobName: "Photos", poolId: "p1", diskIds: ["d1"], at: inAnHour() }],
+              }),
       },
     });
     renderApp("/");
@@ -191,7 +194,7 @@ describe("Overview", () => {
 
   it("is all quiet with the next scheduled run when nothing needs attention", async () => {
     const at = inAnHour();
-    api({ upcoming: [{ jobId: "j1", jobName: "Photos", diskId: "d1", at }] });
+    api({ upcoming: [{ jobId: "j1", jobName: "Photos", poolId: "p1", diskIds: ["d1"], at }] });
     renderApp("/");
 
     expect(await screen.findByText("All quiet")).toBeTruthy();
@@ -358,8 +361,8 @@ describe("Overview", () => {
     const neverRead = makeDisk({ id: "d2", label: "Backup B" });
     const { calls } = api({
       disks: [disk, neverRead],
-      active: [makeRun({ diskId: "d2", diskLabel: "Backup B" })],
-      upcoming: [{ jobId: "j1", jobName: "Photos", diskId: "d1", at: inAnHour() }],
+      active: [makeRun({ poolId: "p2", diskIds: ["d2"], diskLabel: "Backup B" })],
+      upcoming: [{ jobId: "j1", jobName: "Photos", poolId: "p1", diskIds: ["d1"], at: inAnHour() }],
     });
     renderApp("/");
 
@@ -409,8 +412,8 @@ describe("Overview", () => {
     api({
       timeZone: "Asia/Tokyo",
       upcoming: [
-        { jobId: "j9", jobName: "Old", diskId: "d1", at: "2000-01-01T00:00:00.000Z" },
-        { jobId: "j1", jobName: "Photos", diskId: "d1", at },
+        { jobId: "j9", jobName: "Old", poolId: "p1", diskIds: ["d1"], at: "2000-01-01T00:00:00.000Z" },
+        { jobId: "j1", jobName: "Photos", poolId: "p1", diskIds: ["d1"], at },
       ],
       notices: [failedRun()],
     });

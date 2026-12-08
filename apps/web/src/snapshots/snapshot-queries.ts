@@ -24,13 +24,13 @@ import { fetchJson, sendJsonFor } from "../fetch-json.ts";
 // Keys and URLs
 // ---------------------------------------------------------------------------------------------------------------
 
-export const snapshotsQueryKey = (diskId: string, dataset: string | null) => ["snapshots", diskId, dataset] as const;
-export const datasetsQueryKey = (diskId: string) => ["datasets", diskId] as const;
-export const retentionQueryKey = (diskId: string) => ["retention", diskId] as const;
-export const retentionPreviewQueryKey = (diskId: string, body: PreviewRetentionBody | null) => ["retention-preview", diskId, body] as const;
+export const snapshotsQueryKey = (poolId: string, dataset: string | null) => ["snapshots", poolId, dataset] as const;
+export const datasetsQueryKey = (poolId: string) => ["datasets", poolId] as const;
+export const retentionQueryKey = (poolId: string) => ["retention", poolId] as const;
+export const retentionPreviewQueryKey = (poolId: string, body: PreviewRetentionBody | null) => ["retention-preview", poolId, body] as const;
 
-/** A route path with the disk's id in place of `:diskId`. */
-const pathOf = (route: { readonly path: string }, diskId: string) => route.path.replace(":diskId", encodeURIComponent(diskId));
+/** A route path with the Pool's id in place of `:poolId`. */
+const pathOf = (route: { readonly path: string }, poolId: string) => route.path.replace(":poolId", encodeURIComponent(poolId));
 
 /** Protect and Unprotect: the writes that answer a result per snapshot from the snapshots page itself. */
 export type SnapshotAction = "protect" | "unprotect";
@@ -45,29 +45,33 @@ const actionRoutes = { protect: protectSnapshotsRoute, unprotect: unprotectSnaps
  * The snapshots of a scope, newest first: the whole disk when `dataset` is null, else that dataset's own. Only asked
  * while the disk is awake: opening the page never wakes it.
  */
-export function useSnapshots(diskId: string, dataset: string | null, enabled: boolean) {
+export function useSnapshots(poolId: string, dataset: string | null, enabled: boolean) {
   const query = dataset === null ? "" : `?${new URLSearchParams({ dataset }).toString()}`;
   return useQuery({
-    queryKey: snapshotsQueryKey(diskId, dataset),
-    queryFn: () => fetchJson(listSnapshotsRoute.response, `${pathOf(listSnapshotsRoute, diskId)}${query}`),
+    queryKey: snapshotsQueryKey(poolId, dataset),
+    queryFn: () => fetchJson(listSnapshotsRoute.response, `${pathOf(listSnapshotsRoute, poolId)}${query}`),
     enabled,
   });
 }
 
 /** The pool's datasets, parents before children, for the scope pickers. Only asked while the disk is awake. */
-export function useDatasets(diskId: string, enabled: boolean) {
+export function useDatasets(poolId: string, enabled: boolean) {
   return useQuery({
-    queryKey: datasetsQueryKey(diskId),
-    queryFn: () => fetchJson(listDatasetsRoute.response, pathOf(listDatasetsRoute, diskId)),
+    queryKey: datasetsQueryKey(poolId),
+    queryFn: () => fetchJson(listDatasetsRoute.response, pathOf(listDatasetsRoute, poolId)),
     enabled,
   });
 }
 
-/** The disk's policy and the datasets' own: stored by NotLost, so it loads while the disk is asleep too. */
-export function useRetention(diskId: string) {
+/**
+ * The Pool's policy and the datasets' own: stored by NotLost, so it loads while the disk is asleep too. Not asked
+ * for a Disk without a Pool (null).
+ */
+export function useRetention(poolId: string | null) {
   return useQuery({
-    queryKey: retentionQueryKey(diskId),
-    queryFn: () => fetchJson(getRetentionRoute.response, pathOf(getRetentionRoute, diskId)),
+    queryKey: retentionQueryKey(poolId ?? ""),
+    queryFn: () => fetchJson(getRetentionRoute.response, pathOf(getRetentionRoute, poolId ?? "")),
+    enabled: poolId !== null,
   });
 }
 
@@ -76,10 +80,10 @@ export function useRetention(diskId: string) {
  * being the parent's; a POST that changes nothing, so it is read as a query. Not asked while `body` is null. No
  * previous answer stands in while a new one loads: the dialog confirms a removal by this list and its count.
  */
-export function useRetentionPreview(diskId: string, body: PreviewRetentionBody | null) {
+export function useRetentionPreview(poolId: string, body: PreviewRetentionBody | null) {
   return useQuery({
-    queryKey: retentionPreviewQueryKey(diskId, body),
-    queryFn: () => sendJsonFor(previewRetentionRoute.response, "POST", pathOf(previewRetentionRoute, diskId), body),
+    queryKey: retentionPreviewQueryKey(poolId, body),
+    queryFn: () => sendJsonFor(previewRetentionRoute.response, "POST", pathOf(previewRetentionRoute, poolId), body),
     enabled: body !== null,
   });
 }
@@ -88,35 +92,35 @@ export function useRetentionPreview(diskId: string, body: PreviewRetentionBody |
 // Writes
 // ---------------------------------------------------------------------------------------------------------------
 
-function invalidateSnapshots(queryClient: QueryClient, diskId: string): Promise<void> {
+function invalidateSnapshots(queryClient: QueryClient, poolId: string): Promise<void> {
   return Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["snapshots", diskId] }),
-    queryClient.invalidateQueries({ queryKey: datasetsQueryKey(diskId) }),
-    queryClient.invalidateQueries({ queryKey: ["retention-preview", diskId] }),
+    queryClient.invalidateQueries({ queryKey: ["snapshots", poolId] }),
+    queryClient.invalidateQueries({ queryKey: datasetsQueryKey(poolId) }),
+    queryClient.invalidateQueries({ queryKey: ["retention-preview", poolId] }),
   ]).then(() => undefined);
 }
 
-export function useTakeSnapshot(diskId: string) {
+export function useTakeSnapshot(poolId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: CreateSnapshotBody) => sendJsonFor(createSnapshotRoute.response, "POST", pathOf(createSnapshotRoute, diskId), body),
-    onSuccess: () => invalidateSnapshots(queryClient, diskId),
+    mutationFn: (body: CreateSnapshotBody) => sendJsonFor(createSnapshotRoute.response, "POST", pathOf(createSnapshotRoute, poolId), body),
+    onSuccess: () => invalidateSnapshots(queryClient, poolId),
   });
 }
 
 /** The dry run of a removal in a scope; it changes nothing, so it needs no `confirmOther`. */
-export function usePreviewRemoval(diskId: string) {
+export function usePreviewRemoval(poolId: string) {
   return useMutation({
     mutationFn: (body: SnapshotNamesBody) =>
-      sendJsonFor(previewSnapshotRemovalRoute.response, "POST", pathOf(previewSnapshotRemovalRoute, diskId), body),
+      sendJsonFor(previewSnapshotRemovalRoute.response, "POST", pathOf(previewSnapshotRemovalRoute, poolId), body),
   });
 }
 
-export function useRemoveSnapshots(diskId: string) {
+export function useRemoveSnapshots(poolId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: SnapshotNamesBody) => sendJsonFor(removeSnapshotsRoute.response, "POST", pathOf(removeSnapshotsRoute, diskId), body),
-    onSettled: () => invalidateSnapshots(queryClient, diskId),
+    mutationFn: (body: SnapshotNamesBody) => sendJsonFor(removeSnapshotsRoute.response, "POST", pathOf(removeSnapshotsRoute, poolId), body),
+    onSettled: () => invalidateSnapshots(queryClient, poolId),
   });
 }
 
@@ -124,41 +128,41 @@ export interface SnapshotActionInput extends SnapshotNamesBody {
   action: SnapshotAction;
 }
 
-export function useSnapshotAction(diskId: string) {
+export function useSnapshotAction(poolId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ action, ...body }: SnapshotActionInput) => {
       const route = actionRoutes[action];
-      return sendJsonFor(route.response, "POST", pathOf(route, diskId), body satisfies SnapshotNamesBody);
+      return sendJsonFor(route.response, "POST", pathOf(route, poolId), body satisfies SnapshotNamesBody);
     },
-    onSettled: () => invalidateSnapshots(queryClient, diskId),
+    onSettled: () => invalidateSnapshots(queryClient, poolId),
   });
 }
 
 /** A saved policy changes where each dataset's retention comes from and what the next prune removes. */
-function afterRetentionSaved(queryClient: QueryClient, diskId: string, settings: RetentionSettings): Promise<void> {
-  queryClient.setQueryData<RetentionSettings>(retentionQueryKey(diskId), settings);
+function afterRetentionSaved(queryClient: QueryClient, poolId: string, settings: RetentionSettings): Promise<void> {
+  queryClient.setQueryData<RetentionSettings>(retentionQueryKey(poolId), settings);
   return Promise.all([
-    queryClient.invalidateQueries({ queryKey: datasetsQueryKey(diskId) }),
-    queryClient.invalidateQueries({ queryKey: ["retention-preview", diskId] }),
+    queryClient.invalidateQueries({ queryKey: datasetsQueryKey(poolId) }),
+    queryClient.invalidateQueries({ queryKey: ["retention-preview", poolId] }),
   ]).then(() => undefined);
 }
 
 /** The disk's policy: the root dataset's, and that of every dataset without one of its own above it. */
-export function useSaveRetention(diskId: string) {
+export function useSaveRetention(poolId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: SaveRetentionBody) => sendJsonFor(saveRetentionRoute.response, "PUT", pathOf(saveRetentionRoute, diskId), body),
-    onSuccess: (settings) => afterRetentionSaved(queryClient, diskId, settings),
+    mutationFn: (body: SaveRetentionBody) => sendJsonFor(saveRetentionRoute.response, "PUT", pathOf(saveRetentionRoute, poolId), body),
+    onSuccess: (settings) => afterRetentionSaved(queryClient, poolId, settings),
   });
 }
 
 /** A dataset's own policy, or `policy: null` to use its parent's again. */
-export function useSaveDatasetRetention(diskId: string) {
+export function useSaveDatasetRetention(poolId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: SaveDatasetRetentionBody) =>
-      sendJsonFor(saveDatasetRetentionRoute.response, "PUT", pathOf(saveDatasetRetentionRoute, diskId), body),
-    onSuccess: (settings) => afterRetentionSaved(queryClient, diskId, settings),
+      sendJsonFor(saveDatasetRetentionRoute.response, "PUT", pathOf(saveDatasetRetentionRoute, poolId), body),
+    onSuccess: (settings) => afterRetentionSaved(queryClient, poolId, settings),
   });
 }

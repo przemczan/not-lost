@@ -10,7 +10,7 @@ export const streamKindSchema = z.enum(["full-state", "progress"]);
 
 export type StreamKind = z.infer<typeof streamKindSchema>;
 
-/** The longest a wake waits for the pool (devices 0002). */
+/** The longest a wake waits for the pool (devices 0002, 0007). */
 export const WAKE_LIMIT_MS = 90_000;
 
 export const diskLabelSchema = z.string().trim().min(1).max(60);
@@ -50,12 +50,18 @@ export const diskProblemCodes = [
   "helper-unavailable",
   "failed",
   "may-be-spinning",
+  "unsupported-layout",
 ] as const;
 
 export const diskProblemCodeSchema = z.enum(diskProblemCodes);
 
 export type DiskProblemCode = z.infer<typeof diskProblemCodeSchema>;
 
+/**
+ * A Disk's or a Pool's problem (devices 0006). A Disk keeps those about power and identity; a Pool those about the
+ * pool (`pool-in-use-elsewhere`, `export-failed`, `locked`, `unsupported-layout`); `failed` sits on whichever the
+ * failed operation acted on.
+ */
 export const diskProblemSchema = z.strictObject({
   code: diskProblemCodeSchema,
   message: z.string(),
@@ -65,7 +71,10 @@ export const diskProblemSchema = z.strictObject({
 
 export type DiskProblem = z.infer<typeof diskProblemSchema>;
 
-/** `hand` is "Woken by hand"; `restart` is what the server takes for a disk it finds awake after a restart. */
+/**
+ * A lease holds a Pool, and so keeps its Disks awake (devices 0007). `hand` is "Woken by hand"; `restart` is what the
+ * server takes for a Pool it finds imported after a restart.
+ */
 export const leaseKindSchema = z.enum(["run", "browse", "hand", "restart"]);
 
 export type LeaseKind = z.infer<typeof leaseKindSchema>;
@@ -149,17 +158,57 @@ export const diskHealthSchema = z.strictObject({
 
 export type DiskHealth = z.infer<typeof diskHealthSchema>;
 
+export const poolLayoutSchema = z.enum(["single", "mirror"]);
+
+export type PoolLayout = z.infer<typeof poolLayoutSchema>;
+
+/** One of the Pool's disks (devices 0006): the Disk and the Partition or Whole disk it uses. */
+export const poolMemberSchema = z.strictObject({
+  /** Null while the member's Disk isn't added. */
+  diskId: z.string().nullable(),
+  diskLabel: z.string().nullable(),
+  /** The Partition's GPT unique id; null for a Whole disk, and until the first wake reads it. */
+  partitionUuid: z.string().nullable(),
+  /** Null until the first wake reads it. */
+  wholeDisk: z.boolean().nullable(),
+});
+
+export type PoolMember = z.infer<typeof poolMemberSchema>;
+
+/** Whether the Pool is imported now; the live state is never stored (devices 0007). */
+export const poolStateSchema = z.enum(["not-imported", "imported"]);
+
+export type PoolState = z.infer<typeof poolStateSchema>;
+
+export const poolSummarySchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  guid: z.string(),
+  layout: poolLayoutSchema,
+  members: z.array(poolMemberSchema),
+  state: poolStateSchema,
+  /** The Pool's own problem. */
+  problem: diskProblemSchema.nullable(),
+  space: diskSpaceSchema.nullable(),
+  leases: z.array(diskLeaseSchema),
+});
+
+export type PoolSummary = z.infer<typeof poolSummarySchema>;
+
 export const diskStateSchema = z.strictObject({
   diskId: z.string(),
   power: powerStateSchema,
-  /** False for a disk that is bound but whose pool is not imported (devices 0002). */
+  /** Whether the Disk's Pool is imported; false for a disk that is bound but whose pool is not (devices 0002). */
   poolImported: z.boolean(),
   /** Set while an operation runs. */
   progress: diskProgressSchema.nullable(),
+  /** The Disk's own problem, else its Pool's (devices 0006). */
   problem: diskProblemSchema.nullable(),
+  /** The leases on its Pools: each keeps the Disk awake (devices 0007). */
   leases: z.array(diskLeaseSchema),
   /** Filled with the problem `which-disk`. */
   candidates: z.array(diskCandidateSchema),
+  /** The space of the Disk's Pool. */
   space: diskSpaceSchema.nullable(),
   /** The last SMART read, kept while the disk sleeps; null until the disk is first read. */
   health: diskHealthSchema.nullable(),
@@ -171,13 +220,17 @@ export const diskSummarySchema = z.strictObject({
   id: z.string(),
   label: z.string(),
   model: z.string().nullable(),
+  /** The name of the Disk's Pool. */
   poolName: z.string().nullable(),
   state: diskStateSchema,
+  /** The Pools with a member on the Disk. */
+  pools: z.array(poolSummarySchema),
 });
 
 export type DiskSummary = z.infer<typeof diskSummarySchema>;
 
 export const diskDetailSchema = diskSummarySchema.extend({
+  /** The GUID of the Disk's Pool. */
   poolGuid: z.string().nullable(),
   usbVendor: z.string(),
   usbProduct: z.string(),
@@ -196,6 +249,8 @@ export const diskDetailSchema = diskSummarySchema.extend({
 export type DiskDetail = z.infer<typeof diskDetailSchema>;
 
 export const diskIdParamsSchema = z.strictObject({ diskId: z.string().min(1) });
+
+export const poolIdParamsSchema = z.strictObject({ poolId: z.string().min(1) });
 
 export const diskListSchema = z.strictObject({ disks: z.array(diskSummarySchema) });
 
@@ -297,20 +352,29 @@ export const getAdditionRoute = {
   response: diskAdditionSchema,
 } as const;
 
-/** `POST /api/disks/:diskId/wake`: 202. */
+/** `POST /api/disks/:diskId/wake`: 202. Wakes each of the Disk's Pools that can be woken (devices 0007). */
 export const wakeDiskRoute = { method: "POST", path: "/api/disks/:diskId/wake" } as const;
 
 export const sleepDiskBodySchema = z.strictObject({ endBrowsing: z.boolean().optional() });
 
-/** `POST /api/disks/:diskId/sleep`: 202; 409 `run-active` or `browse-open`. */
+/** `POST /api/disks/:diskId/sleep`: 202; 409 `run-active` or `browse-open`. Exports each of its Pools first. */
 export const sleepDiskRoute = { method: "POST", path: "/api/disks/:diskId/sleep", body: sleepDiskBodySchema } as const;
+
+/** `POST /api/pools/:poolId/wake`: 202. Wakes the Pool's Disks and imports only this Pool (devices 0007). */
+export const wakePoolRoute = { method: "POST", path: "/api/pools/:poolId/wake" } as const;
+
+/**
+ * `POST /api/pools/:poolId/sleep`: 202; 409 `run-active` or `browse-open`. Exports the Pool, then sleeps each of its
+ * Disks that no other leased Pool holds (devices 0007).
+ */
+export const sleepPoolRoute = { method: "POST", path: "/api/pools/:poolId/sleep", body: sleepDiskBodySchema } as const;
 
 export const importAnywayBodySchema = z.strictObject({ confirmed: z.literal(true) });
 
-/** `POST /api/disks/:diskId/import-anyway`: 202; 409 `not-applicable`. */
+/** `POST /api/pools/:poolId/import-anyway`: 202; 409 `not-applicable`. */
 export const importAnywayRoute = {
   method: "POST",
-  path: "/api/disks/:diskId/import-anyway",
+  path: "/api/pools/:poolId/import-anyway",
   body: importAnywayBodySchema,
 } as const;
 

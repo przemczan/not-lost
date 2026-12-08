@@ -7,6 +7,9 @@ import { runPath } from "./run-now-dialog.tsx";
 
 export const diskPath = (diskId: string) => `/disks/${encodeURIComponent(diskId)}`;
 
+/** The Disk page a run or job of a Pool links to: its first Disk's. */
+export const firstDiskId = (item: { readonly diskIds: readonly string[] }): string => item.diskIds[0] ?? "";
+
 /** The run, named by when it was queued, linking to it. */
 export function RunLinkCell({ run }: { readonly run: Pick<RunSummary, "id" | "queuedAt"> }) {
   return (
@@ -40,7 +43,7 @@ export function RunJobCell({ run }: { readonly run: RunSummary }) {
   return (
     <span className="flex flex-col">
       <RunJobName run={run} />
-      <Link to={diskPath(run.diskId)} className="type-caption text-fg-3 hover:underline">
+      <Link to={diskPath(firstDiskId(run))} className="type-caption text-fg-3 hover:underline">
         {run.diskLabel}
       </Link>
     </span>

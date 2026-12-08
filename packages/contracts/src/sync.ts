@@ -198,8 +198,13 @@ export const runSummarySchema = z.strictObject({
   /** Null once the job is deleted; `jobName` keeps its name (sync 0006). */
   jobId: z.string().nullable(),
   jobName: z.string(),
-  diskId: z.string(),
+  /** The Pool it copies to (sync 0008). */
+  poolId: z.string(),
+  poolName: z.string(),
+  /** The labels of the Pool's Disks, joined; for a run, as they were when it was queued. */
   diskLabel: z.string(),
+  /** The Pool's Disks now, by id: the Disk pages it shows on. */
+  diskIds: z.array(z.string()),
   trigger: runTriggerSchema,
   dryRun: z.boolean(),
   keepAwake: z.boolean(),
@@ -276,8 +281,13 @@ export const jobSummarySchema = z.strictObject({
   address: z.string(),
   username: z.string(),
   sourceSubpath: z.string(),
-  diskId: z.string(),
+  /** The Pool it copies to (sync 0008). */
+  poolId: z.string(),
+  poolName: z.string(),
+  /** The labels of the Pool's Disks now, joined. */
   diskLabel: z.string(),
+  /** The Pool's Disks now, by id: the Disk pages it shows on. */
+  diskIds: z.array(z.string()),
   destinationPath: z.string(),
   mirror: z.boolean(),
   excludes: z.array(z.string()),
@@ -305,7 +315,7 @@ export const createJobBodySchema = z.strictObject({
   username: shareUsernameSchema,
   password: sharePasswordSchema,
   sourceSubpath: sourceSubpathSchema,
-  diskId: z.string().min(1, { message: "Choose a disk." }),
+  poolId: z.string().min(1, { message: "Choose a disk." }),
   destinationPath: destinationPathSchema,
   mirror: z.boolean(),
   excludes: excludePatternsSchema,
@@ -323,7 +333,7 @@ export const updateJobBodySchema = z.strictObject({
   username: shareUsernameSchema.optional(),
   password: z.union([z.literal(""), sharePasswordSchema]).optional(),
   sourceSubpath: sourceSubpathSchema.optional(),
-  diskId: z.string().min(1, { message: "Choose a disk." }).optional(),
+  poolId: z.string().min(1, { message: "Choose a disk." }).optional(),
   destinationPath: destinationPathSchema.optional(),
   mirror: z.boolean().optional(),
   excludes: excludePatternsSchema.optional(),
@@ -339,7 +349,7 @@ export const jobFieldSchema = z.enum([
   "username",
   "password",
   "sourceSubpath",
-  "diskId",
+  "poolId",
   "destinationPath",
   "mirror",
   "excludes",
@@ -400,9 +410,12 @@ export type SyncErrorBody = z.infer<typeof syncErrorBodySchema>;
 export const jobIdParamsSchema = z.strictObject({ jobId: z.string().min(1) });
 export const runIdParamsSchema = z.strictObject({ runId: z.string().min(1) });
 
-export const listJobsQuerySchema = z.strictObject({ diskId: z.string().min(1).optional() });
+/** One Pool, or with `diskId` every Pool on that Disk (sync 0008). */
+const poolScopeQuery = { poolId: z.string().min(1).optional(), diskId: z.string().min(1).optional() };
 
-/** `GET /api/jobs?diskId=` */
+export const listJobsQuerySchema = z.strictObject(poolScopeQuery);
+
+/** `GET /api/jobs?poolId=&diskId=` */
 export const listJobsRoute = {
   method: "GET",
   path: "/api/jobs",
@@ -450,7 +463,7 @@ export const RUNS_PAGE_SIZE = 50;
 export const listRunsQuerySchema = z.strictObject({
   filter: runFilterSchema.default("all"),
   jobId: z.string().min(1).optional(),
-  diskId: z.string().min(1).optional(),
+  ...poolScopeQuery,
   /** From 1. */
   page: z.coerce.number().int().min(1).default(1),
 });
@@ -462,7 +475,7 @@ export const runCountsSchema = z.strictObject({
   failed: z.number().int().nonnegative(),
   skipped: z.number().int().nonnegative(),
   "dry-run": z.number().int().nonnegative(),
-  /** The same number as the sidebar's notice count, within `jobId` and `diskId`. */
+  /** The same number as the sidebar's notice count, within `jobId`, `poolId` and `diskId`. */
   notices: z.number().int().nonnegative(),
 });
 export type RunCounts = z.infer<typeof runCountsSchema>;
@@ -471,12 +484,12 @@ export const runPageSchema = z.strictObject({
   runs: z.array(runSummarySchema),
   page: z.number().int().min(1),
   pageCount: z.number().int().min(1),
-  /** Per filter tag, within `jobId` and `diskId`. */
+  /** Per filter tag, within `jobId`, `poolId` and `diskId`. */
   counts: runCountsSchema,
 });
 export type RunPage = z.infer<typeof runPageSchema>;
 
-/** `GET /api/runs?filter=&jobId=&diskId=&page=`: newest queued first, 50 a page. */
+/** `GET /api/runs?filter=&jobId=&poolId=&diskId=&page=`: newest queued first, 50 a page. */
 export const listRunsRoute = { method: "GET", path: "/api/runs", query: listRunsQuerySchema, response: runPageSchema } as const;
 
 /** `GET /api/runs/:runId`; 404. */
@@ -527,7 +540,9 @@ export type MarkRunsSeenBody = z.infer<typeof markRunsSeenBodySchema>;
 /** `POST /api/runs/seen`: 204. "Mark all seen" sends `{ all: true }`. */
 export const markRunsSeenRoute = { method: "POST", path: "/api/runs/seen", body: markRunsSeenBodySchema } as const;
 
+/** The queues of a Disk's Pools together (devices 0007). */
 export const diskQueueSchema = z.strictObject({
+  /** The first running run of its Pools. */
   running: runSummarySchema.nullable(),
   /** In the order they run. */
   queued: z.array(runSummarySchema),
@@ -541,7 +556,9 @@ export const diskQueueRoute = { method: "GET", path: "/api/disks/:diskId/queue",
 export const upcomingRunSchema = z.strictObject({
   jobId: z.string(),
   jobName: z.string(),
-  diskId: z.string(),
+  poolId: z.string(),
+  /** The Pool's Disks, by id. */
+  diskIds: z.array(z.string()),
   /** ISO UTC. */
   at: z.iso.datetime(),
 });
@@ -551,7 +568,7 @@ export const UPCOMING_RUNS_DEFAULT_LIMIT = 10;
 export const UPCOMING_RUNS_MAX_LIMIT = 100;
 
 export const upcomingRunsQuerySchema = z.strictObject({
-  diskId: z.string().min(1).optional(),
+  ...poolScopeQuery,
   limit: z.coerce.number().int().min(1).max(UPCOMING_RUNS_MAX_LIMIT).default(UPCOMING_RUNS_DEFAULT_LIMIT),
 });
 export type UpcomingRunsQuery = z.infer<typeof upcomingRunsQuerySchema>;
@@ -564,7 +581,7 @@ export const upcomingRunsSchema = z.strictObject({
 });
 export type UpcomingRuns = z.infer<typeof upcomingRunsSchema>;
 
-/** `GET /api/schedules/upcoming?diskId=&limit=`: each enabled job's next scheduled run, soonest first. */
+/** `GET /api/schedules/upcoming?poolId=&diskId=&limit=`: each enabled job's next scheduled run, soonest first. */
 export const upcomingRunsRoute = {
   method: "GET",
   path: "/api/schedules/upcoming",
@@ -581,7 +598,7 @@ export const scheduleTimelineQuerySchema = z
     from: z.iso.datetime({ message: "Enter the window's start as an ISO date and time." }),
     /** ISO UTC, exclusive. */
     to: z.iso.datetime({ message: "Enter the window's end as an ISO date and time." }),
-    diskId: z.string().min(1).optional(),
+    ...poolScopeQuery,
   })
   .superRefine(({ from, to }, context) => {
     const length = Date.parse(to) - Date.parse(from);
@@ -595,7 +612,9 @@ export type ScheduleTimelineQuery = z.infer<typeof scheduleTimelineQuerySchema>;
 export const scheduledRunSchema = z.strictObject({
   jobId: z.string(),
   jobName: z.string(),
-  diskId: z.string(),
+  poolId: z.string(),
+  /** The Pool's Disks, by id. */
+  diskIds: z.array(z.string()),
   /** ISO UTC. */
   at: z.iso.datetime(),
   /** How long the job's last finished run took; null when it never finished a run. */
@@ -609,7 +628,9 @@ export const timelineRunSchema = z.strictObject({
   /** Null once the job is deleted. */
   jobId: z.string().nullable(),
   jobName: z.string(),
-  diskId: z.string(),
+  poolId: z.string(),
+  /** The Pool's Disks, by id. */
+  diskIds: z.array(z.string()),
   status: runStatusSchema,
   /** ISO UTC; null for a run that ended without starting (skipped). */
   startedAt: z.iso.datetime().nullable(),
@@ -632,7 +653,7 @@ export const scheduleTimelineSchema = z.strictObject({
 export type ScheduleTimeline = z.infer<typeof scheduleTimelineSchema>;
 
 /**
- * `GET /api/schedules/timeline?from=&to=&diskId=`: every occurrence of every enabled, scheduled job in the window
+ * `GET /api/schedules/timeline?from=&to=&poolId=&diskId=`: every occurrence of every enabled, scheduled job in the window
  * and the runs that overlap it; 400 for a window that is empty, reversed or longer than 8 days.
  */
 export const scheduleTimelineRoute = {

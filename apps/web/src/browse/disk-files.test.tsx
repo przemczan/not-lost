@@ -44,11 +44,11 @@ const PROJECTS = "tank/projects";
 const datasets = [
   makeDataset("tank", { snapshotCount: 1 }),
   makeDataset(PROJECTS, { snapshotCount: 1 }),
-  makeDataset("tank/vm", { type: "volume", mountpoint: null, browsable: false }),
+  makeDataset("tank/vm", { type: "zvol", mountpoint: null, browsable: false }),
 ];
 
 const at = (location: Partial<BrowseLocation> = {}) =>
-  listingUrl("d1", { dataset: undefined, snapshot: undefined, path: "", page: 1, ...location });
+  listingUrl("p1", { dataset: undefined, snapshot: undefined, path: "", page: 1, ...location });
 const inProjects = (location: Partial<BrowseLocation> = {}) => at({ dataset: PROJECTS, ...location });
 const json =
   (body: unknown, status = 200) =>
@@ -71,16 +71,16 @@ function api(extra: Answers = {}, disk: DiskDetail = awakeDisk) {
     "GET /api/session": signedIn,
     "GET /api/notices/summary": noUnseen,
     "GET /api/disks/d1": json(disk),
-    "GET /api/disks/d1/snapshots": json({ scope: { dataset: null }, snapshots: [snapshot, autosnap] }),
-    "GET /api/disks/d1/snapshots?dataset=tank%2Fprojects": json({ scope: { dataset: PROJECTS }, snapshots: [autosnap] }),
-    "GET /api/disks/d1/datasets": json({ datasets }),
+    "GET /api/pools/p1/snapshots": json({ scope: { dataset: null }, snapshots: [snapshot, autosnap] }),
+    "GET /api/pools/p1/snapshots?dataset=tank%2Fprojects": json({ scope: { dataset: PROJECTS }, snapshots: [autosnap] }),
+    "GET /api/pools/p1/datasets": json({ datasets }),
     "GET /api/disks/d1/queue": json({ running: null, queued: [] }),
     [`GET ${at()}`]: json(makeListing(rootEntries)),
     ...extra,
   });
 }
 
-const listingCalls = (calls: FetchCall[]) => calls.filter((call) => call.method === "GET" && call.url.startsWith("/api/disks/d1/files?"));
+const listingCalls = (calls: FetchCall[]) => calls.filter((call) => call.method === "GET" && call.url.startsWith("/api/pools/p1/files?"));
 const rowOf = (text: string) => {
   const row = within(screen.getByRole("table", { name: "Files" }))
     .getByText(text)
@@ -107,7 +107,7 @@ describe("Disk › Files", () => {
     renderApp("/disks/d1/files");
 
     const table = await screen.findByRole("table", { name: "Files" });
-    expect(listingCalls(calls).map((call) => call.url)).toEqual(["/api/disks/d1/files?path=&page=1"]);
+    expect(listingCalls(calls).map((call) => call.url)).toEqual(["/api/pools/p1/files?path=&page=1"]);
     expect(
       within(table)
         .getAllByRole("columnheader")
@@ -130,7 +130,7 @@ describe("Disk › Files", () => {
     expect(notes.getByText("2.4 KB")).toBeTruthy();
     expect(notes.getByText(formatTime("2026-12-01T09:30:00.000Z"))).toBeTruthy();
     const download = notes.getByRole("link", { name: "Download notes.txt" });
-    expect(download.getAttribute("href")).toBe("/api/disks/d1/files/download?path=notes.txt");
+    expect(download.getAttribute("href")).toBe("/api/pools/p1/files/download?path=notes.txt");
     expect(download.hasAttribute("download")).toBe(true);
     // Folders open instead: they have no Download.
     expect(rowOf("Photos").queryByRole("button", { name: /Download/ })).toBeNull();
@@ -180,12 +180,12 @@ describe("Disk › Files", () => {
     fireEvent.click(await screen.findByRole("link", { name: "2026" }));
     await screen.findByText("beach.jpg");
     expect(router.state.location.search).toBe("?path=Photos%2F2026");
-    expect(listingCalls(calls).at(-1)?.url).toBe("/api/disks/d1/files?path=Photos%2F2026&page=1");
+    expect(listingCalls(calls).at(-1)?.url).toBe("/api/pools/p1/files?path=Photos%2F2026&page=1");
     expect(crumbs().getByText("2026").getAttribute("aria-current")).toBe("page");
     expect(crumbs().getByRole("link", { name: "Photos" }).getAttribute("href")).toBe("/disks/d1/files?path=Photos");
     // Downloads inside a folder carry its path.
     expect(screen.getByRole("link", { name: "Download beach.jpg" }).getAttribute("href")).toBe(
-      "/api/disks/d1/files/download?path=Photos%2F2026%2Fbeach.jpg",
+      "/api/pools/p1/files/download?path=Photos%2F2026%2Fbeach.jpg",
     );
 
     fireEvent.click(crumbs().getByRole("link", { name: "tank" }));
@@ -211,12 +211,12 @@ describe("Disk › Files", () => {
 
     expect(await screen.findByText("old.txt")).toBeTruthy();
     expect(router.state.location.search).toBe(`?snapshot=${snapshot.name}`);
-    expect(listingCalls(calls).at(-1)?.url).toBe(`/api/disks/d1/files?snapshot=${snapshot.name}&path=&page=1`);
+    expect(listingCalls(calls).at(-1)?.url).toBe(`/api/pools/p1/files?snapshot=${snapshot.name}&path=&page=1`);
     expect(button("View: Before upgrade")).toBeTruthy();
     const strip = screen.getByText("Snapshot view").closest<HTMLElement>("[role=status]");
     expect(strip?.textContent).toContain(snapshot.name);
     expect(screen.getByRole("link", { name: "Download old.txt" }).getAttribute("href")).toBe(
-      `/api/disks/d1/files/download?snapshot=${snapshot.name}&path=old.txt`,
+      `/api/pools/p1/files/download?snapshot=${snapshot.name}&path=old.txt`,
     );
 
     fireEvent.click(button("Back to live"));
@@ -267,12 +267,12 @@ describe("Disk › Files", () => {
     const router = renderApp("/disks/d1/files?dataset=tank%2Fprojects");
 
     await screen.findByText("plan.md");
-    expect(listingCalls(calls).map((call) => call.url)).toEqual(["/api/disks/d1/files?dataset=tank%2Fprojects&path=&page=1"]);
+    expect(listingCalls(calls).map((call) => call.url)).toEqual(["/api/pools/p1/files?dataset=tank%2Fprojects&path=&page=1"]);
     expect(scopePicker().textContent).toBe("projects");
     expect(crumbs().getByText("projects").getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "src" }).getAttribute("href")).toBe("/disks/d1/files?dataset=tank%2Fprojects&path=src");
     expect(screen.getByRole("link", { name: "Download plan.md" }).getAttribute("href")).toBe(
-      "/api/disks/d1/files/download?dataset=tank%2Fprojects&path=plan.md",
+      "/api/pools/p1/files/download?dataset=tank%2Fprojects&path=plan.md",
     );
 
     // The View menu lists the dataset's own snapshots only.
@@ -285,7 +285,7 @@ describe("Disk › Files", () => {
     const strip = screen.getByText("Snapshot view").closest<HTMLElement>("[role=status]");
     expect(strip?.textContent).toContain(`${PROJECTS}@${autosnap.name}`);
     expect(screen.getByRole("link", { name: "Download old-plan.md" }).getAttribute("href")).toBe(
-      `/api/disks/d1/files/download?${new URLSearchParams({ dataset: PROJECTS, snapshot: autosnap.name, path: "old-plan.md" }).toString()}`,
+      `/api/pools/p1/files/download?${new URLSearchParams({ dataset: PROJECTS, snapshot: autosnap.name, path: "old-plan.md" }).toString()}`,
     );
   });
 
@@ -423,7 +423,7 @@ describe("Disk › Files", () => {
   });
 
   it("shows until when the session keeps the disk awake, and End browsing ends it", async () => {
-    const calls = api({ "DELETE /api/disks/d1/browse-session": () => new Response(null, { status: 204 }) }, browsingDisk);
+    const calls = api({ "DELETE /api/pools/p1/browse-session": () => new Response(null, { status: 204 }) }, browsingDisk);
     renderApp("/disks/d1/files");
     await screen.findByRole("table", { name: "Files" });
 
@@ -432,7 +432,7 @@ describe("Disk › Files", () => {
 
     expect(await screen.findByText("Browsing ended")).toBeTruthy();
     const ended = calls.filter((call) => call.method === "DELETE");
-    expect(ended.map((call) => call.url)).toEqual(["/api/disks/d1/browse-session"]);
+    expect(ended.map((call) => call.url)).toEqual(["/api/pools/p1/browse-session"]);
     expect(ended[0]?.headers.get("X-NotLost-Request")).toBe("1");
     const listed = listingCalls(calls).length;
 
@@ -506,7 +506,7 @@ describe("Disk › Files", () => {
 
     expect(await screen.findByText("file-2.txt")).toBeTruthy();
     expect(router.state.location.search).toBe("?page=2");
-    expect(listingCalls(calls).at(-1)?.url).toBe("/api/disks/d1/files?path=&page=2");
+    expect(listingCalls(calls).at(-1)?.url).toBe("/api/pools/p1/files?path=&page=2");
     expect(button("Previous").disabled).toBe(false);
   });
 });

@@ -142,10 +142,10 @@ describe("pool and dataset rules", () => {
     expect((await failureOf(handlers()["files.list"](live("", `${POOL}/ghost`), { signal }))).code).toBe("NotFound");
   });
 
-  it("refuses a volume and a filesystem that is not mounted", async () => {
+  it("refuses a zvol and a filesystem that is not mounted", async () => {
     const { handlers } = fixture({
       datasets: (poolRoot) => [
-        { name: "vm", type: "volume" },
+        { name: "vm", type: "zvol" },
         { name: "cold", canMount: "noauto", mountpoint: join(poolRoot, "cold") },
         { name: "hidden", canMount: "off", mountpoint: join(poolRoot, "hidden") },
         { name: "legacy", mountpoint: null },
@@ -155,7 +155,7 @@ describe("pool and dataset rules", () => {
       const failure = await failureOf(handlers()["files.list"](live("", `${POOL}/${dataset}`), { signal }));
       expect(failure.code).toBe("NotAllowed");
     }
-    expect((await failureOf(handlers()["files.read"](live("f", `${POOL}/vm`), { signal }))).message).toContain("volume");
+    expect((await failureOf(handlers()["files.read"](live("f", `${POOL}/vm`), { signal }))).message).toContain("zvol");
   });
 
   it("refuses a pool with an encrypted dataset as locked", async () => {

@@ -1,0 +1,32 @@
+# source: `zdb -l /dev/sdg1` on OpenZFS 2.1, one of two devices of a stripe (`zpool create wide sdg sdh`)
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS. Each label shows only its own top-level vdev; vdev_children counts them all.
+------------------------------------
+LABEL 0
+------------------------------------
+    version: 5000
+    name: 'wide'
+    state: 1
+    txg: 12
+    pool_guid: 6666
+    errata: 0
+    hostid: 2831164162
+    hostname: 'nas'
+    top_guid: 6601
+    guid: 6601
+    vdev_children: 2
+    vdev_tree:
+        type: 'disk'
+        id: 0
+        guid: 6601
+        path: '/dev/sdg1'
+        whole_disk: 1
+        metaslab_array: 256
+        metaslab_shift: 33
+        ashift: 12
+        asize: 1000189984768
+        is_log: 0
+        create_txg: 4
+    features_for_read:
+        com.delphix:hole_birth
+        com.delphix:embedded_data
+    labels = 0 1 2 3

@@ -1,7 +1,7 @@
 import { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HelperClient } from "../../helper/index.ts";
-import { PresenceTracker } from "./presence.ts";
+import { importedPool, PresenceTracker } from "./presence.ts";
 import { createFakeHelperClient } from "./testing.ts";
 
 const INTERVAL_MS = 5000;
@@ -60,7 +60,17 @@ describe("the presence tracker", () => {
     await vi.advanceTimersByTimeAsync(LATENCY_MS * 2);
     await Promise.all([first, one, two]);
 
-    // One pass after the first: `usb.list` and `zpool.listImported` once each.
+    // One pass after the first: `usb.list` and `pool.listImported` once each.
     expect(calls).toHaveBeenCalledTimes(2);
+  });
+
+  it("finds an imported Pool by its GUID, never its name", async () => {
+    const first = tracker.start();
+    await vi.advanceTimersByTimeAsync(LATENCY_MS);
+    await first;
+
+    expect(importedPool(tracker.snapshot, "1001")).toMatchObject({ name: "tank", layout: "single" });
+    expect(importedPool(tracker.snapshot, "tank")).toBeUndefined();
+    expect(importedPool(null, "1001")).toBeUndefined();
   });
 });

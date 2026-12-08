@@ -1,4 +1,13 @@
-import type { DiskAddition, DiskDetail, DiskHealth, DiskState, DiskSummary, SmartReport, UsbDiskListing } from "@notlost/contracts";
+import type {
+  DiskAddition,
+  DiskDetail,
+  DiskHealth,
+  DiskState,
+  DiskSummary,
+  PoolSummary,
+  SmartReport,
+  UsbDiskListing,
+} from "@notlost/contracts";
 import { vi } from "vitest";
 
 export function diskState(overrides: Partial<DiskState> = {}): DiskState {
@@ -105,10 +114,44 @@ export function unknownHealth(overrides: Partial<DiskHealth> = {}): DiskHealth {
   });
 }
 
-/** A DiskDetail for tests: an asleep disk "Backup A"; `state` overrides merge into its state. */
+/** The Pool id the tests give a Disk's one Pool: "p1" for the Disk "d1". */
+export const poolIdOf = (diskId: string) => diskId.replace(/^d/, "p");
+
+/** A Single Pool "tank" on the Disk "d1" for tests, not imported. */
+export function makePool(overrides: Partial<PoolSummary> = {}): PoolSummary {
+  return {
+    id: "p1",
+    name: "tank",
+    guid: "1234567890123456789",
+    layout: "single",
+    members: [{ diskId: "d1", diskLabel: "Backup A", partitionUuid: null, wholeDisk: true }],
+    state: "not-imported",
+    problem: null,
+    space: null,
+    leases: [],
+    ...overrides,
+  };
+}
+
+/**
+ * A DiskDetail for tests: an asleep disk "Backup A"; `state` overrides merge into its state. Its one Pool is
+ * `poolIdOf(id)`, named as `poolName`, imported, spaced and leased as its state says, unless `pools` is given.
+ */
 export function makeDisk(overrides: Partial<Omit<DiskDetail, "state">> & { state?: Partial<DiskState> } = {}): DiskDetail {
   const { state, ...rest } = overrides;
   const id = rest.id ?? "d1";
+  const full = diskState({ diskId: id, ...state });
+  const label = rest.label ?? "Backup A";
+  const poolName = rest.poolName === undefined ? "tank" : rest.poolName;
+  const pool = makePool({
+    id: poolIdOf(id),
+    name: poolName ?? "tank",
+    guid: rest.poolGuid ?? "1234567890123456789",
+    members: [{ diskId: id, diskLabel: label, partitionUuid: null, wholeDisk: true }],
+    state: full.poolImported ? "imported" : "not-imported",
+    space: full.space,
+    leases: full.leases,
+  });
   return {
     id,
     label: "Backup A",
@@ -124,13 +167,14 @@ export function makeDisk(overrides: Partial<Omit<DiskDetail, "state">> & { state
     sleepWhenIdle: true,
     spinDownOnSleep: true,
     lastWokenAt: "2026-12-06T08:00:00.000Z",
+    pools: poolName === null ? [] : [pool],
     ...rest,
-    state: diskState({ diskId: id, ...state }),
+    state: full,
   };
 }
 
 export function summaryOf(disk: DiskDetail): DiskSummary {
-  return { id: disk.id, label: disk.label, model: disk.model, poolName: disk.poolName, state: disk.state };
+  return { id: disk.id, label: disk.label, model: disk.model, poolName: disk.poolName, state: disk.state, pools: disk.pools };
 }
 
 export function makeUsbDisk(overrides: Partial<UsbDiskListing> = {}): UsbDiskListing {

@@ -71,13 +71,15 @@ describe("audit contract", () => {
     who: "admin",
     action: "snapshot-remove",
     disk: { id: "d1", name: "Backup" },
+    pool: { id: "p1", name: "backup" },
     result: "succeeded",
     detail: "Removed snapshot 2025-12-31",
   };
 
-  it("parses an entry, with or without a disk", () => {
+  it("parses an entry, with or without a disk or a pool", () => {
     expect(auditEntrySchema.parse(entry)).toEqual(entry);
     expect(auditEntrySchema.parse({ ...entry, disk: null }).disk).toBeNull();
+    expect(auditEntrySchema.parse({ ...entry, pool: null }).pool).toBeNull();
   });
 
   it("rejects an unknown action or result", () => {
@@ -178,7 +180,7 @@ describe("schedule contract", () => {
       username: "me",
       password: "secret",
       sourceSubpath: "",
-      diskId: "d1",
+      poolId: "p1",
       destinationPath: "photos",
       mirror: true,
       excludes: [],

@@ -1,8 +1,6 @@
 import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, max, ne, or, sql, type SQL } from "drizzle-orm";
-import type { RunResult } from "better-sqlite3";
-import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
-import type { Db } from "./database.ts";
-import { disks, smbShares, syncJobs, syncRunLog, syncRuns, type SyncRunStatusValue } from "./schema.ts";
+import type { Db, Executor } from "./database.ts";
+import { disks, poolMembers, pools, smbShares, syncJobs, syncRunLog, syncRuns, type SyncRunStatusValue } from "./schema.ts";
 
 export type SmbShareRow = typeof smbShares.$inferSelect;
 export type NewSmbShare = typeof smbShares.$inferInsert;
@@ -17,7 +15,7 @@ export type NewSyncRunLogLine = Omit<typeof syncRunLog.$inferInsert, "runId">;
 export type SyncJobChange = Partial<
   Pick<
     NewSyncJob,
-    "name" | "sourceSubpath" | "diskId" | "destinationPath" | "mirror" | "excludes" | "enabled" | "schedule" | "scheduleSetAt" | "updatedAt"
+    "name" | "sourceSubpath" | "poolId" | "destinationPath" | "mirror" | "excludes" | "enabled" | "schedule" | "scheduleSetAt" | "updatedAt"
   >
 >;
 /** The share columns an edit may change; the password blob is already encrypted. */
@@ -27,7 +25,18 @@ export type SyncRunChange = Partial<Omit<SyncRunRow, "id">>;
 export interface SyncJobWithShare {
   readonly job: SyncJobRow;
   readonly share: SmbShareRow;
+  readonly poolName: string;
+  /** The labels of the Pool's Disks, joined with ", " (sync 0008). */
   readonly diskLabel: string;
+}
+
+/**
+ * Which Pools a list covers: one Pool, or every Pool with a member on one Disk (sync 0008). Neither lists them all;
+ * both given, a Pool must match both.
+ */
+export interface PoolScope {
+  readonly poolId?: string;
+  readonly diskId?: string;
 }
 
 export interface JobDestination {
@@ -60,9 +69,6 @@ export interface RunLogQueryOptions {
 }
 
 export type RunSeenSelection = { readonly runIds: readonly string[] } | { readonly all: true };
-
-/** The database or a transaction on it. */
-type Executor = BaseSQLiteDatabase<"sync", RunResult>;
 
 const ACTIVE_STATUSES = ["queued", "running"] as const satisfies readonly SyncRunStatusValue[];
 const ENDED_STATUSES = ["succeeded", "failed", "cancelled", "skipped"] as const satisfies readonly SyncRunStatusValue[];
@@ -105,12 +111,24 @@ export function deleteSyncJob(db: Db, jobId: string): boolean {
   });
 }
 
+/** The condition that a row's Pool column is in the scope; undefined for no scope. */
+function inPoolScope(column: typeof syncJobs.poolId | typeof syncRuns.poolId, scope: PoolScope): SQL | undefined {
+  return and(
+    scope.poolId === undefined ? undefined : eq(column, scope.poolId),
+    scope.diskId === undefined
+      ? undefined
+      : inArray(column, sql`(select ${poolMembers.poolId} from ${poolMembers} where ${poolMembers.diskId} = ${scope.diskId})`),
+  );
+}
+
 function selectJobs(db: Db) {
+  // The Pool's Disks' labels, by label: one label for a Single Pool.
+  const diskLabel = sql<string>`coalesce((select group_concat(label, ', ') from (select ${disks.label} as label from ${poolMembers} join ${disks} on ${disks.id} = ${poolMembers.diskId} where ${poolMembers.poolId} = ${syncJobs.poolId} order by lower(${disks.label}), ${disks.id})), '')`;
   return db
-    .select({ job: syncJobs, share: smbShares, diskLabel: disks.label })
+    .select({ job: syncJobs, share: smbShares, poolName: pools.name, diskLabel })
     .from(syncJobs)
     .innerJoin(smbShares, eq(smbShares.id, syncJobs.shareId))
-    .innerJoin(disks, eq(disks.id, syncJobs.diskId));
+    .innerJoin(pools, eq(pools.id, syncJobs.poolId));
 }
 
 export function getSyncJob(db: Db, jobId: string): SyncJobWithShare | undefined {
@@ -118,9 +136,9 @@ export function getSyncJob(db: Db, jobId: string): SyncJobWithShare | undefined 
 }
 
 /** By name without regard to case. */
-export function listSyncJobs(db: Db, filter: { readonly diskId?: string } = {}): SyncJobWithShare[] {
+export function listSyncJobs(db: Db, filter: PoolScope = {}): SyncJobWithShare[] {
   return selectJobs(db)
-    .where(filter.diskId === undefined ? undefined : eq(syncJobs.diskId, filter.diskId))
+    .where(inPoolScope(syncJobs.poolId, filter))
     .orderBy(asc(sql`lower(${syncJobs.name})`), asc(syncJobs.id))
     .all();
 }
@@ -138,15 +156,15 @@ export function findSyncJobIdByName(db: Db, name: string): string | undefined {
     .find((job) => job.name.toLowerCase() === key)?.id;
 }
 
-export type ScheduledJob = Pick<SyncJobRow, "id" | "name" | "diskId" | "schedule" | "scheduleSetAt">;
+export type ScheduledJob = Pick<SyncJobRow, "id" | "name" | "poolId" | "schedule" | "scheduleSetAt">;
 
-/** Enabled jobs with a schedule, optionally on one disk, by name without regard to case. */
-export function listScheduledJobs(db: Db, filter: { readonly diskId?: string; readonly jobId?: string } = {}): ScheduledJob[] {
+/** Enabled jobs with a schedule, optionally of one Pool, one Disk's Pools or one job, by name without regard to case. */
+export function listScheduledJobs(db: Db, filter: PoolScope & { readonly jobId?: string } = {}): ScheduledJob[] {
   return db
     .select({
       id: syncJobs.id,
       name: syncJobs.name,
-      diskId: syncJobs.diskId,
+      poolId: syncJobs.poolId,
       schedule: syncJobs.schedule,
       scheduleSetAt: syncJobs.scheduleSetAt,
     })
@@ -155,7 +173,7 @@ export function listScheduledJobs(db: Db, filter: { readonly diskId?: string; re
       and(
         eq(syncJobs.enabled, true),
         isNotNull(syncJobs.schedule),
-        filter.diskId === undefined ? undefined : eq(syncJobs.diskId, filter.diskId),
+        inPoolScope(syncJobs.poolId, filter),
         filter.jobId === undefined ? undefined : eq(syncJobs.id, filter.jobId),
       ),
     )
@@ -163,11 +181,12 @@ export function listScheduledJobs(db: Db, filter: { readonly diskId?: string; re
     .all();
 }
 
-export function listJobDestinations(db: Db, diskId: string): JobDestination[] {
+/** The destinations of the Pool's jobs: they can't overlap within one Pool (sync 0008). */
+export function listJobDestinations(db: Db, poolId: string): JobDestination[] {
   return db
     .select({ id: syncJobs.id, name: syncJobs.name, destinationPath: syncJobs.destinationPath })
     .from(syncJobs)
-    .where(eq(syncJobs.diskId, diskId))
+    .where(eq(syncJobs.poolId, poolId))
     .all();
 }
 
@@ -198,25 +217,25 @@ export function findActiveRunForJob(db: Db, jobId: string): SyncRunRow | undefin
     .get();
 }
 
-/** The disk's queue, in the order the runs run. */
-export function listQueuedRuns(db: Db, diskId: string): SyncRunRow[] {
+/** The Pool's queue, in the order the runs run. */
+export function listQueuedRuns(db: Db, poolId: string): SyncRunRow[] {
   return db
     .select()
     .from(syncRuns)
-    .where(and(eq(syncRuns.diskId, diskId), eq(syncRuns.status, "queued")))
+    .where(and(eq(syncRuns.poolId, poolId), eq(syncRuns.status, "queued")))
     .orderBy(asc(syncRuns.queuedAt), asc(rowid))
     .all();
 }
 
-export function getRunningRun(db: Db, diskId: string): SyncRunRow | undefined {
+export function getRunningRun(db: Db, poolId: string): SyncRunRow | undefined {
   return db
     .select()
     .from(syncRuns)
-    .where(and(eq(syncRuns.diskId, diskId), eq(syncRuns.status, "running")))
+    .where(and(eq(syncRuns.poolId, poolId), eq(syncRuns.status, "running")))
     .get();
 }
 
-/** Every disk's runs in these statuses, in queue order: restart recovery. */
+/** Every Pool's runs in these statuses, in queue order: restart recovery. */
 export function listRunsWithStatus(db: Db, statuses: readonly SyncRunStatusValue[]): SyncRunRow[] {
   if (statuses.length === 0) return [];
   return db.select().from(syncRuns).where(inArray(syncRuns.status, statuses)).orderBy(asc(syncRuns.queuedAt), asc(rowid)).all();
@@ -235,8 +254,9 @@ export function lastEndedRunForJob(db: Db, jobId: string): SyncRunRow | undefine
   return lastEndedRun(db, eq(syncRuns.jobId, jobId));
 }
 
-export function lastEndedRunForDisk(db: Db, diskId: string): SyncRunRow | undefined {
-  return lastEndedRun(db, eq(syncRuns.diskId, diskId));
+/** The last ended run of one Pool, or of any Pool on one Disk. */
+export function lastEndedRunIn(db: Db, scope: PoolScope): SyncRunRow | undefined {
+  return lastEndedRun(db, inPoolScope(syncRuns.poolId, scope) ?? sql`1`);
 }
 
 /** The latest scheduled time the job's runs were written for, whatever their status: the times already handled. */
@@ -289,7 +309,7 @@ export function lastFinishedRunTimes(db: Db, jobIds: readonly string[]): Finishe
  */
 export function listRunsInWindow(
   db: Db,
-  query: { readonly from: string; readonly to: string; readonly now: string; readonly diskId?: string },
+  query: PoolScope & { readonly from: string; readonly to: string; readonly now: string },
 ): SyncRunRow[] {
   const { from, to, now } = query;
   return db
@@ -297,7 +317,7 @@ export function listRunsInWindow(
     .from(syncRuns)
     .where(
       and(
-        query.diskId === undefined ? undefined : eq(syncRuns.diskId, query.diskId),
+        inPoolScope(syncRuns.poolId, query),
         or(
           and(
             isNotNull(syncRuns.startedAt),
@@ -330,22 +350,18 @@ const FILTER_CONDITIONS: Record<SyncRunFilter, SQL | undefined> = {
   notices: UNSEEN_NOTICE,
 };
 
-/** Newest queued first. `counts` are per filter within `jobId` and `diskId`. */
+/** Newest queued first. `counts` are per filter within `jobId`, `poolId` and `diskId`. */
 export function listRunsPage(
   db: Db,
-  query: {
+  query: PoolScope & {
     readonly filter: SyncRunFilter;
     readonly jobId?: string;
-    readonly diskId?: string;
     /** From 1. */
     readonly page: number;
     readonly pageSize: number;
   },
 ): SyncRunPage {
-  const scope = and(
-    query.jobId === undefined ? undefined : eq(syncRuns.jobId, query.jobId),
-    query.diskId === undefined ? undefined : eq(syncRuns.diskId, query.diskId),
-  );
+  const scope = and(query.jobId === undefined ? undefined : eq(syncRuns.jobId, query.jobId), inPoolScope(syncRuns.poolId, query));
   const totals = db
     .select({
       all: count(),

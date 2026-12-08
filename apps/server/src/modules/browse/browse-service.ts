@@ -85,11 +85,11 @@ class Browse implements BrowseService {
     this.#helper = options.helper;
     this.#timers = options.timers ?? systemTimers;
     this.#sessions = new BrowseSessions(options.disks, this.#timers);
-    this.#unregister = options.snapshots?.registerViewedProvider((diskId) => this.viewedSnapshots(diskId)) ?? (() => undefined);
+    this.#unregister = options.snapshots?.registerViewedProvider((poolId) => this.viewedSnapshots(poolId)) ?? (() => undefined);
   }
 
-  async listFiles(diskId: string, query: ListFilesQuery): Promise<FileListingPage> {
-    return this.#mapped(diskId, "list", async (session) => {
+  async listFiles(poolId: string, query: ListFilesQuery): Promise<FileListingPage> {
+    return this.#mapped(poolId, "list", async (session) => {
       const scope = scopeOf(query);
       const view = viewOf(query);
       const key = listingKey(scope, view, query.path);
@@ -103,8 +103,8 @@ class Browse implements BrowseService {
     });
   }
 
-  async statFile(diskId: string, target: BrowseTarget): Promise<DownloadableFile> {
-    return this.#mapped(diskId, "read", async (session) => {
+  async statFile(poolId: string, target: BrowseTarget): Promise<DownloadableFile> {
+    return this.#mapped(poolId, "read", async (session) => {
       const { entry } = await this.#sessions.guarded(session, LIST_LIMIT_MS, async (signal) => {
         const scope = await this.#scope(session, target.dataset, signal, false);
         markViewed(session, scope, target);
@@ -120,8 +120,8 @@ class Browse implements BrowseService {
     });
   }
 
-  async readFile(diskId: string, target: BrowseTarget, range: OpenRead["range"], signal: AbortSignal): Promise<OpenRead> {
-    return this.#mapped(diskId, "read", async (session) => {
+  async readFile(poolId: string, target: BrowseTarget, range: OpenRead["range"], signal: AbortSignal): Promise<OpenRead> {
+    return this.#mapped(poolId, "read", async (session) => {
       if (range.length === 0) throw new BrowseError("invalid-request", "An empty range has nothing to read.");
       const scope = await this.#sessions.guarded(session, LIST_LIMIT_MS, (scoping) => this.#scope(session, target.dataset, scoping, false));
       markViewed(session, scope, target);
@@ -129,16 +129,16 @@ class Browse implements BrowseService {
     });
   }
 
-  endBrowsing(diskId: string): void {
+  endBrowsing(poolId: string): void {
     try {
-      this.#sessions.end(diskId);
+      this.#sessions.end(poolId);
     } catch (error) {
       throw toBrowseError(error, null, "list");
     }
   }
 
-  viewedSnapshots(diskId: string): ReadonlySet<string> {
-    return this.#sessions.viewed(diskId);
+  viewedSnapshots(poolId: string): ReadonlySet<string> {
+    return this.#sessions.viewed(poolId);
   }
 
   close(): void {
@@ -146,11 +146,11 @@ class Browse implements BrowseService {
     this.#sessions.close();
   }
 
-  /** Enters the disk's session and runs `work` in it; whatever fails reaches the caller as a `BrowseError`. */
-  async #mapped<T>(diskId: string, action: BrowseAction, work: (session: BrowseSession) => Promise<T>): Promise<T> {
+  /** Enters the Pool's session and runs `work` in it; whatever fails reaches the caller as a `BrowseError`. */
+  async #mapped<T>(poolId: string, action: BrowseAction, work: (session: BrowseSession) => Promise<T>): Promise<T> {
     let pool: string | null = null;
     try {
-      const session = this.#sessions.enter(diskId);
+      const session = this.#sessions.enter(poolId);
       pool = session.poolName;
       return await work(session);
     } catch (error) {
@@ -192,7 +192,7 @@ class Browse implements BrowseService {
     const root = datasets.find((candidate) => candidate.name === name);
     if (root === undefined) throw new BrowseError("dataset-not-found", `The disk has no dataset ${name}.`);
     if (!isBrowsable(root)) {
-      const why = root.type === "volume" ? "is a volume: it has no files" : "is not mounted, so it can't be browsed";
+      const why = root.type === "zvol" ? "is a volume: it has no files" : "is not mounted, so it can't be browsed";
       throw new BrowseError("not-browsable", `Dataset ${name} ${why}.`);
     }
     return { dataset: name, placed: placeDatasets(datasets, root) };
@@ -200,7 +200,7 @@ class Browse implements BrowseService {
 
   #datasets(session: BrowseSession, signal: AbortSignal, fresh: boolean): Promise<readonly Dataset[]> {
     if (!fresh && session.datasets !== null) return session.datasets;
-    const reading = this.#helper.call("zfs.listDatasets", { pool: session.poolName }, { signal }).then(({ datasets }) => datasets);
+    const reading = this.#helper.call("dataset.list", { pool: session.poolName }, { signal }).then(({ datasets }) => datasets);
     session.datasets = reading;
     // A failed read is tried again by the next request.
     reading.catch(() => {
@@ -286,7 +286,7 @@ class Browse implements BrowseService {
   }
 }
 
-/** Browsing disks' files (browse 0001-0006). Registers its viewed snapshots with the snapshots service. */
+/** Browsing Pools' files (browse 0001-0006). Registers its viewed snapshots with the snapshots service. */
 export function createBrowseService(options: BrowseServiceOptions): BrowseService {
   return new Browse(options);
 }

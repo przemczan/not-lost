@@ -1,0 +1,35 @@
+# source: `zdb -l /dev/sdb1` on OpenZFS 2.1, a pool made with `zpool create backup /dev/disk/by-id/usb-…` on a whole disk
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS. OpenZFS 2 prints identical labels once.
+------------------------------------
+LABEL 0
+------------------------------------
+    version: 5000
+    name: 'backup'
+    state: 1
+    txg: 18342
+    pool_guid: 12345678901234567890
+    errata: 0
+    hostid: 2831164162
+    hostname: 'nas'
+    top_guid: 3456789012345678901
+    guid: 3456789012345678901
+    vdev_children: 1
+    vdev_tree:
+        type: 'disk'
+        id: 0
+        guid: 3456789012345678901
+        path: '/dev/disk/by-id/usb-WD_Elements_25A3_575831314135-0:0-part1'
+        devid: 'usb-WD_Elements_25A3_575831314135-0:0-part1'
+        phys_path: 'pci-0000:00:14.0-usb-0:2:1.0-scsi-0:0:0:0'
+        whole_disk: 1
+        metaslab_array: 256
+        metaslab_shift: 34
+        ashift: 12
+        asize: 4000771735552
+        is_log: 0
+        DTL: 1032
+        create_txg: 4
+    features_for_read:
+        com.delphix:hole_birth
+        com.delphix:embedded_data
+    labels = 0 1 2 3

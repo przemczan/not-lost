@@ -12,14 +12,14 @@ import { classifyZfsFailure, zfsFailureMessage } from "../../src/real/parse/zfsE
 import { readFixture } from "../support/fixture.ts";
 
 describe("parseDatasets", () => {
-  it("reads type, mounted, mountpoint, canmount and encryption, and a volume's dashes", () => {
+  it("reads type, mounted, mountpoint, canmount and encryption, and a zvol's dashes", () => {
     expect(parseDatasets(readFixture("zfs/list-datasets.txt"))).toEqual([
       { name: "tank", type: "filesystem", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false },
       { name: "tank/archive", type: "filesystem", mounted: false, mountpoint: "/tank/archive", canMount: "noauto", encrypted: false },
       { name: "tank/vault", type: "filesystem", mounted: true, mountpoint: "/tank/vault", canMount: "on", encrypted: true },
       { name: "tank/legacy", type: "filesystem", mounted: false, mountpoint: null, canMount: "on", encrypted: false },
       { name: "tank/container", type: "filesystem", mounted: false, mountpoint: null, canMount: "off", encrypted: false },
-      { name: "tank/vm", type: "volume", mounted: false, mountpoint: null, canMount: null, encrypted: false },
+      { name: "tank/vm", type: "zvol", mounted: false, mountpoint: null, canMount: null, encrypted: false },
     ]);
   });
 

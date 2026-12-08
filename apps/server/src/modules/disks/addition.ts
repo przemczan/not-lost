@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { AdditionRefusalCode, AdditionStep, DiskAddition } from "@notlost/contracts";
-import { insertDisk, listDisks, type Db } from "@notlost/core";
+import type { AdditionRefusalCode, AdditionStep, DiskAddition, HelperResult } from "@notlost/contracts";
+import { addDisk, listDisks, listPools, type Db } from "@notlost/core";
 import { toDiskError } from "./errors.ts";
 import { checkLabel } from "./labels.ts";
 import type { OperationQueue } from "./operation-queue.ts";
 import type { OperationEnv } from "./operations.ts";
-import { isAddedDisk, type UsbDevice } from "./recognition.ts";
+import { isAddedDisk, memberOnDevice, type UsbDevice } from "./recognition.ts";
 import { DiskError, type AdditionRequest } from "./types.ts";
 
 export interface AdditionDeps extends Pick<OperationEnv, "helper" | "clock" | "timings" | "delay" | "mutate"> {
@@ -14,6 +14,9 @@ export interface AdditionDeps extends Pick<OperationEnv, "helper" | "clock" | "t
   /** A disk row was saved. */
   readonly onDiskAdded: (diskId: string) => void;
 }
+
+/** A pool as the host lists it, importable or imported. */
+type ListedPool = HelperResult<"pool.listImportable">["pools"][number] | HelperResult<"pool.listImported">["pools"][number];
 
 class Refused extends Error {
   readonly code: AdditionRefusalCode;
@@ -25,8 +28,8 @@ class Refused extends Error {
 }
 
 /**
- * Add disk (devices 0001): bind the disk if needed, wait until a pool lists it, save the row, and put the disk in the
- * power state it was found in. The additions live in memory, by id.
+ * Add disk (devices 0001, 0006): bind the disk if needed, wait until a pool lists it, save the Disk with its one Pool
+ * and that Pool's member on it, and put the disk in the power state it was found in. The additions live in memory, by id.
  */
 export class Additions {
   readonly #deps: AdditionDeps;
@@ -77,7 +80,7 @@ export class Additions {
     const { helper, mutate } = this.#deps;
     const { busId, expectedPoolName } = request;
     let boundByUs = false;
-    let outcome: { diskId: string; pool: { name: string; guid: string } } | undefined;
+    let outcome: { diskId: string; pool: ListedPool } | undefined;
     let failure: unknown;
     try {
       const device = await this.#device(busId);
@@ -120,12 +123,12 @@ export class Additions {
   }
 
   /** Polls until a pool lists a block device of the disk, importable or already imported. */
-  async #waitForPool(busId: string): Promise<{ device: UsbDevice; pool: { name: string; guid: string } }> {
+  async #waitForPool(busId: string): Promise<{ device: UsbDevice; pool: ListedPool }> {
     const { helper, clock, timings, delay } = this.#deps;
     const startedAt = clock().getTime();
     for (;;) {
       const device = await this.#device(busId);
-      const [importable, imported] = await Promise.all([helper.call("zpool.listImportable", {}), helper.call("zpool.listImported", {})]);
+      const [importable, imported] = await Promise.all([helper.call("pool.listImportable", {}), helper.call("pool.listImported", {})]);
       const pools = [...importable.pools, ...imported.pools].filter((pool) =>
         pool.devices.some((name) => device.blockDevices.includes(name)),
       );
@@ -138,28 +141,46 @@ export class Additions {
     }
   }
 
-  #save({ device, pool, label, busId }: { device: UsbDevice; pool: { name: string; guid: string }; label: string; busId: string }): string {
+  #save({ device, pool, label, busId }: { device: UsbDevice; pool: ListedPool; label: string; busId: string }): string {
     const { db, clock } = this.#deps;
-    if (listDisks(db).some((disk) => disk.poolGuid === pool.guid))
+    if (listPools(db).some((known) => known.guid === pool.guid))
       throw new Refused("already-added", "This pool is already added as a disk.");
-    const id = randomUUID();
-    insertDisk(
+    // Part A of devices 0006: a Disk with one Single Pool. The contracts have no refusal for a layout yet.
+    if (pool.layout !== "single") {
+      throw new Refused("failed", `Pool ${pool.name} is not on one disk alone. NotLost does not manage this layout.`);
+    }
+    const member = memberOnDevice(pool.members, device);
+    const diskId = randomUUID();
+    addDisk(
       db,
       {
-        id,
-        label: checkLabel(db, label),
-        usbVendor: device.vendor,
-        usbProduct: device.product,
-        usbSerial: device.serial,
-        usbPort: busId,
-        usbModel: device.model,
-        sizeBytes: device.sizeBytes,
-        poolName: pool.name,
-        poolGuid: pool.guid,
+        disk: {
+          id: diskId,
+          label: checkLabel(db, label),
+          usbVendor: device.vendor,
+          usbProduct: device.product,
+          usbSerial: device.serial,
+          usbPort: busId,
+          usbModel: device.model,
+          sizeBytes: device.sizeBytes,
+        },
+        pools: [
+          {
+            pool: { id: randomUUID(), name: pool.name, guid: pool.guid, layout: "single" },
+            members: [
+              {
+                diskId,
+                vdevGuid: member?.vdevGuid ?? null,
+                partitionUuid: member?.partitionUuid ?? null,
+                wholeDisk: member?.wholeDisk ?? null,
+              },
+            ],
+          },
+        ],
       },
       clock().toISOString(),
     );
-    return id;
+    return diskId;
   }
 
   #refuse(additionId: string, error: unknown): void {

@@ -10,12 +10,12 @@ import {
   type Schedule,
   type UpdateJobBody,
 } from "@notlost/contracts";
-import type { Database, SmbShareChange, SyncJobChange, SyncJobWithShare } from "@notlost/core";
+import type { Database, PoolScope, SmbShareChange, SyncJobChange, SyncJobWithShare } from "@notlost/core";
 import {
   deleteSyncJob,
   findActiveRunForJob,
   findSyncJobIdByName,
-  getDisk,
+  getPool,
   getSyncJob,
   insertSyncJob,
   lastEndedRunForJob,
@@ -27,8 +27,10 @@ import type { z } from "zod";
 import type { Clock } from "../../clock.ts";
 import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
 import type { AuditLog } from "../audit/audit-log.ts";
+import { poolAuditSubject } from "../audit/pool-subject.ts";
 import { createScheduleService, hostTimeZone, readSchedule, type ScheduleService } from "./schedules/index.ts";
 import { SyncError, type EncryptPassword, type JobService } from "./types.ts";
+import { poolDiskIdsIn, type PoolDiskIds } from "./pool-disks.ts";
 import { toJobDetail, toJobSummary, type JobRuns } from "./views.ts";
 
 export interface JobServiceDeps {
@@ -91,6 +93,7 @@ class Jobs implements JobService {
   readonly #isBusy: (jobId: string) => boolean;
   readonly #newId: () => string;
   readonly #schedules: Pick<ScheduleService, "nextRun">;
+  readonly #diskIds: PoolDiskIds;
   readonly #listeners = new Set<() => void>();
 
   constructor(deps: JobServiceDeps, encrypt: EncryptPassword) {
@@ -101,17 +104,18 @@ class Jobs implements JobService {
     this.#isBusy = deps.isBusy ?? ((jobId) => findActiveRunForJob(deps.database.db, jobId) !== undefined);
     this.#newId = deps.newId ?? (() => crypto.randomUUID());
     this.#schedules = deps.schedules ?? createScheduleService({ database: deps.database, clock: deps.clock, timeZone: hostTimeZone() });
+    this.#diskIds = poolDiskIdsIn(deps.database.db);
   }
 
-  list(filter: { readonly diskId?: string } = {}): JobSummary[] {
+  list(filter: PoolScope = {}): JobSummary[] {
     return listSyncJobs(this.#database.db, filter).map((job) =>
-      toJobSummary(job, this.#runs(job.job.id), this.#schedules.nextRun(job.job.id)),
+      toJobSummary(job, this.#runs(job.job.id), this.#schedules.nextRun(job.job.id), this.#diskIds),
     );
   }
 
   get(jobId: string): JobDetail | null {
     const job = getSyncJob(this.#database.db, jobId);
-    return job === undefined ? null : toJobDetail(job, this.#runs(jobId), this.#schedules.nextRun(jobId));
+    return job === undefined ? null : toJobDetail(job, this.#runs(jobId), this.#schedules.nextRun(jobId), this.#diskIds);
   }
 
   onChange(listener: () => void): () => void {
@@ -128,9 +132,9 @@ class Jobs implements JobService {
   async create(input: CreateJobBody): Promise<JobDetail> {
     const body = parse(createJobBodySchema, input);
     const check = (): void => {
-      this.#checkDisk(body.diskId);
+      this.#checkPool(body.poolId);
       this.#checkName(body.name, undefined);
-      this.#checkOverlap(body.diskId, body.destinationPath, undefined);
+      this.#checkOverlap(body.poolId, body.destinationPath, undefined);
     };
     // Before encrypting, to refuse without a helper call; and again after it, in the same synchronous step as the
     // insert, since another create or edit may have taken the name or the folder while the helper answered.
@@ -153,7 +157,7 @@ class Jobs implements JobService {
         name: body.name,
         shareId,
         sourceSubpath: body.sourceSubpath,
-        diskId: body.diskId,
+        poolId: body.poolId,
         destinationPath: body.destinationPath,
         mirror: body.mirror,
         excludes: [...body.excludes],
@@ -173,14 +177,14 @@ class Jobs implements JobService {
     const current = getSyncJob(this.#database.db, jobId);
     if (current === undefined) throw notFound();
 
-    // The job is read again for each check: another edit may have moved it to another disk or folder meanwhile.
+    // The job is read again for each check: another edit may have moved it to another Pool or folder meanwhile.
     const check = (): void => {
       const latest = getSyncJob(this.#database.db, jobId);
       if (latest === undefined) throw notFound();
-      if (body.diskId !== undefined) this.#checkDisk(body.diskId);
+      if (body.poolId !== undefined) this.#checkPool(body.poolId);
       if (body.name !== undefined) this.#checkName(body.name, jobId);
-      if (body.diskId !== undefined || body.destinationPath !== undefined) {
-        this.#checkOverlap(body.diskId ?? latest.job.diskId, body.destinationPath ?? latest.job.destinationPath, jobId);
+      if (body.poolId !== undefined || body.destinationPath !== undefined) {
+        this.#checkOverlap(body.poolId ?? latest.job.poolId, body.destinationPath ?? latest.job.destinationPath, jobId);
       }
     };
     check();
@@ -213,7 +217,7 @@ class Jobs implements JobService {
     const job: SyncJobChange = { updatedAt: now };
     if (body.name !== undefined) job.name = body.name;
     if (body.sourceSubpath !== undefined) job.sourceSubpath = body.sourceSubpath;
-    if (body.diskId !== undefined) job.diskId = body.diskId;
+    if (body.poolId !== undefined) job.poolId = body.poolId;
     if (body.destinationPath !== undefined) job.destinationPath = body.destinationPath;
     if (body.mirror !== undefined) job.mirror = body.mirror;
     if (body.excludes !== undefined) job.excludes = [...body.excludes];
@@ -237,8 +241,9 @@ class Jobs implements JobService {
 
     // The audit screen shows the detail as it is, so it is a sentence like the other entries', not JSON.
     const subject = `job "${job.job.name}" (${job.share.address} to ${job.job.destinationPath})`;
+    const auditSubject = poolAuditSubject(this.#database.db, { id: job.job.poolId, name: job.poolName });
     const record = (result: "succeeded" | "failed", detail: string): void => {
-      this.#audit.record({ action: "sync-job-delete", disk: { id: job.job.diskId, name: job.diskLabel }, result, detail });
+      this.#audit.record({ action: "sync-job-delete", ...auditSubject, result, detail });
     };
     let deleted: boolean;
     try {
@@ -262,12 +267,12 @@ class Jobs implements JobService {
   #detail(jobId: string): JobDetail {
     const job: SyncJobWithShare | undefined = getSyncJob(this.#database.db, jobId);
     if (job === undefined) throw notFound();
-    return toJobDetail(job, this.#runs(jobId), this.#schedules.nextRun(jobId));
+    return toJobDetail(job, this.#runs(jobId), this.#schedules.nextRun(jobId), this.#diskIds);
   }
 
-  #checkDisk(diskId: string): void {
-    if (getDisk(this.#database.db, diskId) === undefined) {
-      throw new SyncError("invalid-request", "Choose a disk that exists.", { fields: { diskId: "Choose a disk that exists." } });
+  #checkPool(poolId: string): void {
+    if (getPool(this.#database.db, poolId) === undefined) {
+      throw new SyncError("invalid-request", "Choose a disk that exists.", { fields: { poolId: "Choose a disk that exists." } });
     }
   }
 
@@ -278,8 +283,9 @@ class Jobs implements JobService {
     }
   }
 
-  #checkOverlap(diskId: string, destinationPath: string, selfId: string | undefined): void {
-    const other = listJobDestinations(this.#database.db, diskId).find(
+  /** Only within one Pool: jobs on different Pools never overlap, as their files are in different pools (sync 0008). */
+  #checkOverlap(poolId: string, destinationPath: string, selfId: string | undefined): void {
+    const other = listJobDestinations(this.#database.db, poolId).find(
       (destination) => destination.id !== selfId && overlaps(destination.destinationPath, destinationPath),
     );
     if (other === undefined) return;

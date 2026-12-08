@@ -1,0 +1,9 @@
+# source: `zdb -l /dev/sdd1` on OpenZFS 2.1, a hot spare, whose label names no pool
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+------------------------------------
+LABEL 0
+------------------------------------
+    version: 5000
+    state: 3
+    guid: 8800
+    labels = 0 1 2 3

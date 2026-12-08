@@ -2,6 +2,19 @@ import { HelperError } from "../../helper/index.ts";
 import type { Clock } from "../../clock.ts";
 import { delay, type DiskTimings } from "./timings.ts";
 
+export const poolKey = (poolId: string): string => `pool:${poolId}`;
+export const diskKey = (diskId: string): string => `disk:${diskId}`;
+
+const sorted = (ids: readonly string[]): string[] => [...new Set(ids)].toSorted();
+
+/**
+ * The keys an operation on these Pools and Disks holds, in the one order every operation takes them (devices 0007):
+ * the Pools by id, then the Disks by id. Two operations that share a Disk or a Pool so never each wait on the other.
+ */
+export function lockKeys(poolIds: readonly string[], diskIds: readonly string[]): string[] {
+  return [...sorted(poolIds).map(poolKey), ...sorted(diskIds).map(diskKey)];
+}
+
 /**
  * Runs the operations of one key one at a time, in the order they were asked for; other keys run in parallel
  * (devices 0004). A failed operation does not stop the ones behind it.
@@ -18,6 +31,13 @@ export class OperationQueue {
       if (this.#tails.get(key) === tail) this.#tails.delete(key);
     });
     return result;
+  }
+
+  /** Runs the operation once it holds every key, taking them one after the other in the order given (see `lockKeys`). */
+  runHolding<T>(keys: readonly string[], operation: () => Promise<T>): Promise<T> {
+    const [first, ...rest] = keys;
+    if (first === undefined) return operation();
+    return this.run(first, () => this.runHolding(rest, operation));
   }
 }
 

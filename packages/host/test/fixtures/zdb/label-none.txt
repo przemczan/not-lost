@@ -1,0 +1,6 @@
+# source: `zdb -l /dev/sdb` on OpenZFS 2.1, a disk whose pool is on its first partition (exit code 2)
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+failed to unpack label 0
+failed to unpack label 1
+failed to unpack label 2
+failed to unpack label 3

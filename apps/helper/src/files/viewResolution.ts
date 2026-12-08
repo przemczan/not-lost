@@ -67,7 +67,7 @@ export async function resolveTarget(context: HelperContext, target: FileTarget):
   const components = assertSafeRelativePath(target.path);
   const { pool, dataset: scope, datasets } = await context.guard.knownDataset(target.dataset);
   if (datasets.some((dataset) => dataset.encrypted)) throw notAllowed(`Pool ${pool.name} is locked: it has encrypted datasets.`);
-  if (scope.type !== "filesystem") throw notAllowed(`Dataset ${scope.name} is a volume: it has no files.`);
+  if (scope.type !== "filesystem") throw notAllowed(`Dataset ${scope.name} is a zvol: it has no files.`);
   if (!isBrowsable(scope)) throw notAllowed(`Dataset ${scope.name} is not mounted.`);
   const { view } = target;
   const datasetsWithSnapshot = new Set<string>();

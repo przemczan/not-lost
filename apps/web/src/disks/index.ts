@@ -1,6 +1,6 @@
 // What other modules use of the disks module.
 export { DiskAsleepCard } from "./disk-asleep-card.tsx";
-export { DiskConnectionContext, useDiskQuery, useDisksQuery } from "./disk-queries.ts";
+export { DiskConnectionContext, diskPoolId, useDiskQuery, useDisksQuery } from "./disk-queries.ts";
 export type { BadgeTone } from "./disk-labels.ts";
 export { DiskHealthBadge, DiskHealthIcon } from "./disk-health.tsx";
 export { DiskSpace } from "./disk-space.tsx";

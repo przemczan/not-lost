@@ -18,7 +18,8 @@ export interface JobFormValues {
   sourceSubpath: string;
   username: string;
   password: string;
-  diskId: string;
+  /** The Pool the job copies to: the "Disk" select lists each Disk by its label, with its Pool's id as the value. */
+  poolId: string;
   destinationPath: string;
   mirror: boolean;
   /** One pattern per line. */
@@ -57,14 +58,14 @@ export function scheduleOf(values: ScheduleFormValues) {
 
 export type JobFieldErrors = Partial<Record<JobField, string>>;
 
-export function emptyJobForm(diskId = ""): JobFormValues {
+export function emptyJobForm(): JobFormValues {
   return {
     name: "",
     address: "",
     sourceSubpath: "",
     username: "",
     password: "",
-    diskId,
+    poolId: "",
     destinationPath: "",
     mirror: true,
     excludes: "",
@@ -81,7 +82,7 @@ export function jobFormOf(job: JobDetail): JobFormValues {
     sourceSubpath: job.sourceSubpath,
     username: job.username,
     password: "",
-    diskId: job.diskId,
+    poolId: job.poolId,
     destinationPath: job.destinationPath,
     mirror: job.mirror,
     excludes: job.excludes.join("\n"),
@@ -110,7 +111,7 @@ function bodyOf(values: JobFormValues) {
     username: values.username,
     password: values.password,
     sourceSubpath: trimSlashes(values.sourceSubpath),
-    diskId: values.diskId,
+    poolId: values.poolId,
     destinationPath: trimSlashes(values.destinationPath),
     mirror: values.mirror,
     excludes: excludesOf(values.excludes),

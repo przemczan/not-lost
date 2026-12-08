@@ -1,15 +1,25 @@
-import type { DiskAddition, DiskDetail, DiskProblemCode, DiskState, DiskSummary, UpdateDiskBody, UsbDiskListing } from "@notlost/contracts";
+import type {
+  DiskAddition,
+  DiskDetail,
+  DiskProblemCode,
+  DiskState,
+  DiskSummary,
+  PoolSummary,
+  UpdateDiskBody,
+  UsbDiskListing,
+} from "@notlost/contracts";
 
 export type LeaseId = string;
 
 /** Why a browse lease ended, as its holder is told. */
 export type BrowseEndReason = "ended" | "timeout" | "sleep";
 
-/** Why a disk call failed. Besides the problems a disk shows, the others are refusals of a request. */
+/** Why a disk or pool call failed. Besides the problems a Disk or a Pool shows, the others are refusals of a request. */
 export type DiskErrorCode =
   | DiskProblemCode
   | "asleep"
   | "unknown-disk"
+  | "unknown-pool"
   | "run-active"
   | "browse-open"
   | "not-applicable"
@@ -29,26 +39,25 @@ export class DiskError extends Error {
   }
 }
 
-export interface AwakeDisk {
+/** A Pool that is imported and mounted, as a run, a snapshot or a browse uses it (devices 0007). */
+export interface AwakePool {
+  readonly poolId: string;
   readonly poolName: string;
   readonly poolGuid: string;
   /** An encrypted dataset is locked (browse 0005). v1 doesn't unlock. */
   readonly locked: boolean;
 }
 
-export interface EnsuredDisk extends AwakeDisk {
-  readonly diskId: string;
-}
-
-export interface DiskLeases {
+/** The leases that hold a Pool, and so keep each of its Disks awake (devices 0007). */
+export interface PoolLeases {
   /** Held while a run is queued or running; released by its holder. */
-  acquireRun(diskId: string, options: { readonly runId: string; readonly keepAwake: boolean }): LeaseId;
+  acquireRun(poolId: string, options: { readonly runId: string; readonly keepAwake: boolean }): LeaseId;
   /** Ends 10 minutes after its last `touch`. `onEnd` is called once. */
-  acquireBrowse(diskId: string, options: { readonly sessionId: string; readonly onEnd: (reason: BrowseEndReason) => void }): LeaseId;
+  acquireBrowse(poolId: string, options: { readonly sessionId: string; readonly onEnd: (reason: BrowseEndReason) => void }): LeaseId;
   touch(leaseId: LeaseId): void;
   release(leaseId: LeaseId): void;
-  /** An action on the disk, such as a snapshot's: extends its `hand` lease to 10 minutes from now if held; never takes one. */
-  touchHand(diskId: string): void;
+  /** An action on the Pool, such as a snapshot's: extends its `hand` lease to 10 minutes from now if held; never takes one. */
+  touchHand(poolId: string): void;
 }
 
 export interface AdditionRequest {
@@ -58,31 +67,51 @@ export interface AdditionRequest {
   readonly expectedPoolName?: string;
 }
 
-/** What later Tasks (Sync, Snapshots, Browse, Overview) and the routes call. Devices 0004. */
+/**
+ * What the other modules (Sync, Snapshots, Browse, Import, Overview) and the routes call (devices 0004, 0007). A Disk is
+ * what powers up and down; a Pool is what is woken, used and leased.
+ */
 export interface DiskDevices {
   /** Resolved after the first presence pass. */
   readonly ready: Promise<void>;
+
+  // Disks
   list(): DiskSummary[];
   get(diskId: string): DiskDetail | null;
   /** Throws `DiskError("unknown-disk")`. */
   state(diskId: string): DiskState;
-  /** Called on every change of a disk's state or settings, and when a disk is added. Returns the unsubscribe. */
+  /** Called on every change of a Disk's state, settings or Pools, and when a Disk is added. Returns the unsubscribe. */
   onStateChange(listener: (state: DiskState) => void): () => void;
 
-  /** Wakes the disk if it sleeps, and waits for it. Throws `DiskError(code, message)`. */
-  ensureAwake(diskId: string, options?: { readonly signal?: AbortSignal }): Promise<EnsuredDisk>;
-  /** Never wakes. Throws `DiskError("asleep")` and the problem codes when not usable. */
-  requireAwake(diskId: string): AwakeDisk;
-  readonly leases: DiskLeases;
-  /** Ends every browse lease of the disk with `onEnd("sleep")`. */
-  endBrowsing(diskId: string): void;
+  // Pools
+  listPools(): PoolSummary[];
+  getPool(poolId: string): PoolSummary | null;
+  /** The ids of the Disks the Pool sits on, by id. Throws `DiskError("unknown-pool")`. */
+  poolDiskIds(poolId: string): string[];
+  /** Whether one of the Pool's Disks is waking now. Throws `DiskError("unknown-pool")`. */
+  isPoolWaking(poolId: string): boolean;
+  /** Wakes the Pool if it isn't imported, and waits for it. Throws `DiskError(code, message)`. */
+  ensurePoolAwake(poolId: string, options?: { readonly signal?: AbortSignal }): Promise<AwakePool>;
+  /** Never wakes. Throws `DiskError("asleep")`, `"not-found"` or `"unknown-pool"` when the Pool isn't usable now. */
+  requirePoolAwake(poolId: string): AwakePool;
+  readonly leases: PoolLeases;
+  /** Ends every browse lease of the Pool with `onEnd("sleep")`. */
+  endBrowsing(poolId: string): void;
 
-  /** Manual wake: takes or touches the `hand` lease, then wakes. Resolves when the wake ended; failures are in the state. */
+  /** Manual wake of a Pool: takes or touches its `hand` lease, then wakes. Resolves when the wake ended; failures are in the state. */
+  wakePool(poolId: string): Promise<void>;
+  /**
+   * Manual sleep of a Pool: exports it, then sleeps each of its Disks no other leased Pool holds. Throws
+   * `DiskError("run-active" | "browse-open")` before queuing; resolves when the sleep ended.
+   */
+  sleepPool(poolId: string, options?: { readonly endBrowsing?: boolean }): Promise<void>;
+  /** Only with the Pool's problem `pool-in-use-elsewhere`; writes the `pool-import-anyway` audit entry. */
+  importAnyway(poolId: string, options: { readonly confirmed: boolean }): Promise<void>;
+
+  /** Manual wake of a Disk: wakes each of its Pools. */
   wake(diskId: string): Promise<void>;
-  /** Manual sleep. Throws `DiskError("run-active" | "browse-open")` before queuing; resolves when the sleep ended. */
+  /** Manual sleep of a Disk: exports each of its Pools first. Refused as `sleepPool` is, for any of its Pools. */
   sleep(diskId: string, options?: { readonly endBrowsing?: boolean }): Promise<void>;
-  /** Only with the problem `pool-in-use-elsewhere`; writes the `pool-import-anyway` audit entry. */
-  importAnyway(diskId: string, options: { readonly confirmed: boolean }): Promise<void>;
   /** Saves `usbPort` of the candidate the user picked, while the problem is `which-disk`. */
   confirmPort(diskId: string, busId: string): Promise<void>;
   /** Throws `DiskError("label-missing" | "label-in-use" | "unknown-disk")`. */

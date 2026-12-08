@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findDisk, type UsbDevice } from "./recognition.ts";
+import { findDisk, memberOnDevice, type UsbDevice } from "./recognition.ts";
 
 function device(busId: string, serial = "", overrides: Partial<UsbDevice> = {}): UsbDevice {
   return {
@@ -43,5 +43,17 @@ describe("findDisk", () => {
 
   it("is not found when no device has the vendor and product", () => {
     expect(findDisk(withoutSerial, [device("2-1", "", { vendor: "0bda" }), device("2-2", "S9")])).toEqual({ kind: "notFound" });
+  });
+});
+
+describe("memberOnDevice", () => {
+  const members = [
+    { vdevGuid: "11", disk: "sdb", partitionUuid: "uuid-b1", wholeDisk: false },
+    { vdevGuid: "12", disk: "sdc", partitionUuid: null, wholeDisk: true },
+  ];
+
+  it("finds the pool member on one of the device's block devices", () => {
+    expect(memberOnDevice(members, device("2-1", "S1", { blockDevices: ["sdc"] }))).toMatchObject({ vdevGuid: "12" });
+    expect(memberOnDevice(members, device("2-1", "S1", { blockDevices: ["sdz"] }))).toBeUndefined();
   });
 });

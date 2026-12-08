@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { disks, generateSecretKey, migrate, openDatabase, smbShares, encryptSecret, loadSecretKey, type SecretKey } from "@notlost/core";
+import { addDisk, generateSecretKey, migrate, openDatabase, smbShares, encryptSecret, loadSecretKey, type SecretKey } from "@notlost/core";
 import type { FileSystemPort, ZfsPort } from "@notlost/host";
 import {
   FakeDiskPreparation,
@@ -62,8 +62,18 @@ export interface SeedDisk {
   readonly vendor?: string;
   readonly product?: string;
   readonly serial?: string;
+  /** The Pool's name; default `pool-<disk id>`. Ignored without `poolGuid`. */
   readonly poolName?: string | null;
+  /** With a GUID, the Disk gets one Single Pool with one member on it; without, the Disk has no Pool. */
   readonly poolGuid?: string | null;
+  /** The member's vdev GUID; default null, as a migrated Pool's member before its first wake. */
+  readonly vdevGuid?: string | null;
+}
+
+export interface SeededDisk {
+  readonly diskId: string;
+  /** Null when no `poolGuid` was given. */
+  readonly poolId: string | null;
 }
 
 export interface SeedShare {
@@ -81,8 +91,8 @@ export interface TestHost {
   readonly keyPath: string;
   readonly mountRoot: string;
   readonly key: SecretKey;
-  /** The known-disk table the helper reads. */
-  seedDisk(disk: SeedDisk): void;
+  /** A stored Disk, with one Pool when a pool GUID is given: what the helper's known-target checks read. */
+  seedDisk(disk: SeedDisk): SeededDisk;
   seedShare(share: SeedShare): void;
 }
 
@@ -139,22 +149,25 @@ export function createTestHost(options: TestHostOptions): TestHost {
     keyPath,
     mountRoot,
     key,
-    seedDisk({ id = `disk-${++diskCounter}`, vendor = "", product = "", serial = "", poolName = null, poolGuid = null }) {
-      writer.db
-        .insert(disks)
-        .values({
-          id,
-          label: id,
-          usbVendor: vendor,
-          usbProduct: product,
-          usbSerial: serial,
-          usbPort: "",
-          poolName,
-          poolGuid,
-          createdAt: NOW,
-          updatedAt: NOW,
-        })
-        .run();
+    seedDisk({ id = `disk-${++diskCounter}`, vendor = "", product = "", serial = "", poolName = null, poolGuid = null, vdevGuid = null }) {
+      const poolId = poolGuid === null ? null : `pool-${id}`;
+      addDisk(
+        writer.db,
+        {
+          disk: { id, label: id, usbVendor: vendor, usbProduct: product, usbSerial: serial, usbPort: "", usbModel: null, sizeBytes: null },
+          pools:
+            poolId === null || poolGuid === null
+              ? []
+              : [
+                  {
+                    pool: { id: poolId, name: poolName ?? poolId, guid: poolGuid, layout: "single" },
+                    members: [{ diskId: id, vdevGuid, partitionUuid: null, wholeDisk: vdevGuid === null ? null : true }],
+                  },
+                ],
+        },
+        NOW,
+      );
+      return { diskId: id, poolId };
     },
     seedShare({ id, address, username, password }) {
       const encryptedPassword = encryptSecret(key, password, { id, address, username });
@@ -165,7 +178,7 @@ export function createTestHost(options: TestHostOptions): TestHost {
 
 /**
  * The fake file system reports `/<dataset>` as mount point; this points each dataset that has one at `<root>/<dataset>`
- * instead. A volume, or a filesystem without a mountpoint, keeps none.
+ * instead. A zvol, or a filesystem without a mountpoint, keeps none.
  */
 export function relocateMountpoints(fakes: HelperFakes, root: string): void {
   const original = fakes.fileSystem.listDatasets.bind(fakes.fileSystem);

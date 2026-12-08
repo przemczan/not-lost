@@ -9,15 +9,15 @@ import {
   type RetentionSettings,
   type RetentionSource,
 } from "@notlost/contracts";
-import { getRetention, listDatasetRetention, saveDatasetRetention, saveRetention } from "@notlost/core";
-import type { AwakeDisk, DatasetSnapshot, SnapshotEnv } from "./env.ts";
+import { getPoolRetention, listDatasetRetention, saveDatasetRetention, savePoolRetention } from "@notlost/core";
+import type { ImportedPool, DatasetSnapshot, SnapshotEnv } from "./env.ts";
 import { fullNameOf, isWithin, readPoolDatasets, readPoolSnapshots, type PoolDataset, type PoolSnapshot } from "./listing.ts";
 import { selectPrune } from "./prune-rule.ts";
 import { SnapshotError } from "./types.ts";
 
-/** The disk's policy and the datasets' own, by path below the pool, as stored. */
+/** The Pool's policy and the datasets' own, by path below the pool, as stored (snapshots 0006). */
 export interface RetentionPolicies {
-  readonly disk: RetentionPolicy;
+  readonly pool: RetentionPolicy;
   readonly own: ReadonlyMap<string, RetentionPolicy>;
 }
 
@@ -25,7 +25,7 @@ export interface RetentionPolicies {
 export interface EffectivePolicy {
   readonly policy: RetentionPolicy;
   readonly source: RetentionSource;
-  /** The path below the pool of the dataset whose own policy it is; null for the disk's. */
+  /** The path below the pool of the dataset whose own policy it is; null for the Pool's. */
   readonly fromPath: string | null;
 }
 
@@ -35,19 +35,20 @@ export const pathOf = (dataset: string, pool: string): string => (dataset === po
 /** A path below the pool as a full ZFS name. */
 export const datasetOf = (path: string, pool: string): string => (path === "" ? pool : `${pool}/${path}`);
 
-export function readPolicies(env: SnapshotEnv, diskId: string): RetentionPolicies {
-  const disk = getRetention(env.db, diskId);
-  if (disk === null) throw new SnapshotError("not-found", "There is no such disk.");
-  return { disk, own: new Map(listDatasetRetention(env.db, diskId).map((row) => [row.datasetPath, row.policy])) };
+export function readPolicies(env: SnapshotEnv, poolId: string): RetentionPolicies {
+  const pool = getPoolRetention(env.db, poolId);
+  if (pool === null) throw new SnapshotError("not-found", "There is no such pool.");
+  return { pool, own: new Map(listDatasetRetention(env.db, poolId).map((row) => [row.datasetPath, row.policy])) };
 }
 
-export function readRetentionSettings(env: SnapshotEnv, diskId: string): RetentionSettings {
-  const { disk, own } = readPolicies(env, diskId);
-  return { disk, datasets: [...own].map(([path, policy]) => ({ path, policy })) };
+/** The Pool's policy goes out as `disk`, the contract's name for it. */
+export function readRetentionSettings(env: SnapshotEnv, poolId: string): RetentionSettings {
+  const { pool, own } = readPolicies(env, poolId);
+  return { disk: pool, datasets: [...own].map(([path, policy]) => ({ path, policy })) };
 }
 
 /**
- * A dataset's effective policy: its own, else its nearest parent's own, else the disk's, each inherited whole. Only an
+ * A dataset's effective policy: its own, else its nearest parent's own, else the Pool's, each inherited whole. Only an
  * existing dataset's parents are looked at, so a stored policy of a dataset that no longer exists is never used.
  */
 export function effectivePolicy(policies: RetentionPolicies, path: string): EffectivePolicy {
@@ -57,7 +58,7 @@ export function effectivePolicy(policies: RetentionPolicies, path: string): Effe
     const policy = policies.own.get(candidate);
     if (policy !== undefined) return { policy, source: candidate === path ? "own" : "parent", fromPath: candidate };
   }
-  return { policy: policies.disk, source: "disk", fromPath: null };
+  return { policy: policies.pool, source: "pool", fromPath: null };
 }
 
 /** The route checked it already; a caller that skipped the route gets the same rule. */
@@ -74,18 +75,18 @@ function confirmLowering(before: RetentionPolicy, after: RetentionPolicy, option
   }
 }
 
-/** The disk's policy, which is the root dataset's effective one; works while the disk is asleep. */
-export function writeDiskRetention(
+/** The Pool's policy, which is the root dataset's effective one; works while the Pool is not imported. */
+export function writePoolRetention(
   env: SnapshotEnv,
-  diskId: string,
+  poolId: string,
   policy: RetentionPolicy,
   options: { readonly confirmLowering?: boolean },
 ): RetentionSettings {
-  const current = readPolicies(env, diskId);
+  const current = readPolicies(env, poolId);
   const checked = checkedPolicy(policy);
-  confirmLowering(current.disk, checked, options);
-  saveRetention(env.db, diskId, checked);
-  return readRetentionSettings(env, diskId);
+  confirmLowering(current.pool, checked, options);
+  savePoolRetention(env.db, poolId, checked);
+  return readRetentionSettings(env, poolId);
 }
 
 /** The dataset's path below the pool, refusing one the pool doesn't have. */
@@ -96,37 +97,37 @@ export function existingPath(datasets: readonly PoolDataset[], pool: string, dat
   return pathOf(dataset, pool);
 }
 
-/** The policies as they would be with `path`'s own policy set, or removed with null; the root's is the disk's. */
+/** The policies as they would be with `path`'s own policy set, or removed with null; the root's is the Pool's. */
 function withOwn(policies: RetentionPolicies, path: string, policy: RetentionPolicy | null): RetentionPolicies {
   if (path === "") {
     if (policy === null) throw new SnapshotError("root-dataset", "The root dataset has no parent. Edit the disk's policy instead.");
-    return { disk: policy, own: policies.own };
+    return { pool: policy, own: policies.own };
   }
   const own = new Map(policies.own);
   if (policy === null) own.delete(path);
   else own.set(path, policy);
-  return { disk: policies.disk, own };
+  return { pool: policies.pool, own };
 }
 
 /**
  * A dataset's own policy, or null for its parent's; needs the pool, since the dataset must exist. Compares the
- * dataset's effective policy before and after. The caller holds the disk's mutex.
+ * dataset's effective policy before and after. The caller holds the Pool's mutex.
  */
 export async function writeDatasetRetention(
   env: SnapshotEnv,
-  disk: AwakeDisk,
+  pool: ImportedPool,
   dataset: string,
   policy: RetentionPolicy | null,
   options: { readonly confirmLowering?: boolean },
 ): Promise<RetentionSettings> {
-  const path = existingPath(await readPoolDatasets(env.helper, disk.pool), disk.pool, dataset);
+  const path = existingPath(await readPoolDatasets(env.helper, pool.pool), pool.pool, dataset);
   if (path === "") throw new SnapshotError("root-dataset", "The root dataset has no policy of its own. Edit the disk's policy instead.");
   const checked = policy === null ? null : checkedPolicy(policy);
-  const current = readPolicies(env, disk.diskId);
+  const current = readPolicies(env, pool.poolId);
   const after = withOwn(current, path, checked);
   confirmLowering(effectivePolicy(current, path).policy, effectivePolicy(after, path).policy, options);
-  saveDatasetRetention(env.db, disk.diskId, path, checked, env.clock().toISOString());
-  return readRetentionSettings(env, disk.diskId);
+  saveDatasetRetention(env.db, pool.poolId, path, checked, env.clock().toISOString());
+  return readRetentionSettings(env, pool.poolId);
 }
 
 /** A `dataset@name` a prune would destroy, with what the preview and the log show of it. */
@@ -179,20 +180,20 @@ export async function reclaimBytesOf(env: SnapshotEnv, targets: readonly Dataset
 }
 
 /**
- * What the next prune would remove if the edited dataset's own policy (the disk's without one) were `policy`: in that
- * dataset and in each one below it that would inherit it. The caller holds the disk's mutex.
+ * What the next prune would remove if the edited dataset's own policy (the Pool's without one) were `policy`: in that
+ * dataset and in each one below it that would inherit it. The caller holds the Pool's mutex.
  */
-export async function previewRetention(env: SnapshotEnv, disk: AwakeDisk, body: PreviewRetentionBody): Promise<RetentionPreview> {
-  const datasets = await readPoolDatasets(env.helper, disk.pool);
-  const path = body.dataset === undefined ? "" : existingPath(datasets, disk.pool, body.dataset);
-  const after = withOwn(readPolicies(env, disk.diskId), path, body.policy === null ? null : checkedPolicy(body.policy));
-  const edited = datasetOf(path, disk.pool);
+export async function previewRetention(env: SnapshotEnv, pool: ImportedPool, body: PreviewRetentionBody): Promise<RetentionPreview> {
+  const datasets = await readPoolDatasets(env.helper, pool.pool);
+  const path = body.dataset === undefined ? "" : existingPath(datasets, pool.pool, body.dataset);
+  const after = withOwn(readPolicies(env, pool.poolId), path, body.policy === null ? null : checkedPolicy(body.policy));
+  const edited = datasetOf(path, pool.pool);
   const from = effectivePolicy(after, path).fromPath;
   const inheriting = datasets
     .map((dataset) => dataset.name)
-    .filter((dataset) => isWithin(dataset, edited) && effectivePolicy(after, pathOf(dataset, disk.pool)).fromPath === from);
-  const snapshots = await readPoolSnapshots(env.helper, disk.pool);
-  const { destroy } = selectPruneTargets(snapshots, inheriting, disk.pool, after, env.viewed(disk.diskId));
+    .filter((dataset) => isWithin(dataset, edited) && effectivePolicy(after, pathOf(dataset, pool.pool)).fromPath === from);
+  const snapshots = await readPoolSnapshots(env.helper, pool.pool);
+  const { destroy } = selectPruneTargets(snapshots, inheriting, pool.pool, after, env.viewed(pool.poolId));
   if (destroy.length === 0) return { available: true, wouldRemove: [], reclaimBytes: 0 };
   const wouldRemove = destroy.map(({ dataset, name, snapshot }): PrunedSnapshot => ({
     dataset,

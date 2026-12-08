@@ -43,7 +43,7 @@ describe("a job's snapshot target", () => {
       dataset("tank/a/off", { canMount: "off", mounted: false }),
       dataset("tank/a/unmounted", { mounted: false }),
       dataset("tank/a/legacy", { mountpoint: null }),
-      dataset("tank/a/vol", { type: "volume", mountpoint: null, canMount: null, mounted: false }),
+      dataset("tank/a/vol", { type: "zvol", mountpoint: null, canMount: null, mounted: false }),
     ];
     for (const below of ["off", "unmounted", "legacy", "vol"]) {
       expect(resolveJobTarget(datasets, "tank", `a/${below}/x`)).toEqual({ dataset: "tank/a", source: "job" });

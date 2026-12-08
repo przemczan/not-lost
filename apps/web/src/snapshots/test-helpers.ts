@@ -27,7 +27,7 @@ export function makeDataset(name: string, overrides: Partial<DatasetSummary> = {
     mountpoint: `/mnt/${name}`,
     browsable: true,
     snapshotCount: 0,
-    retention: { source: "disk", from: null, policy: { days: 7, weeks: 4, months: 6, years: 0 } },
+    retention: { source: "pool", from: null, policy: { days: 7, weeks: 4, months: 6, years: 0 } },
     jobs: [],
     ...overrides,
   };

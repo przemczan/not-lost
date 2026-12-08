@@ -22,7 +22,15 @@ const DAY = 24 * HOUR;
 const NOW = Date.parse("2026-12-07T13:30:00.000Z");
 
 function scheduled(overrides: Partial<ScheduledRun> = {}): ScheduledRun {
-  return { jobId: "j1", jobName: "Photos", diskId: "d1", at: "2026-12-07T19:00:00.000Z", expectedDurationMs: HOUR, ...overrides };
+  return {
+    jobId: "j1",
+    jobName: "Photos",
+    poolId: "p1",
+    diskIds: ["d1"],
+    at: "2026-12-07T19:00:00.000Z",
+    expectedDurationMs: HOUR,
+    ...overrides,
+  };
 }
 
 function timelineRun(overrides: Partial<TimelineRun> = {}): TimelineRun {
@@ -30,7 +38,8 @@ function timelineRun(overrides: Partial<TimelineRun> = {}): TimelineRun {
     id: "r1",
     jobId: "j1",
     jobName: "Photos",
-    diskId: "d1",
+    poolId: "p1",
+    diskIds: ["d1"],
     status: "succeeded",
     startedAt: "2026-12-07T08:00:00.000Z",
     endedAt: "2026-12-07T08:47:00.000Z",

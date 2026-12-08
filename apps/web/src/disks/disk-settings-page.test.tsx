@@ -7,7 +7,7 @@ const base = {
   "GET /api/session": signedIn,
   "GET /api/notices/summary": noUnseen,
   "GET /api/disks/d1": () => Response.json(makeDisk()),
-  "GET /api/disks/d1/retention": () =>
+  "GET /api/pools/p1/retention": () =>
     Response.json({
       disk: { days: 7, weeks: 1, months: 6, years: 0 },
       datasets: [
@@ -39,7 +39,7 @@ describe("Disk › Settings", () => {
   });
 
   it("shows an em dash for Retention, still linking to Snapshots, until it loads", async () => {
-    mockApi({ ...base, "GET /api/disks/d1/retention": () => new Promise<Response>(() => undefined) });
+    mockApi({ ...base, "GET /api/pools/p1/retention": () => new Promise<Response>(() => undefined) });
     renderApp("/disks/d1/settings");
 
     const link = await screen.findByRole("link", { name: "Edit in Snapshots" });

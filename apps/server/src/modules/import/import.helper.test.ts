@@ -2,10 +2,19 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
-import { decryptSecret, insertDisk, listDisks, listSyncJobs, openDatabase, type SyncJobWithShare } from "@notlost/core";
+import {
+  decryptSecret,
+  listDisks,
+  listPoolMembers,
+  listPoolsOnDisk,
+  listSyncJobs,
+  openDatabase,
+  type SyncJobWithShare,
+} from "@notlost/core";
 import { startTestHelper, type TestHelper } from "@notlost/helper/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHelperClient } from "../../helper/index.ts";
+import { seedDisk } from "../disks/test-kit.ts";
 import { runNasSyncImport } from "./index.ts";
 
 const PASSWORDS = ["pw-photos-1", "pw-docs-2", "pw-overlap-3", "pw-clash-4", "pw-outside-5", "pw-mismatch-6", "pw-gone-7", "pw-known-8"];
@@ -48,6 +57,27 @@ function stored(test: TestHelper): { readonly jobs: SyncJobWithShare[]; readonly
   const database = openDatabase(test.host.databasePath, { readonly: true });
   try {
     return { jobs: listSyncJobs(database.db), diskLabels: listDisks(database.db).map((disk) => disk.label) };
+  } finally {
+    database.sqlite.close();
+  }
+}
+
+/** Each Disk's Pools by name, with the Disks each Pool's members are on. */
+function storedPools(
+  test: TestHelper,
+): Record<string, { readonly id: string; readonly name: string; readonly memberDisks: (string | null)[] }[]> {
+  const database = openDatabase(test.host.databasePath, { readonly: true });
+  try {
+    return Object.fromEntries(
+      listDisks(database.db).map((disk) => [
+        disk.label,
+        listPoolsOnDisk(database.db, disk.id).map((pool) => ({
+          id: pool.id,
+          name: pool.name,
+          memberDisks: listPoolMembers(database.db, pool.id).map((member) => member.diskId),
+        })),
+      ]),
+    );
   } finally {
     database.sqlite.close();
   }
@@ -107,22 +137,15 @@ function seedHost(test: TestHelper): void {
   const knownGuid = zfsHost.addPool({ name: "known", devices: ["sdd"] });
   const database = openDatabase(test.host.databasePath);
   try {
-    insertDisk(
-      database.db,
-      {
-        id: "d-known",
-        label: "Known",
-        usbVendor: "0781",
-        usbProduct: "5583",
-        usbSerial: "S4",
-        usbPort: "2-4",
-        usbModel: null,
-        sizeBytes: null,
-        poolName: "known",
-        poolGuid: knownGuid,
-      },
-      new Date().toISOString(),
-    );
+    seedDisk(database.db, {
+      id: "d-known",
+      label: "Known",
+      serial: "S4",
+      busId: "2-4",
+      poolName: "known",
+      guid: knownGuid,
+      poolId: "p-known",
+    });
   } finally {
     database.sqlite.close();
   }
@@ -148,6 +171,11 @@ describe("importing nas-sync on a real helper", () => {
 
     const { jobs, diskLabels } = stored(test);
     expect(diskLabels.toSorted()).toEqual(["Backup A", "Known"]);
+    // Each imported device is a Disk with its one Pool, and its jobs sync to that Pool.
+    const pools = storedPools(test);
+    const backupA = pools["Backup A"]?.[0];
+    expect(pools["Backup A"]).toEqual([{ id: expect.any(String), name: "tank", memberDisks: [expect.any(String)] }]);
+    expect(pools["Known"]).toEqual([{ id: "p-known", name: "known", memberDisks: ["d-known"] }]);
     const byName = new Map(jobs.map((job) => [job.job.name, job]));
     expect([...byName.keys()].toSorted()).toEqual(["d1", "docs", "photos"]);
     expect(byName.get("photos")).toMatchObject({
@@ -160,8 +188,12 @@ describe("importing nas-sync on a real helper", () => {
         enabled: true,
         schedule: { kind: "weekly", weekdays: [1, 2, 3, 4, 5], time: "02:00" },
       },
+      poolName: "tank",
       diskLabel: "Backup A",
     });
+    expect(byName.get("photos")?.job.poolId).toBe(backupA?.id);
+    expect(byName.get("docs")?.job.poolId).toBe(backupA?.id);
+    expect(byName.get("d1")?.job.poolId).toBe("p-known");
     expect(byName.get("docs")?.job).toMatchObject({ enabled: false, sourceSubpath: "", destinationPath: "docs" });
     expect(byName.get("d1")).toMatchObject({ diskLabel: "Known", job: { destinationPath: "d1", schedule: null } });
     for (const [name, password] of [

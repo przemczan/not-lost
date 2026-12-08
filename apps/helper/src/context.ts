@@ -1,4 +1,4 @@
-import { listKnownDisks, loadSecretKey, readSmbShare, type Database, type SecretKey, type SmbShareCredentials } from "@notlost/core";
+import { listKnownTargets, loadSecretKey, readSmbShare, type Database, type SecretKey, type SmbShareCredentials } from "@notlost/core";
 import type { DiskPreparationPort, FileSystemPort, RsyncPort, SmartPort, SmbPort, UsbPort, ZfsPort } from "@notlost/host";
 import { BlockUsage, type BlockUsageOptions } from "./blockUsage.ts";
 import { ConfirmationStore } from "./confirmations.ts";
@@ -73,11 +73,11 @@ function withDatabase<Result>(openDb: () => Database, read: (database: Database)
 }
 
 export function createHelperContext(options: HelperContextOptions): HelperContext {
-  const readKnownDisks = () => withDatabase(options.openDb, ({ db }) => listKnownDisks(db));
+  const readKnownTargets = () => withDatabase(options.openDb, ({ db }) => listKnownTargets(db));
   const guard = new TargetGuard({
     usb: options.ports.usb,
     fileSystem: options.ports.fileSystem,
-    readKnownDisks,
+    readKnownTargets,
     protectedPools: options.protectedPools,
     detectRootPool: options.detectRootPool ?? (() => detectRootPool()),
   });
@@ -92,7 +92,7 @@ export function createHelperContext(options: HelperContextOptions): HelperContex
       diskPreparation: options.ports.diskPreparation,
       blockUsage: new BlockUsage(options.blockUsage),
       preparingDisks,
-      readKnownDisks,
+      readKnownTargets,
       isSystemPool: (name) => guard.isSystemPool(name),
     }),
     preparingDisks,

@@ -28,7 +28,7 @@ function setUp(options: Partial<TestHostOptions> = {}): void {
     name: "tank",
     guid: "111",
     imported: true,
-    datasets: [{ name: "data" }, { name: "data/child" }, { name: "other" }, { name: "vm", type: "volume" }],
+    datasets: [{ name: "data" }, { name: "data/child" }, { name: "other" }, { name: "vm", type: "zvol" }],
   });
   host.seedDisk({ poolName: "tank", poolGuid: tankGuid });
 }
@@ -71,69 +71,85 @@ async function snapshotNames(): Promise<string[]> {
 describe("read-only operations", () => {
   it("pass the host's answers through and satisfy the result schemas", async () => {
     host.fakes.zfsHost.addPool({ name: "other", guid: "222" });
-    const importable = await handlers()["zpool.listImportable"]({}, call);
+    const importable = await handlers()["pool.listImportable"]({}, call);
     expect(importable.pools.map((pool) => pool.name)).toEqual(["other"]);
-    expect(helperOperations["zpool.listImportable"].result.safeParse(importable).success).toBe(true);
-    const imported = await handlers()["zpool.listImported"]({}, call);
-    expect(helperOperations["zpool.listImported"].result.safeParse(imported).success).toBe(true);
+    expect(helperOperations["pool.listImportable"].result.safeParse(importable).success).toBe(true);
+    const imported = await handlers()["pool.listImported"]({}, call);
+    expect(helperOperations["pool.listImported"].result.safeParse(imported).success).toBe(true);
     const version = await handlers()["zfs.version"]({}, call);
     expect(helperOperations["zfs.version"].result.safeParse(version).success).toBe(true);
-    const datasets = await handlers()["zfs.listDatasets"]({ pool: "tank" }, call);
+    const datasets = await handlers()["dataset.list"]({ pool: "tank" }, call);
     expect(datasets.datasets.map((dataset) => [dataset.name, dataset.type])).toEqual([
       ["tank", "filesystem"],
       ["tank/data", "filesystem"],
       ["tank/data/child", "filesystem"],
       ["tank/other", "filesystem"],
-      ["tank/vm", "volume"],
+      ["tank/vm", "zvol"],
     ]);
-    expect(helperOperations["zfs.listDatasets"].result.safeParse(datasets).success).toBe(true);
+    expect(helperOperations["dataset.list"].result.safeParse(datasets).success).toBe(true);
+  });
+
+  it("lists each pool's layout and members as the labels give them", async () => {
+    const members = [
+      { vdevGuid: "31", disk: "sdb", partitionUuid: "7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917", wholeDisk: false },
+      { vdevGuid: "32", disk: "sdc", partitionUuid: null, wholeDisk: true },
+    ];
+    host.fakes.zfsHost.addPool({ name: "mirrored", guid: "333", members });
+    const importable = await handlers()["pool.listImportable"]({}, call);
+    expect(importable.pools).toEqual([
+      { name: "mirrored", guid: "333", state: "ONLINE", heldElsewhere: false, devices: ["sdb", "sdc"], layout: "mirror", members },
+    ]);
+    const imported = await handlers()["pool.listImported"]({}, call);
+    expect(imported.pools.map(({ name, layout, members: listed }) => ({ name, layout, members: listed }))).toEqual([
+      { name: "tank", layout: "single", members: [] },
+    ]);
   });
 });
 
 describe("known and system pools", () => {
   it("refuses a pool that is not imported with NotFound", async () => {
-    expect(await codeOf(handlers()["zfs.listDatasets"]({ pool: "ghost" }, call))).toBe("NotFound");
+    expect(await codeOf(handlers()["dataset.list"]({ pool: "ghost" }, call))).toBe("NotFound");
     expect(await codeOf(handlers()["zfs.listSnapshots"]({ pool: "ghost" }, call))).toBe("NotFound");
   });
 
   it("refuses an imported pool that is not in the disks table with NotAllowed", async () => {
     host.fakes.zfsHost.addPool({ name: "stranger", guid: "333", imported: true });
-    expect(await codeOf(handlers()["zfs.listDatasets"]({ pool: "stranger" }, call))).toBe("NotAllowed");
-    expect(await codeOf(handlers()["zpool.export"]({ pool: "stranger" }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["dataset.list"]({ pool: "stranger" }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["pool.export"]({ pool: "stranger" }, call))).toBe("NotAllowed");
   });
 
   it("refuses a protected pool even when a disks row names it", async () => {
     setUp({ protectedPools: ["tank"] });
     expect(await codeOf(handlers()["zfs.listSnapshots"]({ pool: "tank" }, call))).toBe("NotAllowed");
-    expect(await codeOf(handlers()["zpool.export"]({ pool: "tank" }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["pool.export"]({ pool: "tank" }, call))).toBe("NotAllowed");
   });
 
   it("refuses the root pool even when a disks row names it", async () => {
     setUp({ rootPool: "tank" });
-    expect(await codeOf(handlers()["zfs.mount"]({ dataset: "tank/data" }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["dataset.mount"]({ dataset: "tank/data" }, call))).toBe("NotAllowed");
   });
 
   it("refuses a system pool before looking at the disks table", async () => {
     setUp({ rootPool: "rpool", protectedPools: ["bpool"] });
     host.fakes.zfsHost.addPool({ name: "rpool", guid: "444", imported: true });
     host.fakes.zfsHost.addPool({ name: "bpool", guid: "555" });
-    expect(await codeOf(handlers()["zfs.listDatasets"]({ pool: "rpool" }, call))).toBe("NotAllowed");
-    expect(await codeOf(handlers()["zpool.import"]({ guid: "555" }, call))).toBe("NotAllowed");
-    expect(await codeOf(handlers()["zpool.importForce"]({ guid: "555" }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["dataset.list"]({ pool: "rpool" }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["pool.import"]({ guid: "555" }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["pool.importForce"]({ guid: "555" }, call))).toBe("NotAllowed");
   });
 });
 
 describe("contract schemas carry the syntax rules", () => {
   it("rejects a pool or dataset name with a leading dash", () => {
-    expect(helperOperations["zfs.listDatasets"].arguments.safeParse({ pool: "-r" }).success).toBe(false);
-    expect(helperOperations["zfs.mount"].arguments.safeParse({ dataset: "-a" }).success).toBe(false);
+    expect(helperOperations["dataset.list"].arguments.safeParse({ pool: "-r" }).success).toBe(false);
+    expect(helperOperations["dataset.mount"].arguments.safeParse({ dataset: "-a" }).success).toBe(false);
   });
 
   it("rejects injection strings in names and bus ids", () => {
     for (const pool of ["tank; rm -rf /", "$(reboot)", "tank\nx", "tank`id`"]) {
-      expect(helperOperations["zpool.export"].arguments.safeParse({ pool }).success).toBe(false);
+      expect(helperOperations["pool.export"].arguments.safeParse({ pool }).success).toBe(false);
     }
-    expect(helperOperations["zfs.mount"].arguments.safeParse({ dataset: "tank/$(reboot)" }).success).toBe(false);
+    expect(helperOperations["dataset.mount"].arguments.safeParse({ dataset: "tank/$(reboot)" }).success).toBe(false);
   });
 
   it("accepts only the app's names for a new snapshot, and any valid name for hold, release and destroy", () => {
@@ -147,85 +163,85 @@ describe("contract schemas carry the syntax rules", () => {
     expect(destroy.safeParse({ pool: "tank", names: [SNAPSHOT], dryRun: true }).success).toBe(false);
   });
 });
-describe("zpool.import and zpool.importForce", () => {
+describe("pool.import and pool.importForce", () => {
   beforeEach(() => {
     host.fakes.zfsHost.addPool({ name: "backup", guid: "777" });
   });
 
   it("refuses a GUID that is not importable", async () => {
-    expect(await codeOf(handlers()["zpool.import"]({ guid: "999" }, call))).toBe("NotFound");
+    expect(await codeOf(handlers()["pool.import"]({ guid: "999" }, call))).toBe("NotFound");
   });
 
   it("imports a listed pool unforced and notes it as the helper's", async () => {
-    expect(await handlers()["zpool.import"]({ guid: "777" }, call)).toEqual({});
+    expect(await handlers()["pool.import"]({ guid: "777" }, call)).toEqual({});
     expect((await host.fakes.fileSystem.listImportedPools()).map((pool) => pool.name)).toContain("backup");
     expect(host.context.guard.isKnownPoolGuid("777")).toBe(true);
   });
 
   it("never forces: a pool held elsewhere surfaces PoolInUseElsewhere", async () => {
     host.fakes.zfsHost.addPool({ name: "held", guid: "888", heldElsewhere: true });
-    await expect(handlers()["zpool.import"]({ guid: "888" }, call)).rejects.toMatchObject({ name: "PoolInUseElsewhere" });
+    await expect(handlers()["pool.import"]({ guid: "888" }, call)).rejects.toMatchObject({ name: "PoolInUseElsewhere" });
     expect((await host.fakes.fileSystem.listImportedPools()).map((pool) => pool.name)).not.toContain("held");
   });
 
   it("forces only a known GUID", async () => {
     host.fakes.zfsHost.addPool({ name: "held", guid: "888", heldElsewhere: true });
-    expect(await codeOf(handlers()["zpool.importForce"]({ guid: "888" }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["pool.importForce"]({ guid: "888" }, call))).toBe("NotAllowed");
     host.seedDisk({ poolName: "held", poolGuid: "888" });
-    expect(await handlers()["zpool.importForce"]({ guid: "888" }, call)).toEqual({});
+    expect(await handlers()["pool.importForce"]({ guid: "888" }, call)).toEqual({});
     expect((await host.fakes.fileSystem.listImportedPools()).map((pool) => pool.name)).toContain("held");
   });
 
   it("answers Busy for a second import of the same pool while the first runs", async () => {
     const release = slowDown(host.fakes.fileSystem, "importPool");
-    const first = handlers()["zpool.import"]({ guid: "777" }, call);
-    expect(await codeOf(handlers()["zpool.import"]({ guid: "777" }, call))).toBe("Busy");
+    const first = handlers()["pool.import"]({ guid: "777" }, call);
+    expect(await codeOf(handlers()["pool.import"]({ guid: "777" }, call))).toBe("Busy");
     release();
     await first;
   });
 });
 
-describe("zpool.export", () => {
+describe("pool.export", () => {
   it("exports an idle known pool", async () => {
-    expect(await handlers()["zpool.export"]({ pool: "tank" }, call)).toEqual({});
+    expect(await handlers()["pool.export"]({ pool: "tank" }, call)).toEqual({});
     expect(await host.fakes.fileSystem.listImportedPools()).toEqual([]);
   });
 
   it.each(["rsync", "files"] as const)("is Busy while %s uses the pool", async (user) => {
     const end = host.context.poolUse.begin("tank", user);
-    expect(await codeOf(handlers()["zpool.export"]({ pool: "tank" }, call))).toBe("Busy");
+    expect(await codeOf(handlers()["pool.export"]({ pool: "tank" }, call))).toBe("Busy");
     expect((await host.fakes.fileSystem.listImportedPools()).length).toBe(1);
     end();
-    await handlers()["zpool.export"]({ pool: "tank" }, call);
+    await handlers()["pool.export"]({ pool: "tank" }, call);
   });
 
   it("answers Busy for a second export while the first runs", async () => {
     const release = slowDown(host.fakes.fileSystem, "exportPool");
-    const first = handlers()["zpool.export"]({ pool: "tank" }, call);
-    expect(await codeOf(handlers()["zpool.export"]({ pool: "tank" }, call))).toBe("Busy");
+    const first = handlers()["pool.export"]({ pool: "tank" }, call);
+    expect(await codeOf(handlers()["pool.export"]({ pool: "tank" }, call))).toBe("Busy");
     release();
     await first;
   });
 });
 
-describe("zfs.mount and zfs.unmount", () => {
+describe("dataset.mount and dataset.unmount", () => {
   it("refuses a dataset the pool does not have", async () => {
-    expect(await codeOf(handlers()["zfs.unmount"]({ dataset: "tank/missing" }, call))).toBe("NotFound");
-    expect(await codeOf(handlers()["zfs.mount"]({ dataset: "ghost/data" }, call))).toBe("NotFound");
+    expect(await codeOf(handlers()["dataset.unmount"]({ dataset: "tank/missing" }, call))).toBe("NotFound");
+    expect(await codeOf(handlers()["dataset.mount"]({ dataset: "ghost/data" }, call))).toBe("NotFound");
   });
 
   it("unmounts and mounts a dataset", async () => {
-    await handlers()["zfs.unmount"]({ dataset: "tank/data" }, call);
+    await handlers()["dataset.unmount"]({ dataset: "tank/data" }, call);
     expect((await host.fakes.fileSystem.listDatasets("tank")).find((dataset) => dataset.name === "tank/data")?.mounted).toBe(false);
-    await handlers()["zfs.mount"]({ dataset: "tank/data" }, call);
+    await handlers()["dataset.mount"]({ dataset: "tank/data" }, call);
     expect((await host.fakes.fileSystem.listDatasets("tank")).find((dataset) => dataset.name === "tank/data")?.mounted).toBe(true);
   });
 
   it("refuses to unmount while the pool is used, but still mounts", async () => {
     const end = host.context.poolUse.begin("tank", "rsync");
-    expect(await codeOf(handlers()["zfs.unmount"]({ dataset: "tank/data" }, call))).toBe("Busy");
+    expect(await codeOf(handlers()["dataset.unmount"]({ dataset: "tank/data" }, call))).toBe("Busy");
     await host.fakes.fileSystem.unmountDataset("tank/data");
-    expect(await codeOf(handlers()["zfs.mount"]({ dataset: "tank/data" }, call))).toBe("none");
+    expect(await codeOf(handlers()["dataset.mount"]({ dataset: "tank/data" }, call))).toBe("none");
     end();
   });
 });
@@ -286,7 +302,7 @@ describe("zfs.snapshot", () => {
     expect(await snapshotTargets()).toEqual([`tank/data/child@${SNAPSHOT}`, `tank/data@${SNAPSHOT}`]);
   });
 
-  it("snapshots a volume", async () => {
+  it("snapshots a zvol", async () => {
     await handlers()["zfs.snapshot"]({ dataset: "tank/vm", name: SNAPSHOT }, call);
     expect(await snapshotTargets()).toEqual([`tank/vm@${SNAPSHOT}`]);
   });

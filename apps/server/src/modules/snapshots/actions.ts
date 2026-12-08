@@ -6,7 +6,7 @@ import {
   type RemovalRefusalReason,
   type SnapshotNamesBody,
 } from "@notlost/contracts";
-import { auditResults, destroyOne, stopsRequest, type AwakeDisk, type DatasetSnapshot, type SnapshotEnv } from "./env.ts";
+import { auditResults, destroyOne, stopsRequest, type ImportedPool, type DatasetSnapshot, type SnapshotEnv } from "./env.ts";
 import { messageOf } from "./errors.ts";
 import { fullNameOf, hasNotLostHold, readPoolDatasets, readPoolSnapshots, shallowestFirst, type PoolSnapshot } from "./listing.ts";
 import { existingPath, reclaimBytesOf } from "./retention.ts";
@@ -32,16 +32,16 @@ const NOT_FOUND: Refusal = { reason: "not-found", message: "There is no such sna
  */
 async function resolveTargets(
   env: SnapshotEnv,
-  disk: AwakeDisk,
+  pool: ImportedPool,
   request: SnapshotNamesBody,
   options: { readonly confirm: boolean },
 ): Promise<ActionTarget[]> {
   const scope = request.dataset ?? null;
-  if (scope !== null) existingPath(await readPoolDatasets(env.helper, disk.pool), disk.pool, scope);
-  const snapshots = await readPoolSnapshots(env.helper, disk.pool);
+  if (scope !== null) existingPath(await readPoolDatasets(env.helper, pool.pool), pool.pool, scope);
+  const snapshots = await readPoolSnapshots(env.helper, pool.pool);
   const targets = [...new Set(request.names)].flatMap((name): ActionTarget[] => {
     const holders = snapshots.filter((snapshot) => snapshot.name === name && (scope === null || snapshot.dataset === scope));
-    if (holders.length === 0) return [{ dataset: scope ?? disk.pool, name, snapshot: undefined }];
+    if (holders.length === 0) return [{ dataset: scope ?? pool.pool, name, snapshot: undefined }];
     return holders.toSorted(shallowestFirst).map((snapshot) => ({ dataset: snapshot.dataset, name, snapshot }));
   });
   if (targets.length > MAX_DESTROY_NAMES) {
@@ -86,7 +86,7 @@ function refuseWholeNames(targets: readonly ActionTarget[], refusals: Map<Action
  */
 async function planRemoval(
   env: SnapshotEnv,
-  disk: AwakeDisk,
+  pool: ImportedPool,
   request: SnapshotNamesBody,
   targets: readonly ActionTarget[],
 ): Promise<{
@@ -95,7 +95,7 @@ async function planRemoval(
   readonly total: number | null;
 }> {
   const wholeDisk = request.dataset === undefined;
-  const viewed = env.viewed(disk.diskId);
+  const viewed = env.viewed(pool.poolId);
   const refusals = new Map<ActionTarget, Refusal>();
   for (const target of targets) {
     const refusal = removalRefusal(target, viewed);
@@ -121,9 +121,9 @@ async function planRemoval(
 }
 
 /** The dry run of a removal: what would go, what is refused and why, the Other names, and the space freed together. */
-export async function previewRemoval(env: SnapshotEnv, disk: AwakeDisk, request: SnapshotNamesBody): Promise<RemovalPreview> {
-  const targets = await resolveTargets(env, disk, request, { confirm: false });
-  const { refusals, reclaim, total } = await planRemoval(env, disk, request, targets);
+export async function previewRemoval(env: SnapshotEnv, pool: ImportedPool, request: SnapshotNamesBody): Promise<RemovalPreview> {
+  const targets = await resolveTargets(env, pool, request, { confirm: false });
+  const { refusals, reclaim, total } = await planRemoval(env, pool, request, targets);
   const removable = [...reclaim].map(([{ dataset, name }, reclaimBytes]) => ({ dataset, name, reclaimBytes }));
   const refused = targets.flatMap((target) => {
     const refusal = refusals.get(target);
@@ -141,7 +141,7 @@ export async function previewRemoval(env: SnapshotEnv, disk: AwakeDisk, request:
  */
 async function eachTarget(
   env: SnapshotEnv,
-  disk: AwakeDisk,
+  pool: ImportedPool,
   targets: readonly ActionTarget[],
   audit: { readonly action: "snapshot-remove" | "snapshot-protect" | "snapshot-unprotect"; readonly done: string },
   act: (target: ActionTarget) => Promise<ActionResult>,
@@ -151,22 +151,22 @@ async function eachTarget(
     try {
       results.push(await act(target));
     } catch (error) {
-      if (stopsRequest(error, disk.pool)) {
-        if (results.length > 0) auditResults(env, disk, { ...audit, results, stopped: error });
+      if (stopsRequest(error, pool.pool)) {
+        if (results.length > 0) auditResults(env, pool, { ...audit, results, stopped: error });
         throw error;
       }
       results.push({ dataset: target.dataset, name: target.name, ok: false, message: messageOf(error) });
     }
   }
-  auditResults(env, disk, { ...audit, results });
+  auditResults(env, pool, { ...audit, results });
   return results;
 }
 
 /** Removes each `dataset@name` on its own, in turn, after the server's checks and the dry run again; one audit entry. */
-export async function removeSnapshots(env: SnapshotEnv, disk: AwakeDisk, request: SnapshotNamesBody): Promise<ActionResult[]> {
-  const targets = await resolveTargets(env, disk, request, { confirm: true });
-  const { refusals } = await planRemoval(env, disk, request, targets);
-  return eachTarget(env, disk, targets, { action: "snapshot-remove", done: "removed" }, async (target) => {
+export async function removeSnapshots(env: SnapshotEnv, pool: ImportedPool, request: SnapshotNamesBody): Promise<ActionResult[]> {
+  const targets = await resolveTargets(env, pool, request, { confirm: true });
+  const { refusals } = await planRemoval(env, pool, request, targets);
+  return eachTarget(env, pool, targets, { action: "snapshot-remove", done: "removed" }, async (target) => {
     const refusal = refusals.get(target);
     if (refusal !== undefined) return { dataset: target.dataset, name: target.name, ok: false, message: refusal.message };
     return destroyOne(env.helper, target);
@@ -179,15 +179,15 @@ export async function removeSnapshots(env: SnapshotEnv, disk: AwakeDisk, request
  */
 export async function setProtection(
   env: SnapshotEnv,
-  disk: AwakeDisk,
+  pool: ImportedPool,
   request: SnapshotNamesBody,
   protect: boolean,
 ): Promise<ActionResult[]> {
-  const targets = await resolveTargets(env, disk, request, { confirm: true });
+  const targets = await resolveTargets(env, pool, request, { confirm: true });
   const audit = protect
     ? ({ action: "snapshot-protect", done: "protected" } as const)
     : ({ action: "snapshot-unprotect", done: "unprotected" } as const);
-  return eachTarget(env, disk, targets, audit, async ({ dataset, name, snapshot }) => {
+  return eachTarget(env, pool, targets, audit, async ({ dataset, name, snapshot }) => {
     if (snapshot === undefined) return { dataset, name, ok: false, message: NOT_FOUND.message };
     if ((await hasNotLostHold(env.helper, snapshot)) === protect) {
       return { dataset, name, ok: true, message: protect ? "already protected" : "was not protected" };

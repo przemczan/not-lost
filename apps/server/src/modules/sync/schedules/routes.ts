@@ -13,6 +13,7 @@ export function registerScheduleRoutes(app: FastifyInstance, schedules: Schedule
       timeZone: schedules.timeZone,
       runs: schedules.upcoming({
         limit: request.query.limit,
+        ...(request.query.poolId === undefined ? {} : { poolId: request.query.poolId }),
         ...(request.query.diskId === undefined ? {} : { diskId: request.query.diskId }),
       }),
     }),
@@ -25,12 +26,17 @@ export function registerScheduleRoutes(app: FastifyInstance, schedules: Schedule
     handler: (request) => {
       const from = new Date(request.query.from);
       const to = new Date(request.query.to);
-      const { diskId } = request.query;
+      const { poolId, diskId } = request.query;
       return {
         timeZone: schedules.timeZone,
         from: from.toISOString(),
         to: to.toISOString(),
-        ...schedules.timeline({ from, to, ...(diskId === undefined ? {} : { diskId }) }),
+        ...schedules.timeline({
+          from,
+          to,
+          ...(poolId === undefined ? {} : { poolId }),
+          ...(diskId === undefined ? {} : { diskId }),
+        }),
       };
     },
   });

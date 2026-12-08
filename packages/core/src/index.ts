@@ -1,6 +1,7 @@
 export * from "./database.ts";
 export * from "./disks.ts";
 export * from "./identity.ts";
+export * from "./pools.ts";
 export * from "./schema.ts";
 export * from "./secrets/index.ts";
 export * from "./sync.ts";

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DiskDevices, DiskLeases, LeaseId } from "../disks/index.ts";
+import type { DiskDevices, LeaseId, PoolLeases } from "../disks/index.ts";
 import type { Timers, TimerHandle } from "../sync/runs/env.ts";
 import type { Dataset, Listing } from "./listing.ts";
 import { BrowseError } from "./types.ts";
@@ -10,8 +10,8 @@ export const DOWNLOAD_TOUCH_MS = 60_000;
 const MAX_CACHED_LISTINGS = 4;
 
 /** What browsing needs of the disk devices service. */
-export interface BrowseDisks extends Pick<DiskDevices, "state" | "requireAwake" | "endBrowsing"> {
-  readonly leases: Pick<DiskLeases, "acquireBrowse" | "touch">;
+export interface BrowseDisks extends Pick<DiskDevices, "isPoolWaking" | "requirePoolAwake" | "endBrowsing"> {
+  readonly leases: Pick<PoolLeases, "acquireBrowse" | "touch">;
 }
 
 /** The last few listings read in a session, least recently used first; page 2 onwards is served from here. */
@@ -40,10 +40,10 @@ export class ListingCache {
   }
 }
 
-/** One disk's browse session, shared by every tab that browses it (browse 0002). */
+/** One Pool's browse session, shared by every tab that browses it (browse 0002, devices 0007). */
 export interface BrowseSession {
   readonly sessionId: string;
-  readonly diskId: string;
+  readonly poolId: string;
   readonly poolName: string;
   readonly leaseId: LeaseId;
   /** Set when the lease ended: reads in it are refused with `session-ended`. */
@@ -67,7 +67,7 @@ export function whenAborted(signal: AbortSignal): Promise<never> {
   });
 }
 
-/** The browse sessions of all disks, each holding a `browse` lease (browse 0002, devices 0004). */
+/** The browse sessions, one per Pool, each holding a `browse` lease on its Pool (browse 0002, devices 0004, 0007). */
 export class BrowseSessions {
   readonly #disks: BrowseDisks;
   readonly #timers: Timers;
@@ -79,27 +79,27 @@ export class BrowseSessions {
   }
 
   /**
-   * Checks that the disk is awake and unlocked, never waking it, then reuses its session or opens one, and touches the
-   * lease. Throws `BrowseError` for a disk that can't be browsed now, `DiskError("unknown-disk")` for an unknown one.
+   * Checks that the Pool is imported and unlocked, never waking it, then reuses its session or opens one, and touches
+   * the lease. Throws `BrowseError` for a Pool that can't be browsed now, `DiskError("unknown-pool")` for an unknown one.
    */
-  enter(diskId: string): BrowseSession {
-    if (this.#disks.state(diskId).power === "waking") throw new BrowseError("waking", "The disk is waking up. Try again shortly.");
-    const awake = this.#disks.requireAwake(diskId);
+  enter(poolId: string): BrowseSession {
+    if (this.#disks.isPoolWaking(poolId)) throw new BrowseError("waking", "The disk is waking up. Try again shortly.");
+    const awake = this.#disks.requirePoolAwake(poolId);
     if (awake.locked) throw new BrowseError("locked", "The disk has an encrypted dataset and is locked, so it can't be browsed.");
-    const session = this.#sessions.get(diskId) ?? this.#open(diskId, awake.poolName);
+    const session = this.#sessions.get(poolId) ?? this.#open(poolId, awake.poolName);
     this.#disks.leases.touch(session.leaseId);
     return session;
   }
 
-  /** The snapshots read in the disk's open session, as `dataset@name`. */
-  viewed(diskId: string): ReadonlySet<string> {
-    return this.#sessions.get(diskId)?.viewedSnapshots ?? new Set();
+  /** The snapshots read in the Pool's open session, as `dataset@name`. */
+  viewed(poolId: string): ReadonlySet<string> {
+    return this.#sessions.get(poolId)?.viewedSnapshots ?? new Set();
   }
 
-  /** Ends the disk's session, if any, through the disks service, which calls the lease's `onEnd`. */
-  end(diskId: string): void {
-    this.#disks.state(diskId);
-    this.#disks.endBrowsing(diskId);
+  /** Ends the Pool's session, if any, through the disks service, which calls the lease's `onEnd`. Throws for an unknown Pool. */
+  end(poolId: string): void {
+    this.#disks.isPoolWaking(poolId);
+    this.#disks.endBrowsing(poolId);
   }
 
   /**
@@ -147,10 +147,10 @@ export class BrowseSessions {
     for (const session of this.#sessions.values()) this.#ended(session);
   }
 
-  #open(diskId: string, poolName: string): BrowseSession {
+  #open(poolId: string, poolName: string): BrowseSession {
     const sessionId = randomUUID();
     let session: BrowseSession | undefined;
-    const leaseId = this.#disks.leases.acquireBrowse(diskId, {
+    const leaseId = this.#disks.leases.acquireBrowse(poolId, {
       sessionId,
       onEnd: () => {
         if (session !== undefined) this.#ended(session);
@@ -158,7 +158,7 @@ export class BrowseSessions {
     });
     session = {
       sessionId,
-      diskId,
+      poolId,
       poolName,
       leaseId,
       closed: false,
@@ -167,14 +167,14 @@ export class BrowseSessions {
       listings: new ListingCache(),
       datasets: null,
     };
-    this.#sessions.set(diskId, session);
+    this.#sessions.set(poolId, session);
     return session;
   }
 
   /** Runs synchronously when the lease ends: new reads are refused and open ones aborted (browse 0002). */
   #ended(session: BrowseSession): void {
     session.closed = true;
-    if (this.#sessions.get(session.diskId) === session) this.#sessions.delete(session.diskId);
+    if (this.#sessions.get(session.poolId) === session) this.#sessions.delete(session.poolId);
     const controllers = [...session.open];
     session.open.clear();
     session.listings.clear();

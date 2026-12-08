@@ -131,7 +131,7 @@ export function DiskLastRunCell({ diskId }: { readonly diskId: string }) {
  */
 export function DiskNextRunCell({ diskId }: { readonly diskId: string }) {
   const upcoming = useUpcomingRuns({ limit: UPCOMING_RUNS_MAX_LIMIT }).data;
-  return formatTime(upcoming?.runs.find((run) => run.diskId === diskId)?.at);
+  return formatTime(upcoming?.runs.find((run) => run.diskIds.includes(diskId))?.at);
 }
 
 /** Disk › Overview's Next run: the soonest scheduled run of the disk's jobs. */

@@ -1,3 +1,4 @@
+import type { PoolLayout, PoolMember } from "../ports/fileSystem.ts";
 import type { ZfsVersion } from "../ports/zfs.ts";
 import { FakeFileSystem } from "./fileSystem.ts";
 import { FakeZfsPort } from "./zfs.ts";
@@ -10,6 +11,11 @@ import {
   type FakePoolSeed,
   type FakeSnapshotSeed,
 } from "./zfsState.ts";
+
+function defaultLayout(members: readonly PoolMember[]): PoolLayout {
+  if (members.length <= 1) return "single";
+  return members.length === 2 && members[0]?.disk !== members[1]?.disk ? "mirror" : "other";
+}
 
 /**
  * One in-memory ZFS host: pools, datasets, snapshots, clones and the version, with the seed methods. It hands out
@@ -36,10 +42,24 @@ export class FakeZfsHost {
     guid = this.state.nextGuid(),
     imported = false,
     heldElsewhere = false,
-    devices = [],
+    devices,
+    members,
+    layout,
     datasets = [],
   }: FakePoolSeed): string {
-    const pool: FakePool = { name, guid, imported, heldElsewhere, devices, datasets: new Map() };
+    const poolMembers =
+      members ?? (devices ?? []).map((disk) => ({ vdevGuid: this.state.nextGuid(), disk, partitionUuid: null, wholeDisk: true }));
+    const poolDevices = devices ?? [...new Set(poolMembers.map((member) => member.disk))];
+    const pool: FakePool = {
+      name,
+      guid,
+      imported,
+      heldElsewhere,
+      devices: poolDevices,
+      layout: layout ?? defaultLayout(poolMembers),
+      members: poolMembers,
+      datasets: new Map(),
+    };
     this.state.pools.set(name, pool);
     for (const seed of [{ name: "" }, ...datasets]) this.addDataset(name, seed);
     return guid;
@@ -52,7 +72,7 @@ export class FakeZfsHost {
     const name = seed.name === "" ? poolName : `${poolName}/${seed.name}`;
     const type = seed.type ?? "filesystem";
     const dataset: FakeDataset =
-      type === "volume"
+      type === "zvol"
         ? { type, mounted: false, mountpoint: null, canMount: null, encrypted: seed.encrypted ?? false }
         : {
             type,

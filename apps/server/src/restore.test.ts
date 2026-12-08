@@ -1,10 +1,11 @@
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { insertDisk, listDisks, openDatabase } from "@notlost/core";
+import { listDisks, openDatabase } from "@notlost/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { backUpScheduled, backupsFolder } from "./backups.ts";
 import { migrateWithBackup } from "./migrations.ts";
+import { seedDisk } from "./modules/disks/test-kit.ts";
 import { checkRestore, PRE_RESTORE_NAME, restoreBackup } from "./restore.ts";
 
 let folder: string;
@@ -25,8 +26,7 @@ function addDisks(path: string, ...labels: string[]): void {
   try {
     migrateWithBackup(database, path, () => NOW);
     for (const label of labels) {
-      const disk = { id: label, label, usbVendor: "0781", usbProduct: "5583", usbSerial: label, usbPort: "2-1" };
-      insertDisk(database.db, { ...disk, usbModel: null, sizeBytes: null, poolName: label, poolGuid: label }, NOW.toISOString());
+      seedDisk(database.db, { id: label, label, serial: label, poolName: label, guid: label });
     }
   } finally {
     database.sqlite.close();

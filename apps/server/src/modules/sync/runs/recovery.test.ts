@@ -36,7 +36,7 @@ async function copyLeftRunning(stored: readonly string[]): Promise<{ runId: stri
 
 describe("restart recovery", () => {
   it("gives queued rows their leases back once ready, and runs them", async () => {
-    const open = harness.disks.holdWake("d1");
+    const open = harness.disks.holdWake("pool-d1");
     const jobId = harness.addJob();
     const first = harness.insertRun(jobId, { status: "queued", step: "queued" });
     const second = harness.insertRun(harness.addJob(), { status: "queued", step: "queued" });

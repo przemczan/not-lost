@@ -92,7 +92,7 @@ function plannedItem(run: ScheduledRun, schedule: Schedule | null | undefined): 
   const at = Date.parse(run.at);
   return {
     id: `scheduled:${run.jobId}:${run.at}`,
-    laneId: run.diskId,
+    laneId: run.diskIds[0] ?? "",
     start: at,
     end: run.expectedDurationMs === null ? null : at + run.expectedDurationMs,
     kind: "planned",
@@ -112,7 +112,7 @@ function actualItem(run: TimelineRun, now: number): LaneTimelineItem | null {
   const running = run.status === "running";
   return {
     id: `run:${run.id}`,
-    laneId: run.diskId,
+    laneId: run.diskIds[0] ?? "",
     start,
     end,
     kind: "actual",

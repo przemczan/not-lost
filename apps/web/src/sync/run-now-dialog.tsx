@@ -6,7 +6,7 @@ import { useDiskQuery } from "../disks/index.ts";
 import { errorMessage, syncErrorOf } from "./sync-errors.ts";
 import { useStartRun } from "./sync-queries.ts";
 
-export type RunNowJob = Pick<JobSummary, "id" | "name" | "diskId" | "diskLabel" | "activeRun">;
+export type RunNowJob = Pick<JobSummary, "id" | "name" | "diskIds" | "diskLabel" | "activeRun">;
 
 export interface RunNowDialogProps {
   job: RunNowJob;
@@ -96,7 +96,7 @@ export function RunNowDialog({ job, dryRun: initialDryRun = false, onClose }: Ru
           checked={keepAwake}
           onChange={setKeepAwake}
         />
-        <DiskAsleepNote diskId={job.diskId} diskLabel={job.diskLabel} />
+        <DiskAsleepNote diskId={job.diskIds[0] ?? ""} diskLabel={job.diskLabel} />
         {otherError && (
           <Alert tone="danger" title="Couldn't start the run">
             {errorMessage(start.error)}

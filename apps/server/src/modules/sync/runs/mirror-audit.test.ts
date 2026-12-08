@@ -24,7 +24,12 @@ describe("the mirror-delete audit entry", () => {
     await expect(harness.ended(run.id)).resolves.toMatchObject({ status: "succeeded", filesDeleted: 150 });
     expect(harness.audit).toHaveLength(1);
     const [entry] = harness.audit;
-    expect(entry).toMatchObject({ action: "mirror-delete", disk: { id: "d1", name: "Disk d1" }, result: "succeeded" });
+    expect(entry).toMatchObject({
+      action: "mirror-delete",
+      pool: { id: "pool-d1", name: "tank" },
+      disk: { id: "d1", name: "Disk d1" },
+      result: "succeeded",
+    });
     const paths = Object.keys(gone).slice(0, 100).join(", ");
     expect(entry?.detail).toBe(`Run ${run.id} of job "Photos" deleted 150 files: ${paths}, and 50 more.`);
   });

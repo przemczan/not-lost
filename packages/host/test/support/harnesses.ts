@@ -128,22 +128,46 @@ export async function mountInfoSmbHarness(): Promise<SmbHarness> {
 
 const LINUX_DATA_TYPE = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
 
-/** Pools seeded on one `FakeZfsHost`, each with the datasets the ZFS and file-system contracts expect. */
+/**
+ * Pools seeded on one `FakeZfsHost`, each with the datasets the ZFS and file-system contracts expect, on one Partition
+ * of a disk of its own.
+ */
 function seedPools(host: FakeZfsHost) {
   let counter = 0;
   return (heldElsewhere: boolean) => {
-    const name = `pool${++counter}`;
-    const datasets = [{ name: "data" }, { name: "data/child" }, { name: "other" }, { name: "vol", type: "volume" as const }];
-    return { name, guid: host.addPool({ name, heldElsewhere, datasets }) };
+    const index = ++counter;
+    const name = `pool${index}`;
+    const datasets = [{ name: "data" }, { name: "data/child" }, { name: "other" }, { name: "vol", type: "zvol" as const }];
+    const members = [
+      {
+        vdevGuid: String(9000 + index),
+        disk: `pooldisk${index}`,
+        partitionUuid: `3f2a5c1e-9b7d-4e0a-8c6f-${String(index).padStart(12, "0")}`,
+        wholeDisk: false,
+      },
+    ];
+    return { name, guid: host.addPool({ name, heldElsewhere, datasets, members }) };
   };
 }
 
 export async function fakeFileSystemHarness(): Promise<FileSystemHarness> {
   const host = new FakeZfsHost();
   const createPool = seedPools(host);
+  let mirrors = 0;
   return {
     port: host.fileSystem,
+    listsMembers: true,
     createExportedPool: () => Promise.resolve(createPool(false)),
+    createExportedMirrorPool: () => {
+      const name = `mirror${++mirrors}`;
+      const members = ["a", "b"].map((side, index) => ({
+        vdevGuid: String(8000 + mirrors * 2 + index),
+        disk: `mirror${mirrors}${side}`,
+        partitionUuid: null,
+        wholeDisk: true,
+      }));
+      return Promise.resolve({ name, guid: host.addPool({ name, members }) });
+    },
     createPoolHeldElsewhere: () => Promise.resolve(createPool(true)),
     labelledDevice: () => Promise.resolve("/dev/disk/by-partuuid/3f2a5c1e-9b7d-4e0a-8c6f-1d2e3f4a5b6c"),
     cleanup: () => Promise.resolve(),

@@ -1,4 +1,5 @@
 import {
+  diskProblemCodeSchema,
   type DiskCandidate,
   type DiskDetail,
   type DiskProblem,
@@ -6,71 +7,104 @@ import {
   type DiskProgress,
   type DiskState,
   type DiskSummary,
+  type PoolMember,
+  type PoolSummary,
   type PowerState,
-  diskProblemCodeSchema,
 } from "@notlost/contracts";
-import type { DiskRow, StoredHealth } from "@notlost/core";
+import type { DiskRow, PoolMemberRow, PoolRow, StoredHealth } from "@notlost/core";
 import { deriveHealth } from "./health.ts";
 import type { LeaseBook } from "./leases.ts";
-import type { PresenceSnapshot } from "./presence.ts";
+import { importedPool, type PresenceSnapshot } from "./presence.ts";
 import { findDisk, type FindResult } from "./recognition.ts";
 
-export interface StateInputs {
+export interface DiskStateInputs {
   readonly disk: DiskRow;
+  /** The Pools on the Disk, as `PoolSummary` gives them; the first is the Disk's Pool. */
+  readonly pools: readonly PoolSummary[];
   readonly snapshot: PresenceSnapshot | null;
   readonly helperAvailable: boolean;
   readonly progress: DiskProgress | null;
-  readonly leases: LeaseBook;
-  /** The disk's last SMART read; null until it is first read. */
+  /** The Disk's last SMART read; null until it is first read. */
   readonly health: StoredHealth | null;
+}
+
+export interface PoolInputs {
+  readonly pool: PoolRow;
+  /** Its members, each with the label of its Disk when the Disk is added. */
+  readonly members: readonly (PoolMemberRow & { readonly diskLabel: string | null })[];
+  readonly snapshot: PresenceSnapshot | null;
+  readonly leases: LeaseBook;
 }
 
 export function findInSnapshot(disk: DiskRow, snapshot: PresenceSnapshot | null): FindResult {
   return snapshot === null ? { kind: "notFound" } : findDisk(disk, snapshot.devices);
 }
 
-export function isPoolImported(disk: DiskRow, snapshot: PresenceSnapshot | null): boolean {
-  return disk.poolGuid !== null && (snapshot?.imported.some((pool) => pool.guid === disk.poolGuid) ?? false);
+export function isPoolImported(pool: Pick<PoolRow, "guid">, snapshot: PresenceSnapshot | null): boolean {
+  return importedPool(snapshot, pool.guid) !== undefined;
 }
 
-function power(inputs: StateInputs, found: FindResult): { power: PowerState; poolImported: boolean } {
-  const { progress, disk, snapshot } = inputs;
-  const poolImported = isPoolImported(disk, snapshot);
-  if (progress !== null) return { power: progress.kind === "waking" ? "waking" : "going-to-sleep", poolImported };
-  // Before the first pass reaches the helper nothing is known, and a disk is taken to sleep.
-  if (snapshot === null) return { power: "asleep", poolImported: false };
-  if (found.kind === "notFound") return { power: "not-found", poolImported: false };
-  if (poolImported) return { power: "awake", poolImported: true };
-  // Bound without its pool imported: someone else's doing, so it stays awake and NotLost leaves it be (devices 0002).
-  const bound = found.kind === "found" ? found.device.bound : found.candidates.some((candidate) => candidate.bound);
-  return { power: bound ? "awake" : "asleep", poolImported: false };
-}
-
-function storedProblem(disk: DiskRow): DiskProblem | null {
-  const parsed = diskProblemCodeSchema.safeParse(disk.problemCode);
-  if (!parsed.success || disk.problemAt === null) return null;
-  return { code: parsed.data, message: disk.problemMessage ?? "", at: disk.problemAt };
+function storedProblem(row: Pick<DiskRow, "problemCode" | "problemMessage" | "problemAt">): DiskProblem | null {
+  const parsed = diskProblemCodeSchema.safeParse(row.problemCode);
+  if (!parsed.success || row.problemAt === null) return null;
+  return { code: parsed.data, message: row.problemMessage ?? "", at: row.problemAt };
 }
 
 function derivedProblem(code: DiskProblemCode, message: string, at: string): DiskProblem {
   return { code, message, at };
 }
 
-function spaceOf(disk: DiskRow): DiskState["space"] {
-  const { poolSizeBytes: sizeBytes, poolAllocatedBytes: allocatedBytes, spaceAt: at } = disk;
+function spaceOf(pool: PoolRow): PoolSummary["space"] {
+  const { sizeBytes, allocatedBytes, spaceAt: at } = pool;
   return sizeBytes === null || allocatedBytes === null || at === null ? null : { sizeBytes, allocatedBytes, at };
 }
 
-export function deriveState(inputs: StateInputs, at: Date): DiskState {
-  const { disk, snapshot, helperAvailable, progress, leases, health } = inputs;
+/** A Pool as the API shows it (devices 0006): the live import state is never stored, only read from the snapshot. */
+export function derivePool({ pool, members, snapshot, leases }: PoolInputs): PoolSummary {
+  return {
+    id: pool.id,
+    name: pool.name,
+    guid: pool.guid,
+    layout: pool.layout,
+    members: members.map((member): PoolMember => ({
+      diskId: member.diskId,
+      diskLabel: member.diskLabel,
+      partitionUuid: member.partitionUuid,
+      wholeDisk: member.wholeDisk,
+    })),
+    state: isPoolImported(pool, snapshot) ? "imported" : "not-imported",
+    problem: storedProblem(pool),
+    space: spaceOf(pool),
+    leases: leases.list(pool.id),
+  };
+}
+
+function power(inputs: DiskStateInputs, found: FindResult, poolImported: boolean): PowerState {
+  const { progress, snapshot } = inputs;
+  if (progress !== null) return progress.kind === "waking" ? "waking" : "going-to-sleep";
+  // Before the first pass reaches the helper nothing is known, and a disk is taken to sleep.
+  if (snapshot === null) return "asleep";
+  if (found.kind === "notFound") return "not-found";
+  if (poolImported) return "awake";
+  // Bound without a Pool imported: someone else's doing, so it stays awake and NotLost leaves it be (devices 0002).
+  const bound = found.kind === "found" ? found.device.bound : found.candidates.some((candidate) => candidate.bound);
+  return bound ? "awake" : "asleep";
+}
+
+/** A Disk's state: its power, and of its Pools what the Disk shows (devices 0006, 0007). */
+export function deriveDiskState(inputs: DiskStateInputs, at: Date): DiskState {
+  const { disk, pools, snapshot, helperAvailable, progress, health } = inputs;
   const found = findInSnapshot(disk, snapshot);
-  const { power: powerState, poolImported } = power(inputs, found);
+  const anyImported = pools.some((pool) => pool.state === "imported");
+  const powerState = power(inputs, found, anyImported);
+  const poolImported = powerState !== "not-found" && snapshot !== null && anyImported;
   const now = at.toISOString();
   const candidates: DiskCandidate[] =
     found.kind === "ambiguous" && !poolImported
       ? found.candidates.map((device) => ({ busId: device.busId, model: device.model, sizeBytes: device.sizeBytes, serial: device.serial }))
       : [];
-  let problem = storedProblem(disk);
+  // The Disk's own problem, else its Pools'.
+  let problem = storedProblem(disk) ?? pools.find((pool) => pool.problem !== null)?.problem ?? null;
   if (candidates.length > 0 && progress === null) {
     problem = derivedProblem("which-disk", "Several USB disks fit this disk. Pick the one that is it.", now);
   }
@@ -81,21 +115,23 @@ export function deriveState(inputs: StateInputs, at: Date): DiskState {
     poolImported,
     progress,
     problem,
-    leases: leases.list(disk.id),
+    leases: pools.flatMap((pool) => pool.leases),
     candidates,
-    space: spaceOf(disk),
+    space: pools[0]?.space ?? null,
     health: health === null ? null : deriveHealth(health),
   };
 }
 
-export function toDetail(disk: DiskRow, state: DiskState): DiskDetail {
+export function toDetail(disk: DiskRow, pools: readonly PoolSummary[], state: DiskState): DiskDetail {
+  const [pool] = pools;
   return {
     id: disk.id,
     label: disk.label,
     model: disk.usbModel,
-    poolName: disk.poolName,
+    poolName: pool?.name ?? null,
     state,
-    poolGuid: disk.poolGuid,
+    pools: [...pools],
+    poolGuid: pool?.guid ?? null,
     usbVendor: disk.usbVendor,
     usbProduct: disk.usbProduct,
     usbSerial: disk.usbSerial,
@@ -109,5 +145,5 @@ export function toDetail(disk: DiskRow, state: DiskState): DiskDetail {
 }
 
 export function toSummary(detail: DiskDetail): DiskSummary {
-  return { id: detail.id, label: detail.label, model: detail.model, poolName: detail.poolName, state: detail.state };
+  return { id: detail.id, label: detail.label, model: detail.model, poolName: detail.poolName, state: detail.state, pools: detail.pools };
 }

@@ -36,20 +36,27 @@ export const auditEntries = sqliteTable(
     at: text("at").notNull(),
     who: text("who").notNull(),
     action: text("action").notNull(),
-    // No foreign key: an entry outlives its disk.
+    // No foreign keys: an entry outlives its disk and its pool.
     diskId: text("disk_id"),
     diskName: text("disk_name"),
+    /** Filled for an entry about a Pool (devices 0006); older entries name only their disk. */
+    poolId: text("pool_id"),
+    poolName: text("pool_name"),
     result: text("result").notNull(),
     detail: text("detail").notNull(),
   },
-  (table) => [index("audit_entries_at_index").on(table.at), index("audit_entries_disk_at_index").on(table.diskId, table.at)],
+  (table) => [
+    index("audit_entries_at_index").on(table.at),
+    index("audit_entries_disk_at_index").on(table.diskId, table.at),
+    index("audit_entries_pool_at_index").on(table.poolId, table.at),
+  ],
 );
 
 /**
- * A backup disk. The USB columns are the device's fingerprint parts (devices 0001); `usb_port` is the sysfs bus
- * id it was last seen on, such as `2-1.3`. The pool columns are filled when the disk is added. The problem and
- * space columns are the last known facts; the live power state is never stored (devices 0002). The retention columns
- * are the disk's policy, shaped as the contracts' `RetentionPolicy` and checked by the server (snapshots 0002, 0005).
+ * A Disk: the physical USB disk (devices 0006). The USB columns are the device's fingerprint parts (devices 0001);
+ * `usb_port` is the sysfs bus id it was last seen on, such as `2-1.3`. The problem columns hold the Disk's own last
+ * problem (power and identity); the live power state is never stored (devices 0002). Its Pools link through
+ * `pool_members`.
  */
 export const disks = sqliteTable(
   "disks",
@@ -62,26 +69,16 @@ export const disks = sqliteTable(
     usbPort: text("usb_port").notNull(),
     usbModel: text("usb_model"),
     sizeBytes: integer("size_bytes"),
-    poolName: text("pool_name"),
-    poolGuid: text("pool_guid"),
     sleepWhenIdle: integer("sleep_when_idle", { mode: "boolean" }).notNull().default(true),
     spinDownOnSleep: integer("spin_down_on_sleep", { mode: "boolean" }).notNull().default(true),
     lastWokenAt: text("last_woken_at"),
     problemCode: text("problem_code"),
     problemMessage: text("problem_message"),
     problemAt: text("problem_at"),
-    poolSizeBytes: integer("pool_size_bytes"),
-    poolAllocatedBytes: integer("pool_allocated_bytes"),
-    spaceAt: text("space_at"),
-    retentionDays: integer("retention_days").notNull().default(7),
-    retentionWeeks: integer("retention_weeks").notNull().default(4),
-    retentionMonths: integer("retention_months").notNull().default(6),
-    retentionYears: integer("retention_years").notNull().default(0),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
-    uniqueIndex("disks_pool_guid_index").on(table.poolGuid),
     uniqueIndex("disks_fingerprint_index")
       .on(table.usbVendor, table.usbProduct, table.usbSerial)
       .where(sql`${table.usbSerial} <> ''`),
@@ -89,17 +86,70 @@ export const disks = sqliteTable(
   ],
 );
 
+/** A Pool's layout (devices 0006), kept equal to the contracts' `PoolLayout`. */
+export const poolLayouts = ["single", "mirror"] as const;
+export type PoolLayoutValue = (typeof poolLayouts)[number];
+
+/**
+ * A ZFS pool on one or two Disks (devices 0006), recognised by its GUID, never its name. The problem and space columns
+ * are the last known facts; the live import state is never stored. The retention columns are the Pool's policy,
+ * shaped as the contracts' `RetentionPolicy` and checked by the server (snapshots 0002, 0006).
+ */
+export const pools = sqliteTable("pools", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  guid: text("guid").notNull().unique(),
+  layout: text("layout", { enum: poolLayouts }).notNull(),
+  sizeBytes: integer("size_bytes"),
+  allocatedBytes: integer("allocated_bytes"),
+  spaceAt: text("space_at"),
+  retentionDays: integer("retention_days").notNull().default(7),
+  retentionWeeks: integer("retention_weeks").notNull().default(4),
+  retentionMonths: integer("retention_months").notNull().default(6),
+  retentionYears: integer("retention_years").notNull().default(0),
+  problemCode: text("problem_code"),
+  problemMessage: text("problem_message"),
+  problemAt: text("problem_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/**
+ * One of a Pool's disks (devices 0006): the Partition or Whole disk it uses. `disk_id` is null while the member's Disk
+ * isn't added. `vdev_guid`, `partition_uuid` and `whole_disk` are null until the first wake reads them from the host
+ * (a migrated Pool); `partition_uuid` stays null for a Whole disk. `missing_since` is set while a Mirror imports without
+ * this member (devices 0007).
+ */
+export const poolMembers = sqliteTable(
+  "pool_members",
+  {
+    poolId: text("pool_id")
+      .notNull()
+      .references(() => pools.id, { onDelete: "cascade" }),
+    diskId: text("disk_id").references(() => disks.id, { onDelete: "cascade" }),
+    vdevGuid: text("vdev_guid"),
+    partitionUuid: text("partition_uuid"),
+    wholeDisk: integer("whole_disk", { mode: "boolean" }),
+    missingSince: text("missing_since"),
+  },
+  (table) => [
+    uniqueIndex("pool_members_vdev_index").on(table.poolId, table.vdevGuid),
+    uniqueIndex("pool_members_disk_index").on(table.poolId, table.diskId),
+    index("pool_members_disk_id_index").on(table.diskId),
+  ],
+);
+
 /**
  * A dataset's own retention policy (snapshots 0005), by its path below the pool (`backups`, `backups/photos`; never
- * the root dataset, whose policy is the disk's). A row for a dataset that no longer exists is ignored, and applies
+ * the root dataset, whose policy is the Pool's). A row for a dataset that no longer exists is ignored, and applies
  * again if a dataset of that name comes back.
  */
 export const datasetRetention = sqliteTable(
   "dataset_retention",
   {
-    diskId: text("disk_id")
+    poolId: text("pool_id")
       .notNull()
-      .references(() => disks.id, { onDelete: "cascade" }),
+      .references(() => pools.id, { onDelete: "cascade" }),
     datasetPath: text("dataset_path").notNull(),
     days: integer("days").notNull(),
     weeks: integer("weeks").notNull(),
@@ -108,7 +158,7 @@ export const datasetRetention = sqliteTable(
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
-  (table) => [primaryKey({ columns: [table.diskId, table.datasetPath] })],
+  (table) => [primaryKey({ columns: [table.poolId, table.datasetPath] })],
 );
 
 /**
@@ -191,9 +241,10 @@ export const syncJobs = sqliteTable(
       .unique()
       .references(() => smbShares.id),
     sourceSubpath: text("source_subpath").notNull(),
-    diskId: text("disk_id")
+    poolId: text("pool_id")
       .notNull()
-      .references(() => disks.id),
+      .references(() => pools.id),
+    /** A folder from the Pool's root dataset (sync 0008). */
     destinationPath: text("destination_path").notNull(),
     mirror: integer("mirror", { mode: "boolean" }).notNull().default(true),
     excludes: text("excludes", { mode: "json" }).$type<string[]>().notNull(),
@@ -203,11 +254,12 @@ export const syncJobs = sqliteTable(
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
-  (table) => [uniqueIndex("sync_jobs_name_index").on(sql`lower(${table.name})`), index("sync_jobs_disk_index").on(table.diskId)],
+  (table) => [uniqueIndex("sync_jobs_name_index").on(sql`lower(${table.name})`), index("sync_jobs_pool_index").on(table.poolId)],
 );
 
 /**
- * One run of a job. `job_name` and `disk_label` are copied when it is queued, so the row outlives its job; `settings`
+ * One run of a job, queued on its Pool (sync 0008). `job_name`, `pool_name` and `disk_label` (the labels of the Pool's
+ * Disks, joined) are copied when it is queued, so the row outlives its job and its Pool; `settings`
  * is copied when it leaves the queue. A skipped run keeps its skip reason in `error_code`. `log_seq` is the seq of the
  * newest stored log line; `log_trimmed` counts the lines the cap dropped (sync 0006).
  */
@@ -217,9 +269,10 @@ export const syncRuns = sqliteTable(
     id: text("id").primaryKey(),
     jobId: text("job_id").references(() => syncJobs.id, { onDelete: "set null" }),
     jobName: text("job_name").notNull(),
-    diskId: text("disk_id")
+    poolId: text("pool_id")
       .notNull()
-      .references(() => disks.id),
+      .references(() => pools.id),
+    poolName: text("pool_name").notNull(),
     diskLabel: text("disk_label").notNull(),
     trigger: text("trigger", { enum: syncRunTriggers }).notNull(),
     dryRun: integer("dry_run", { mode: "boolean" }).notNull().default(false),
@@ -262,7 +315,7 @@ export const syncRuns = sqliteTable(
     seenAt: text("seen_at"),
   },
   (table) => [
-    index("sync_runs_disk_status_index").on(table.diskId, table.status, table.queuedAt),
+    index("sync_runs_pool_status_index").on(table.poolId, table.status, table.queuedAt),
     index("sync_runs_job_index").on(table.jobId, table.queuedAt),
     index("sync_runs_queued_at_index").on(table.queuedAt),
     index("sync_runs_seen_at_index").on(table.seenAt),

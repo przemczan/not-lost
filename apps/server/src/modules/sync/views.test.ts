@@ -1,19 +1,23 @@
 import { jobDetailSchema, runDetailSchema, runSummarySchema, type RunStep } from "@notlost/contracts";
 import type { SyncJobWithShare, SyncRunRow } from "@notlost/core";
 import { describe, expect, it } from "vitest";
+import type { PoolDiskIds } from "./pool-disks.ts";
 import { toJobDetail, toRunDetail, toRunSummary } from "./views.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
 const LATER = "2026-01-01T00:05:00.000Z";
 const PLANNED: RunStep[] = ["queued", "waking", "mounting", "copying", "finishing"];
+/** Pool `p1` sits on Disks `d1` and `d2`. */
+const DISKS: PoolDiskIds = (poolId) => (poolId === "p1" ? ["d1", "d2"] : []);
 
 function run(overrides: Partial<SyncRunRow> = {}): SyncRunRow {
   return {
     id: "r1",
     jobId: "j1",
     jobName: "Photos",
-    diskId: "d1",
-    diskLabel: "Disk one",
+    poolId: "p1",
+    poolName: "tank",
+    diskLabel: "Disk one, Disk two",
     trigger: "manual",
     dryRun: false,
     keepAwake: false,
@@ -62,7 +66,7 @@ const ended: Partial<SyncRunRow> = {
 
 describe("run views", () => {
   it("maps a queued run", () => {
-    const detail = runDetailSchema.parse(toRunDetail(run(), PLANNED));
+    const detail = runDetailSchema.parse(toRunDetail(run(), PLANNED, DISKS));
     expect(detail).toMatchObject({
       status: "queued",
       error: null,
@@ -73,6 +77,7 @@ describe("run views", () => {
       seen: false,
     });
     expect(detail.plannedSteps).toEqual(PLANNED);
+    expect(detail).toMatchObject({ poolId: "p1", poolName: "tank", diskLabel: "Disk one, Disk two", diskIds: ["d1", "d2"] });
   });
 
   it("maps a running copy with its progress, clamping the percent", () => {
@@ -89,30 +94,30 @@ describe("run views", () => {
       currentFile: "a.jpg",
       logSeq: 12,
     });
-    const detail = runDetailSchema.parse(toRunDetail(row, PLANNED));
+    const detail = runDetailSchema.parse(toRunDetail(row, PLANNED, DISKS));
     expect(detail.progress).toEqual({ bytes: 2048, percent: 100, bytesPerSecond: 512, files: 3, deleted: 0, currentFile: "a.jpg" });
     expect(detail.settings?.excludes).toEqual(["*.tmp"]);
     expect(detail.notice).toBe(false);
   });
 
   it("gives no progress while not copying", () => {
-    expect(toRunSummary(run({ status: "running", step: "mounting", progressBytes: 10 })).progress).toBeNull();
+    expect(toRunSummary(run({ status: "running", step: "mounting", progressBytes: 10 }), DISKS).progress).toBeNull();
   });
 
   it("maps a failed run as a notice until seen", () => {
     const row = run({ ...ended, status: "failed", errorCode: "rsync-failed", errorMessage: "rsync exited 23", exitCode: 23 });
-    expect(runDetailSchema.parse(toRunDetail(row, PLANNED))).toMatchObject({
+    expect(runDetailSchema.parse(toRunDetail(row, PLANNED, DISKS))).toMatchObject({
       error: { code: "rsync-failed", message: "rsync exited 23" },
       exitCode: 23,
       notice: true,
     });
-    expect(toRunSummary({ ...row, seenAt: LATER }).notice).toBe(false);
-    expect(toRunSummary({ ...row, errorCode: "something-new" }).error?.code).toBe("failed");
+    expect(toRunSummary({ ...row, seenAt: LATER }, DISKS).notice).toBe(false);
+    expect(toRunSummary({ ...row, errorCode: "something-new" }, DISKS).error?.code).toBe("failed");
   });
 
   it("maps a skipped run with its reason and no error", () => {
     const row = run({ ...ended, trigger: "schedule", scheduledFor: AT, status: "skipped", errorCode: "missed" });
-    expect(runSummarySchema.parse(toRunSummary(row))).toMatchObject({ skipReason: "missed", error: null, notice: true });
+    expect(runSummarySchema.parse(toRunSummary(row, DISKS))).toMatchObject({ skipReason: "missed", error: null, notice: true });
   });
 
   it("maps a succeeded run with a warning", () => {
@@ -127,7 +132,7 @@ describe("run views", () => {
       exitCode: 24,
       logRemovedAt: LATER,
     });
-    expect(runDetailSchema.parse(toRunDetail(row, PLANNED))).toMatchObject({
+    expect(runDetailSchema.parse(toRunDetail(row, PLANNED, DISKS))).toMatchObject({
       warning: { code: "files-vanished", message: "Some files vanished." },
       error: null,
       notice: true,
@@ -142,7 +147,7 @@ describe("job views", () => {
       name: "Photos",
       shareId: "s1",
       sourceSubpath: "",
-      diskId: "d1",
+      poolId: "p1",
       destinationPath: "backups",
       mirror: true,
       excludes: [],
@@ -153,14 +158,22 @@ describe("job views", () => {
       updatedAt: AT,
     },
     share: { id: "s1", address: "//nas/photos", username: "me", encryptedPassword: "blob", createdAt: AT, updatedAt: AT },
-    diskLabel: "Disk one",
+    poolName: "tank",
+    diskLabel: "Disk one, Disk two",
   };
 
   it("maps a job with its runs and never its password", () => {
     const detail = jobDetailSchema.parse(
-      toJobDetail(job, { activeRun: run(), lastRun: run({ ...ended, id: "r0", status: "succeeded" }) }, "2026-11-20T01:00:00.000Z"),
+      toJobDetail(job, { activeRun: run(), lastRun: run({ ...ended, id: "r0", status: "succeeded" }) }, "2026-11-20T01:00:00.000Z", DISKS),
     );
-    expect(detail).toMatchObject({ address: "//nas/photos", diskLabel: "Disk one", passwordSet: true });
+    expect(detail).toMatchObject({
+      address: "//nas/photos",
+      poolId: "p1",
+      poolName: "tank",
+      diskLabel: "Disk one, Disk two",
+      diskIds: ["d1", "d2"],
+      passwordSet: true,
+    });
     expect(detail).toMatchObject({
       schedule: { kind: "weekly", weekdays: [1, 4], time: "02:00" },
       nextRunAt: "2026-11-20T01:00:00.000Z",
@@ -168,7 +181,7 @@ describe("job views", () => {
     expect(detail.activeRun?.id).toBe("r1");
     expect(detail.lastRun?.id).toBe("r0");
     expect(
-      toJobDetail({ ...job, share: { ...job.share, encryptedPassword: "" } }, { activeRun: undefined, lastRun: undefined }, null),
+      toJobDetail({ ...job, share: { ...job.share, encryptedPassword: "" } }, { activeRun: undefined, lastRun: undefined }, null, DISKS),
     ).toMatchObject({
       passwordSet: false,
       activeRun: null,
@@ -178,6 +191,6 @@ describe("job views", () => {
 
   it("reads a stored schedule that isn't valid as None", () => {
     const stored = { ...job, job: { ...job.job, schedule: { kind: "daily", time: "25:00" } as const } };
-    expect(toJobDetail(stored, { activeRun: undefined, lastRun: undefined }, null).schedule).toBeNull();
+    expect(toJobDetail(stored, { activeRun: undefined, lastRun: undefined }, null, DISKS).schedule).toBeNull();
   });
 });

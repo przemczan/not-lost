@@ -293,7 +293,10 @@ export function registerSyncRoutes(app: FastifyInstance, sync: SyncService, opti
     schema: { querystring: listJobsRoute.query, response: { 200: listJobsRoute.response, ...errorSchemas } },
     errorHandler: answerValidation,
     handler: (request) => ({
-      jobs: jobs.list(request.query.diskId === undefined ? {} : { diskId: request.query.diskId }),
+      jobs: jobs.list({
+        ...(request.query.poolId === undefined ? {} : { poolId: request.query.poolId }),
+        ...(request.query.diskId === undefined ? {} : { diskId: request.query.diskId }),
+      }),
     }),
   });
 

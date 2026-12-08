@@ -1,10 +1,71 @@
-import { getDisk, IN_MEMORY, insertDisk, migrate, openDatabase, type Database, type DiskRow } from "@notlost/core";
+import {
+  addDisk,
+  getDisk,
+  getPool,
+  IN_MEMORY,
+  listPoolMembers,
+  migrate,
+  openDatabase,
+  type Database,
+  type Db,
+  type DiskRow,
+  type PoolMemberRow,
+  type PoolRow,
+} from "@notlost/core";
+import type { PoolLayout, PoolMember } from "@notlost/host";
 import { FakeSmartPort, FakeUsbPort, FakeZfsHost, type FakeDatasetSeed } from "@notlost/host/fakes";
 import type { AuditRecord } from "../audit/audit-log.ts";
 import { createDiskDevices } from "./disk-service.ts";
 import { createFakeHelperClient, type FakeHelperClient } from "./testing.ts";
 import type { DiskTimings } from "./timings.ts";
 import type { DiskDevices } from "./types.ts";
+
+export interface StoredDiskSeed {
+  readonly id: string;
+  readonly label?: string;
+  readonly vendor?: string;
+  readonly product?: string;
+  readonly serial?: string;
+  readonly busId?: string;
+  readonly poolName: string;
+  readonly guid: string;
+  /** Default `pool-<id>`. */
+  readonly poolId?: string;
+  /** The stored member's vdev GUID; null (the default) as for a Pool migrated from before Pools, until its first wake. */
+  readonly vdevGuid?: string | null;
+}
+
+/**
+ * Saves a Disk with one Single Pool and its one member on the Disk, as Add disk does in part A (devices 0006). For
+ * other modules' tests that need a known Disk and Pool in the database without the fake host.
+ */
+export function seedDisk(db: Db, seed: StoredDiskSeed): { readonly diskId: string; readonly poolId: string } {
+  const poolId = seed.poolId ?? `pool-${seed.id}`;
+  const vdevGuid = seed.vdevGuid ?? null;
+  addDisk(
+    db,
+    {
+      disk: {
+        id: seed.id,
+        label: seed.label ?? `Disk ${seed.id}`,
+        usbVendor: seed.vendor ?? "0781",
+        usbProduct: seed.product ?? "5583",
+        usbSerial: seed.serial ?? `SERIAL-${seed.id}`,
+        usbPort: seed.busId ?? "2-1",
+        usbModel: "Fake Disk",
+        sizeBytes: 1_000_000_000_000,
+      },
+      pools: [
+        {
+          pool: { id: poolId, name: seed.poolName, guid: seed.guid, layout: "single" },
+          members: [{ diskId: seed.id, vdevGuid, partitionUuid: null, wholeDisk: vdevGuid === null ? null : true }],
+        },
+      ],
+    },
+    new Date().toISOString(),
+  );
+  return { diskId: seed.id, poolId };
+}
 
 export interface KnownDiskSeed {
   readonly id?: string;
@@ -24,15 +85,25 @@ export interface KnownDiskSeed {
   readonly poolPresent?: boolean;
   readonly heldElsewhere?: boolean;
   readonly datasets?: readonly FakeDatasetSeed[];
+  /** The pool's leaf devices on the host. Default: one Whole disk member on the first block device. */
+  readonly hostMembers?: readonly PoolMember[];
+  /** The pool's layout on the host. Default: from `hostMembers`, as the fake host derives it. */
+  readonly hostLayout?: PoolLayout;
+  /** The stored member's vdev GUID. Default null, as for a migrated Pool: the first wake fills it. */
+  readonly storedVdevGuid?: string | null;
   /** False for a disk on the host that is not added yet. Default true. */
   readonly known?: boolean;
 }
 
 export interface KnownDisk {
   readonly id: string;
+  /** The id of its one Pool, `pool-<id>`. */
+  readonly poolId: string;
   readonly busId: string;
   readonly guid: string;
   readonly poolName: string;
+  /** Its kernel names on the host, such as `sda`. */
+  readonly blockDevices: readonly string[];
   addPool(): void;
 }
 
@@ -53,26 +124,16 @@ export class DiskHarness {
 
   /** The service. It starts at the first use, so the disks a test adds first are there for the first pass. */
   get disks(): DiskDevices {
-    this.#disks ??= createDiskDevices({
-      database: this.database,
-      helper: this.client,
-      audit: { record: (entry) => void this.audit.push(entry) },
-      clock: () => new Date(),
-    });
+    this.#disks ??= this.#create({});
     return this.#disks;
   }
 
   withTimings(timings: Partial<DiskTimings>): this {
-    this.#disks = createDiskDevices({
-      database: this.database,
-      helper: this.client,
-      audit: { record: (entry) => void this.audit.push(entry) },
-      clock: () => new Date(),
-      timings,
-    });
+    this.#disks = this.#create(timings);
     return this;
   }
 
+  /** A Disk with its one Single Pool, on the fake host and, unless `known` is false, in the database. */
   add(seed: KnownDiskSeed = {}): KnownDisk {
     const n = ++this.#count;
     const id = seed.id ?? `disk-${n}`;
@@ -93,46 +154,52 @@ export class DiskHarness {
         imported: seed.imported ?? false,
         heldElsewhere: seed.heldElsewhere ?? false,
         devices: blockDevices,
+        ...(seed.hostMembers === undefined ? {} : { members: seed.hostMembers }),
+        ...(seed.hostLayout === undefined ? {} : { layout: seed.hostLayout }),
         datasets: seed.datasets ?? [],
       });
     };
     if (seed.poolPresent !== false) addPool();
-    if (seed.known !== false) this.#insert(seed, { id, busId, poolName, guid, vendor, product, serial });
-    return { id, busId, guid, poolName, addPool };
-  }
-
-  #insert(
-    seed: KnownDiskSeed,
-    {
-      id,
-      busId,
-      poolName,
-      guid,
-      vendor,
-      product,
-      serial,
-    }: Record<"id" | "busId" | "poolName" | "guid" | "vendor" | "product" | "serial", string>,
-  ): void {
-    insertDisk(
-      this.database.db,
-      {
+    const poolId = `pool-${id}`;
+    if (seed.known !== false) {
+      seedDisk(this.database.db, {
         id,
-        label: seed.label ?? `Disk ${id}`,
-        usbVendor: vendor,
-        usbProduct: product,
-        usbSerial: serial,
-        usbPort: busId,
-        usbModel: "Fake Disk",
-        sizeBytes: 1_000_000_000_000,
+        ...(seed.label === undefined ? {} : { label: seed.label }),
+        vendor,
+        product,
+        serial,
+        busId,
         poolName,
-        poolGuid: guid,
-      },
-      new Date().toISOString(),
-    );
+        guid,
+        poolId,
+        vdevGuid: seed.storedVdevGuid ?? null,
+      });
+    }
+    return { id, poolId, busId, guid, poolName, blockDevices, addPool };
   }
 
-  /** The row as saved. */
+  /** The Disk's row as saved. */
   row(diskId: string): DiskRow | undefined {
     return getDisk(this.database.db, diskId);
+  }
+
+  /** The Pool's row as saved. */
+  poolRow(poolId: string): PoolRow | undefined {
+    return getPool(this.database.db, poolId);
+  }
+
+  /** The Pool's members as saved. */
+  members(poolId: string): PoolMemberRow[] {
+    return listPoolMembers(this.database.db, poolId);
+  }
+
+  #create(timings: Partial<DiskTimings>): DiskDevices {
+    return createDiskDevices({
+      database: this.database,
+      helper: this.client,
+      audit: { record: (entry) => void this.audit.push(entry) },
+      clock: () => new Date(),
+      timings,
+    });
   }
 }

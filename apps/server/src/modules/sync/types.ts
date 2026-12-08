@@ -19,6 +19,7 @@ import type {
   SyncErrorCode,
   UpdateJobBody,
 } from "@notlost/contracts";
+import type { PoolScope } from "@notlost/core";
 
 /** A refusal of a sync call. Routes answer it as its status and `{code, message, fields?, runId?}`. */
 export class SyncError extends Error {
@@ -51,7 +52,8 @@ export type EncryptPassword = (input: {
 }) => Promise<string>;
 
 export interface JobService {
-  list(filter?: { readonly diskId?: string }): JobSummary[];
+  /** One Pool's jobs, or with `diskId` those of every Pool on that Disk (sync 0008). */
+  list(filter?: PoolScope): JobSummary[];
   get(jobId: string): JobDetail | null;
   /** Throws `SyncError` `invalid-request`, `name-in-use`, `destination-overlaps`, `helper-unavailable`, `secret-key-unavailable`. */
   create(input: CreateJobBody): Promise<JobDetail>;
@@ -76,8 +78,9 @@ export interface RunEnded {
   readonly run: RunDetail;
 }
 
-export interface AfterRunDisk {
-  readonly diskId: string;
+/** The Pool the run copied to, as it was imported for the run. */
+export interface AfterRunPool {
+  readonly poolId: string;
   readonly poolName: string;
   readonly poolGuid: string;
 }
@@ -86,7 +89,7 @@ export interface AfterRunContext {
   readonly run: RunDetail;
   /** Null when the job was deleted meanwhile. */
   readonly job: JobDetail | null;
-  readonly disk: AfterRunDisk;
+  readonly pool: AfterRunPool;
   /** Aborted by Cancel and by shutdown. */
   readonly signal: AbortSignal;
   /** Records the step on the run's Timeline and log. */
@@ -114,9 +117,11 @@ export interface RunService {
   list(query: ListRunsQuery): RunPage;
   /** Throws `not-found`. */
   log(runId: string, query: RunLogQuery): RunLogPage;
+  /** The queues of every Pool on the Disk together: the first running run, then the queued ones in queued order. */
   queue(diskId: string): DiskQueue;
   lastForJob(jobId: string): RunSummary | null;
-  lastForDisk(diskId: string): RunSummary | null;
+  /** The last ended run of one Pool, or of any Pool on one Disk. */
+  lastIn(scope: PoolScope): RunSummary | null;
   markSeen(selection: MarkRunsSeenBody): void;
   /** Every change of an active run's row, progress at most once a second, and the ended row. Returns the unsubscribe. */
   onRunChange(listener: (run: RunSummary) => void): () => void;

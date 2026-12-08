@@ -9,7 +9,7 @@ import {
   runsEventSchema,
   type RunDetail,
 } from "@notlost/contracts";
-import { appendRunBatch, insertDisk, insertSyncJob, insertSyncRun, type NewSyncRun } from "@notlost/core";
+import { appendRunBatch, insertSyncJob, insertSyncRun, type NewSyncRun } from "@notlost/core";
 import { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import Fastify from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
@@ -18,6 +18,7 @@ import type { HelperClient } from "../../helper/index.ts";
 import { startTestServer, type TestServer } from "../../test-support.ts";
 import { createFakeHelperClient, type FakeHelperClient } from "../disks/testing.ts";
 import { registerSyncRoutes } from "./routes.ts";
+import { seedDisk as seedStoredDisk, seedMirrorPool, type SeedPool } from "./test-seed.ts";
 import type { RunActivity, RunService, SyncService } from "./types.ts";
 
 let server: TestServer;
@@ -45,26 +46,12 @@ function fakeHelper(): FakeHelperClient {
   return createFakeHelperClient({ usb: new FakeUsbPort(), zfsHost: new FakeZfsHost() });
 }
 
-function seedDisk(id = "d1"): void {
-  insertDisk(
-    server.app.database.db,
-    {
-      id,
-      label: `Disk ${id}`,
-      usbVendor: "0781",
-      usbProduct: "5583",
-      usbSerial: `S-${id}`,
-      usbPort: `2-${id}`,
-      usbModel: null,
-      sizeBytes: null,
-      poolName: `pool-${id}`,
-      poolGuid: `guid-${id}`,
-    },
-    NOW,
-  );
+/** A Disk with one Pool, `pool-<id>` named `<id>`, or with the Pools given. */
+function seedDisk(id = "d1", pools?: readonly SeedPool[]): void {
+  seedStoredDisk(server.app.database.db, { id, ...(pools === undefined ? {} : { pools }) });
 }
 
-function seedJob(id: string, seed: { name?: string; diskId?: string; destinationPath?: string } = {}): void {
+function seedJob(id: string, seed: { name?: string; poolId?: string; destinationPath?: string } = {}): void {
   insertSyncJob(server.app.database.db, {
     share: { id: `share-${id}`, address: "//nas/photos", username: "me", encryptedPassword: "blob", createdAt: NOW, updatedAt: NOW },
     job: {
@@ -72,7 +59,7 @@ function seedJob(id: string, seed: { name?: string; diskId?: string; destination
       name: seed.name ?? `Job ${id}`,
       shareId: `share-${id}`,
       sourceSubpath: "",
-      diskId: seed.diskId ?? "d1",
+      poolId: seed.poolId ?? "pool-d1",
       destinationPath: seed.destinationPath ?? `backups/${id}`,
       mirror: false,
       excludes: [],
@@ -87,7 +74,8 @@ function seedRun(id: string, run: Partial<NewSyncRun> = {}): void {
     id,
     jobId: null,
     jobName: "Photos",
-    diskId: "d1",
+    poolId: "pool-d1",
+    poolName: "d1",
     diskLabel: "Disk d1",
     trigger: "manual",
     status: "succeeded",
@@ -121,7 +109,7 @@ const jobBody = {
   username: "me",
   password: "secret",
   sourceSubpath: "",
-  diskId: "d1",
+  poolId: "pool-d1",
   destinationPath: "backups/photos",
   mirror: true,
   excludes: [],
@@ -189,12 +177,14 @@ describe("the sync routes", () => {
     seedDisk("d1");
     seedDisk("d2");
     seedJob("j1");
-    seedJob("j2", { diskId: "d2" });
+    seedJob("j2", { poolId: "pool-d2" });
 
     const all = listJobsRoute.response.parse((await get("/api/jobs")).json());
     expect(all.jobs.map((job) => job.id).toSorted()).toEqual(["j1", "j2"]);
     const onD2 = listJobsRoute.response.parse((await get("/api/jobs?diskId=d2")).json());
     expect(onD2.jobs.map((job) => job.id)).toEqual(["j2"]);
+    const ofPool = listJobsRoute.response.parse((await get("/api/jobs?poolId=pool-d1")).json());
+    expect(ofPool.jobs.map((job) => job.id)).toEqual(["j1"]);
     expect(jobDetailSchema.parse((await get("/api/jobs/j1")).json())).toMatchObject({ id: "j1", passwordSet: true });
     const missing = await get("/api/jobs/nope");
     expect(missing.statusCode).toBe(404);
@@ -235,7 +225,17 @@ describe("the sync routes", () => {
 
     const created = await post("/api/jobs", jobBody);
     expect(created.statusCode).toBe(201);
-    expect(jobDetailSchema.parse(created.json())).toMatchObject({ name: "Photos", passwordSet: true, diskLabel: "Disk d1" });
+    expect(jobDetailSchema.parse(created.json())).toMatchObject({
+      name: "Photos",
+      passwordSet: true,
+      poolId: "pool-d1",
+      poolName: "d1",
+      diskLabel: "Disk d1",
+      diskIds: ["d1"],
+    });
+    const unknownPool = await post("/api/jobs", { ...jobBody, name: "Elsewhere", poolId: "nope" });
+    expect(unknownPool.statusCode).toBe(400);
+    expect(unknownPool.json()).toMatchObject({ code: "invalid-request", fields: { poolId: expect.any(String) } });
 
     const sameName = await post("/api/jobs", { ...jobBody, name: "photos", destinationPath: "other" });
     expect(sameName.statusCode).toBe(409);
@@ -310,7 +310,7 @@ describe("the sync routes", () => {
     seedRun("ended", { status: "succeeded" });
     seedDisk("d2");
     // On another disk, so no queue takes it up: queued in the database, but the service doesn't run it.
-    seedRun("orphan", { status: "queued", step: "queued", diskId: "d2", diskLabel: "Disk d2" });
+    seedRun("orphan", { status: "queued", step: "queued", poolId: "pool-d2", poolName: "d2", diskLabel: "Disk d2" });
     // The run's wake waits at its first helper call, so it is still cancellable.
     releases.push(helper.hold("usb.list"));
 
@@ -333,7 +333,7 @@ describe("the sync routes", () => {
       seedRun(`ok-${index}`, { jobId: "j1", queuedAt: `2026-01-01T00:${String(index).padStart(2, "0")}:00.000Z` });
     }
     seedRun("failed", { status: "failed", errorCode: "failed", errorMessage: "No." });
-    seedRun("dry", { dryRun: true, diskId: "d2", diskLabel: "Disk d2" });
+    seedRun("dry", { dryRun: true, poolId: "pool-d2", poolName: "d2", diskLabel: "Disk d2" });
     seedRun("queued", { status: "queued", step: "queued" });
 
     const first = runPageSchema.parse((await get("/api/runs")).json());
@@ -347,6 +347,9 @@ describe("the sync routes", () => {
     expect(ofJob.counts.all).toBe(55);
     const onD2 = runPageSchema.parse((await get("/api/runs?diskId=d2")).json());
     expect(onD2.runs.map((run) => run.id)).toEqual(["dry"]);
+    expect(onD2.runs[0]).toMatchObject({ poolId: "pool-d2", poolName: "d2", diskLabel: "Disk d2", diskIds: ["d2"] });
+    const ofPool = runPageSchema.parse((await get("/api/runs?poolId=pool-d2")).json());
+    expect(ofPool.runs.map((run) => run.id)).toEqual(["dry"]);
     expect((await get("/api/runs?filter=odd")).statusCode).toBe(400);
     expect((await get("/api/runs?page=0")).statusCode).toBe(400);
   });
@@ -427,6 +430,66 @@ describe("the sync routes", () => {
     expect(queue.running).toBeNull();
     expect(queue.queued.map((run) => run.id)).toEqual(["q1", "q2"]);
     expect((await get("/api/disks/nope/queue")).statusCode).toBe(404);
+  });
+
+  it("list the jobs and runs of every Pool on a Disk with diskId, a Mirror Pool's under both Disks (sync 0008)", async () => {
+    await start();
+    seedDisk("d1", [
+      { id: "pa", name: "alpha" },
+      { id: "pb", name: "beta" },
+    ]);
+    seedDisk("d2");
+    seedMirrorPool(server.app.database.db, { id: "pm", name: "mirror" }, ["d1", "d2"]);
+    seedJob("ja", { poolId: "pa" });
+    seedJob("jb", { poolId: "pb" });
+    seedJob("jm", { poolId: "pm" });
+    seedJob("j2", { poolId: "pool-d2" });
+    seedRun("ra", { jobId: "ja", poolId: "pa", poolName: "alpha" });
+    seedRun("rm", { jobId: "jm", poolId: "pm", poolName: "mirror", diskLabel: "Disk d1, Disk d2" });
+    seedRun("r2", { jobId: "j2", poolId: "pool-d2", poolName: "d2", diskLabel: "Disk d2" });
+
+    const jobIds = async (query: string): Promise<string[]> =>
+      listJobsRoute.response
+        .parse((await get(`/api/jobs?${query}`)).json())
+        .jobs.map((job) => job.id)
+        .toSorted();
+    expect(await jobIds("diskId=d1")).toEqual(["ja", "jb", "jm"]);
+    expect(await jobIds("diskId=d2")).toEqual(["j2", "jm"]);
+    expect(await jobIds("poolId=pm")).toEqual(["jm"]);
+    const runIds = async (query: string): Promise<string[]> =>
+      runPageSchema
+        .parse((await get(`/api/runs?${query}`)).json())
+        .runs.map((run) => run.id)
+        .toSorted();
+    expect(await runIds("diskId=d1")).toEqual(["ra", "rm"]);
+    expect(await runIds("diskId=d2")).toEqual(["r2", "rm"]);
+    expect(await runIds("poolId=pa&diskId=d1")).toEqual(["ra"]);
+    expect(runDetailSchema.parse((await get("/api/runs/rm")).json())).toMatchObject({
+      poolId: "pm",
+      poolName: "mirror",
+      diskLabel: "Disk d1, Disk d2",
+      diskIds: ["d1", "d2"],
+    });
+  });
+
+  it("show the queues of every Pool on a Disk together", async () => {
+    await start();
+    seedDisk("d1", [
+      { id: "pa", name: "alpha" },
+      { id: "pb", name: "beta" },
+    ]);
+    seedDisk("d2");
+    seedRun("a1", { status: "queued", step: "queued", poolId: "pa", queuedAt: "2026-01-01T00:01:00.000Z" });
+    seedRun("b1", { status: "running", step: "copying", poolId: "pb", startedAt: NOW, endedAt: null });
+    seedRun("b2", { status: "queued", step: "queued", poolId: "pb", queuedAt: "2026-01-01T00:02:00.000Z" });
+    seedRun("a2", { status: "queued", step: "queued", poolId: "pa", queuedAt: "2026-01-01T00:03:00.000Z" });
+    seedRun("other", { status: "queued", step: "queued", poolId: "pool-d2", queuedAt: "2026-01-01T00:00:00.000Z" });
+
+    const queue = diskQueueSchema.parse((await get("/api/disks/d1/queue")).json());
+    expect(queue.running?.id).toBe("b1");
+    expect(queue.queued.map((run) => run.id)).toEqual(["a1", "b2", "a2"]);
+    const other = diskQueueSchema.parse((await get("/api/disks/d2/queue")).json());
+    expect(other.queued.map((run) => run.id)).toEqual(["other"]);
   });
 });
 

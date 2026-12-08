@@ -15,7 +15,7 @@ export const HOLD_TAG = "notlost";
 export type PoolSnapshot = HelperResult<"zfs.listSnapshots">["snapshots"][number];
 
 /** One dataset of the pool, as `zfs list` gives it. */
-export type PoolDataset = HelperResult<"zfs.listDatasets">["datasets"][number];
+export type PoolDataset = HelperResult<"dataset.list">["datasets"][number];
 
 /** `dataset@name`, as ZFS and the audit log write it. */
 export const fullNameOf = (target: { readonly dataset: string; readonly name: string }): string => `${target.dataset}@${target.name}`;
@@ -37,7 +37,7 @@ export async function readPoolSnapshots(helper: HelperClient, pool: string): Pro
 }
 
 export async function readPoolDatasets(helper: HelperClient, pool: string): Promise<PoolDataset[]> {
-  return (await helper.call("zfs.listDatasets", { pool })).datasets;
+  return (await helper.call("dataset.list", { pool })).datasets;
 }
 
 /** One row of the list: a name across the datasets of the scope that hold it (snapshots 0005). */

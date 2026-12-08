@@ -125,7 +125,7 @@ describe("disk identity fields through the daemon", () => {
         { busId: "2-2", blockDevices: [], model: null, sizeBytes: null },
       ],
     });
-    expect(await result("zpool.listImportable")).toMatchObject({ pools: [{ name: "other", devices: ["sdc"] }] });
-    expect(await result("zpool.listImported")).toMatchObject({ pools: [{ name: "live", devices: ["sdb", "sdd"] }] });
+    expect(await result("pool.listImportable")).toMatchObject({ pools: [{ name: "other", devices: ["sdc"] }] });
+    expect(await result("pool.listImported")).toMatchObject({ pools: [{ name: "live", devices: ["sdb", "sdd"] }] });
   });
 });

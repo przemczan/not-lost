@@ -55,7 +55,7 @@ describe("snapshot labels", () => {
     const policy = { days: 7, weeks: 4, months: 6, years: 0 };
     expect(retentionSourceText({ source: "own", from: null, policy })).toBe("Own retention");
     expect(retentionSourceText({ source: "parent", from: "tank/backups", policy })).toBe("Retention from backups");
-    expect(retentionSourceText({ source: "disk", from: null, policy })).toBe("Disk retention");
+    expect(retentionSourceText({ source: "pool", from: null, policy })).toBe("Disk retention");
   });
 
   it("finds the policy a dataset inherits: its nearest parent's own, else the disk's", () => {

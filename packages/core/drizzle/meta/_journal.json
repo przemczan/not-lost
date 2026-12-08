@@ -78,6 +78,13 @@
       "when": 1796686660803,
       "tag": "0010_disk_health",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796695041646,
+      "tag": "0011_pools",
+      "breakpoints": true
     }
   ]
 }

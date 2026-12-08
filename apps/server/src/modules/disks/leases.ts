@@ -14,7 +14,7 @@ export interface LeaseRequest {
 
 interface Lease {
   readonly id: LeaseId;
-  readonly diskId: string;
+  readonly poolId: string;
   readonly kind: LeaseKind;
   readonly holderId: string;
   readonly keepAwake: boolean;
@@ -25,18 +25,21 @@ interface Lease {
 }
 
 export interface LeaseHooks {
-  /** A lease was added, touched or ended. */
-  readonly onChange: (diskId: string) => void;
-  /** The last lease of the disk ended. */
-  readonly onEmpty: (diskId: string) => void;
+  /** A lease of the Pool was added, touched or ended. */
+  readonly onChange: (poolId: string) => void;
+  /** The last lease of the Pool ended. */
+  readonly onEmpty: (poolId: string) => void;
 }
 
-/** The leases that keep disks awake. They live in memory only (devices 0004); a restart rebuilds them. */
+/**
+ * The leases that hold Pools, and so keep their Disks awake (devices 0007). They live in memory only (devices 0004);
+ * a restart rebuilds them.
+ */
 export class LeaseBook {
   readonly #clock: Clock;
   readonly #hooks: LeaseHooks;
   readonly #leases = new Map<LeaseId, Lease>();
-  /** Disks whose current wake cycle saw a run end with `keepAwake`: they are not slept when idle. */
+  /** Pools whose current wake cycle saw a run end with `keepAwake`: their Disks are not slept when idle. */
   readonly #keptAwake = new Set<string>();
 
   constructor(clock: Clock, hooks: LeaseHooks) {
@@ -44,10 +47,10 @@ export class LeaseBook {
     this.#hooks = hooks;
   }
 
-  acquire(diskId: string, request: LeaseRequest): LeaseId {
+  acquire(poolId: string, request: LeaseRequest): LeaseId {
     const lease: Lease = {
       id: randomUUID(),
-      diskId,
+      poolId,
       kind: request.kind,
       holderId: request.holderId,
       keepAwake: request.keepAwake ?? false,
@@ -58,7 +61,7 @@ export class LeaseBook {
     };
     this.#leases.set(lease.id, lease);
     this.#arm(lease);
-    this.#hooks.onChange(diskId);
+    this.#hooks.onChange(poolId);
     return lease.id;
   }
 
@@ -67,47 +70,47 @@ export class LeaseBook {
     const lease = this.#leases.get(id);
     if (lease === undefined) return;
     this.#arm(lease);
-    this.#hooks.onChange(lease.diskId);
+    this.#hooks.onChange(lease.poolId);
   }
 
-  /** The `hand` lease of the disk: taken, or extended when it is held. */
-  holdByHand(diskId: string, timeToLiveMs: number): void {
-    const held = this.#find(diskId, "hand");
-    if (held === undefined) this.acquire(diskId, { kind: "hand", holderId: "hand", timeToLiveMs });
+  /** The `hand` lease of the Pool: taken, or extended when it is held. */
+  holdByHand(poolId: string, timeToLiveMs: number): void {
+    const held = this.#find(poolId, "hand");
+    if (held === undefined) this.acquire(poolId, { kind: "hand", holderId: "hand", timeToLiveMs });
     else this.touch(held.id);
   }
 
   /** Extends the `hand` lease when there is one; it never takes one. */
-  touchHand(diskId: string): void {
-    const held = this.#find(diskId, "hand");
+  touchHand(poolId: string): void {
+    const held = this.#find(poolId, "hand");
     if (held !== undefined) this.touch(held.id);
   }
 
   release(id: LeaseId): void {
     const lease = this.#leases.get(id);
     if (lease === undefined) return;
-    if (lease.kind === "run" && lease.keepAwake) this.#keptAwake.add(lease.diskId);
+    if (lease.kind === "run" && lease.keepAwake) this.#keptAwake.add(lease.poolId);
     this.#end(lease, "ended");
   }
 
   /**
-   * Ends the leases of the kinds, telling a browse lease's holder why. With `quiet` the disk is not slept for being
-   * idle: the caller is putting it to sleep itself.
+   * Ends the Pool's leases of the kinds, telling a browse lease's holder why. With `quiet` the Pool's Disks are not
+   * slept for being idle: the caller is putting them to sleep itself.
    */
-  endKinds(diskId: string, kinds: readonly LeaseKind[], reason: BrowseEndReason, options: { readonly quiet?: boolean } = {}): void {
-    for (const lease of this.#ofDisk(diskId)) if (kinds.includes(lease.kind)) this.#end(lease, reason, options.quiet === true);
+  endKinds(poolId: string, kinds: readonly LeaseKind[], reason: BrowseEndReason, options: { readonly quiet?: boolean } = {}): void {
+    for (const lease of this.#ofPool(poolId)) if (kinds.includes(lease.kind)) this.#end(lease, reason, options.quiet === true);
   }
 
-  has(diskId: string, kind: LeaseKind): boolean {
-    return this.#find(diskId, kind) !== undefined;
+  has(poolId: string, kind: LeaseKind): boolean {
+    return this.#find(poolId, kind) !== undefined;
   }
 
-  count(diskId: string): number {
-    return this.#ofDisk(diskId).length;
+  count(poolId: string): number {
+    return this.#ofPool(poolId).length;
   }
 
-  list(diskId: string): DiskLease[] {
-    return this.#ofDisk(diskId).map((lease) => ({
+  list(poolId: string): DiskLease[] {
+    return this.#ofPool(poolId).map((lease) => ({
       id: lease.id,
       kind: lease.kind,
       holderId: lease.holderId,
@@ -116,14 +119,14 @@ export class LeaseBook {
     }));
   }
 
-  /** Whether a wake cycle's run asked to keep the disk awake. */
-  keptAwake(diskId: string): boolean {
-    return this.#keptAwake.has(diskId);
+  /** Whether a wake cycle's run asked to keep the Pool's Disks awake. */
+  keptAwake(poolId: string): boolean {
+    return this.#keptAwake.has(poolId);
   }
 
-  /** A new wake cycle starts: the earlier runs' wish to keep the disk awake is spent. */
-  startCycle(diskId: string): void {
-    this.#keptAwake.delete(diskId);
+  /** A new wake cycle starts: the earlier runs' wish to keep the Pool's Disks awake is spent. */
+  startCycle(poolId: string): void {
+    this.#keptAwake.delete(poolId);
   }
 
   close(): void {
@@ -146,16 +149,16 @@ export class LeaseBook {
     try {
       lease.onEnd?.(reason);
     } finally {
-      this.#hooks.onChange(lease.diskId);
-      if (!quiet && this.count(lease.diskId) === 0) this.#hooks.onEmpty(lease.diskId);
+      this.#hooks.onChange(lease.poolId);
+      if (!quiet && this.count(lease.poolId) === 0) this.#hooks.onEmpty(lease.poolId);
     }
   }
 
-  #find(diskId: string, kind: LeaseKind): Lease | undefined {
-    return this.#ofDisk(diskId).find((lease) => lease.kind === kind);
+  #find(poolId: string, kind: LeaseKind): Lease | undefined {
+    return this.#ofPool(poolId).find((lease) => lease.kind === kind);
   }
 
-  #ofDisk(diskId: string): Lease[] {
-    return [...this.#leases.values()].filter((lease) => lease.diskId === diskId);
+  #ofPool(poolId: string): Lease[] {
+    return [...this.#leases.values()].filter((lease) => lease.poolId === poolId);
   }
 }

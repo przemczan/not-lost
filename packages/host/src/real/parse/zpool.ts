@@ -16,6 +16,16 @@ export function parseLeafVdevs(text: string): string[] {
   return lines.filter((line, index) => line.depth > 0 && (lines[index + 1]?.depth ?? 0) <= line.depth).map((line) => line.name);
 }
 
+const AUXILIARY_HEADING = /^\t(logs|cache|spares|special|dedup)\s*$/m;
+
+/**
+ * Whether the config tree has log, cache, spare, special or dedup devices, each under its own heading. A data device's
+ * ZFS label doesn't name cache or spare devices, so the layout needs this from the tree.
+ */
+export function hasAuxiliaryVdevs(text: string): boolean {
+  return AUXILIARY_HEADING.test(text.split(/^\s*config:.*$/m)[1] ?? "");
+}
+
 /** The per-pool blocks of `zpool import` or `zpool status`, each starting at its `pool:` line. */
 function poolBlocks(output: string): string[] {
   return output.split(/^(?=\s*pool:\s)/m).filter((block) => /^\s*pool:\s/.test(block));
@@ -25,25 +35,41 @@ function poolNameOf(block: string): string | undefined {
   return /^\s*pool:\s*(.+?)\s*$/m.exec(block)?.[1];
 }
 
-export type ParsedImportablePool = Omit<ImportablePool, "devices"> & { readonly vdevs: string[] };
+/** What the config tree tells of a pool: its leaf vdevs as printed, and whether it has auxiliary ones. */
+export interface ParsedPoolTree {
+  readonly vdevs: string[];
+  readonly hasAuxiliaryVdevs: boolean;
+}
 
-/** Parses the text of `zpool import` (no pool argument). `vdevs` are the leaf names as printed; the adapter resolves them to `devices`. */
+function poolTree(block: string): ParsedPoolTree {
+  return { vdevs: parseLeafVdevs(block), hasAuxiliaryVdevs: hasAuxiliaryVdevs(block) };
+}
+
+export type ParsedImportablePool = Omit<ImportablePool, "devices" | "layout" | "members"> & ParsedPoolTree;
+
+/**
+ * Parses the text of `zpool import` (no pool argument). `vdevs` are the leaf names as printed; the adapter resolves them
+ * to `devices`, and reads their labels for `layout` and `members`.
+ */
 export function parseImportablePools(output: string): ParsedImportablePool[] {
   return poolBlocks(output).map((block) => {
     const name = poolNameOf(block);
     const guid = /^\s*id:\s*(\d+)\s*$/m.exec(block)?.[1];
     const state = /^\s*state:\s*(\S+)/m.exec(block)?.[1];
     if (name === undefined || guid === undefined || state === undefined) throw new Error(`Cannot parse zpool import block:\n${block}`);
-    return { name, guid, state, heldElsewhere: /last accessed by another system/i.test(block), vdevs: parseLeafVdevs(block) };
+    return { name, guid, state, heldElsewhere: /last accessed by another system/i.test(block), ...poolTree(block) };
   });
 }
 
-/** Parses `zpool status -P -L` of every imported pool (no pool argument): the leaf vdev paths of each pool, by its name. */
-export function parsePoolStatusVdevs(output: string): Map<string, string[]> {
+/**
+ * Parses `zpool status -P -L` of every imported pool (no pool argument): the leaf vdev paths of each pool, and whether
+ * it has auxiliary vdevs, by its name.
+ */
+export function parsePoolStatusVdevs(output: string): Map<string, ParsedPoolTree> {
   return new Map(
     poolBlocks(output).flatMap((block) => {
       const name = poolNameOf(block);
-      return name === undefined ? [] : [[name, parseLeafVdevs(block)] as const];
+      return name === undefined ? [] : [[name, poolTree(block)] as const];
     }),
   );
 }
@@ -51,7 +77,7 @@ export function parsePoolStatusVdevs(output: string): Map<string, string[]> {
 export const ZPOOL_LIST_COLUMNS = "name,guid,size,allocated,free,health";
 
 /** Parses `zpool list -Hp -o name,guid,size,allocated,free,health`. */
-export function parseImportedPools(output: string): Omit<ImportedPool, "devices">[] {
+export function parseImportedPools(output: string): Omit<ImportedPool, "devices" | "layout" | "members">[] {
   return tabRows(output, 6).map(([name, guid, size, allocated, free, health]) => ({
     name: required(name),
     guid: required(guid),

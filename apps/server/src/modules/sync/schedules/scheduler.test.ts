@@ -317,7 +317,7 @@ describe("the loop", () => {
 /** A schedule service that keeps calling a time due though a row for it was written: as two schedulers racing would. */
 function stuckOn(jobId: string, scheduledFor: string, tooLate: boolean): Pick<ScheduleService, "due" | "nextDueAfter"> {
   return {
-    due: () => [{ jobId, jobName: "Photos", diskId: "d1", scheduledFor: new Date(scheduledFor), tooLate }],
+    due: () => [{ jobId, jobName: "Photos", poolId: "pool-d1", scheduledFor: new Date(scheduledFor), tooLate }],
     nextDueAfter: () => null,
   };
 }

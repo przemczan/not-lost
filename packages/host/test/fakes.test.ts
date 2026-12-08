@@ -153,13 +153,13 @@ describe("FakeZfsHost", () => {
     ]);
   });
 
-  it("seeds nested filesystems with their own mountpoints, volumes and an Other snapshot on one dataset", async () => {
+  it("seeds nested filesystems with their own mountpoints, zvols and an Other snapshot on one dataset", async () => {
     const host = new FakeZfsHost();
     const { fileSystem, zfs } = host;
     host.addPool({
       name: "tank",
       imported: true,
-      datasets: [{ name: "data", mountpoint: "/srv/data" }, { name: "data/child" }, { name: "vm", type: "volume" }],
+      datasets: [{ name: "data", mountpoint: "/srv/data" }, { name: "data/child" }, { name: "vm", type: "zvol" }],
     });
     host.addDataset("tank", { name: "legacy", mountpoint: null });
     host.addSnapshot({ dataset: "tank/data/child", name: "autosnap_2026-01-01_00:00:00_daily", createdAtEpochSeconds: 1767225600 });
@@ -168,7 +168,7 @@ describe("FakeZfsHost", () => {
       { name: "tank/data", type: "filesystem", mounted: true, mountpoint: "/srv/data", canMount: "on", encrypted: false },
       { name: "tank/data/child", type: "filesystem", mounted: true, mountpoint: "/tank/data/child", canMount: "on", encrypted: false },
       { name: "tank/legacy", type: "filesystem", mounted: false, mountpoint: null, canMount: "on", encrypted: false },
-      { name: "tank/vm", type: "volume", mounted: false, mountpoint: null, canMount: null, encrypted: false },
+      { name: "tank/vm", type: "zvol", mounted: false, mountpoint: null, canMount: null, encrypted: false },
     ]);
     expect(await zfs.listSnapshots("tank")).toEqual([
       expect.objectContaining({

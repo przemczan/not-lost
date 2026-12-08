@@ -11,6 +11,8 @@ import { ZfsFileSystem } from "../../src/real/zfsFileSystem.ts";
 const POOL_PREFIX = "notlost-test-";
 const POOL_SIZE_BYTES = 128 * 1024 * 1024;
 
+const newPoolName = () => `${POOL_PREFIX}${randomBytes(4).toString("hex")}`;
+
 /**
  * Real pools on sparse files in a fresh directory, with `ZfsFileSystem` and `RealZfsPort` on one runner, as
  * `createRealHost` builds them. Cleanup destroys only the pools this harness created, by exact name, and removes only
@@ -25,15 +27,30 @@ async function filePools() {
   const zpool = (...args: string[]) => runChecked(runner, ["zpool", ...args], { timeoutMs: 120_000 });
   const zfs = (...args: string[]) => runChecked(runner, ["zfs", ...args], { timeoutMs: 60_000 });
 
+  const sparseFile = async (name: string) => {
+    const file = path.join(directory, `${name}.img`);
+    // `truncate` opens the file for update, so it must exist first; growing it then leaves it sparse.
+    await writeFile(file, "", { flag: "wx" });
+    await truncate(file, POOL_SIZE_BYTES);
+    return file;
+  };
+  const poolGuid = async (name: string) => (await runChecked(runner, ["zpool", "get", "-Hp", "-o", "value", "guid", name])).stdout.trim();
+
   return {
     fileSystem,
     zfsPort,
+    createExportedMirrorPool: async () => {
+      const name = newPoolName();
+      const files = [await sparseFile(`${name}-a`), await sparseFile(`${name}-b`)];
+      await zpool("create", "-O", `mountpoint=${path.join(directory, name)}`, name, "mirror", ...files);
+      created.push(name);
+      const guid = await poolGuid(name);
+      await zpool("export", name);
+      return { name, guid };
+    },
     createExportedPool: async () => {
-      const name = `${POOL_PREFIX}${randomBytes(4).toString("hex")}`;
-      const file = path.join(directory, `${name}.img`);
-      // `truncate` opens the file for update, so it must exist first; growing it then leaves it sparse.
-      await writeFile(file, "", { flag: "wx" });
-      await truncate(file, POOL_SIZE_BYTES);
+      const name = newPoolName();
+      const file = await sparseFile(name);
       await zpool("create", "-O", `mountpoint=${path.join(directory, name)}`, name, file);
       created.push(name);
       await zfs("create", `${name}/data`);
@@ -41,7 +58,7 @@ async function filePools() {
       await zfs("create", `${name}/other`);
       // Sparse, so it reserves nothing in the small pool.
       await zfs("create", "-s", "-V", "16M", `${name}/vol`);
-      const guid = (await runChecked(runner, ["zpool", "get", "-Hp", "-o", "value", "guid", name])).stdout.trim();
+      const guid = await poolGuid(name);
       await zpool("export", name);
       return { name, guid };
     },
@@ -62,7 +79,14 @@ async function filePools() {
 /** No `labelledDevice`: a file-backed vdev has no `/dev/disk/by-…` path to clear. */
 export async function realFileSystemHarness(): Promise<FileSystemHarness> {
   const pools = await filePools();
-  return { port: pools.fileSystem, createExportedPool: pools.createExportedPool, cleanup: pools.cleanup };
+  return {
+    port: pools.fileSystem,
+    // File-backed vdevs are on no disk: their labels give the layout, and no member.
+    listsMembers: false,
+    createExportedPool: pools.createExportedPool,
+    createExportedMirrorPool: pools.createExportedMirrorPool,
+    cleanup: pools.cleanup,
+  };
 }
 
 export async function realZfsHarness(): Promise<ZfsHarness> {

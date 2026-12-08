@@ -12,7 +12,7 @@ import {
   type RunSkipReason,
   type RunSummary,
 } from "@notlost/contracts";
-import type { Database, Db, SyncJobWithShare, SyncRunRow } from "@notlost/core";
+import type { Database, Db, PoolScope, SyncJobWithShare, SyncRunRow } from "@notlost/core";
 import {
   countUnseenNotices,
   findActiveRunForJob,
@@ -20,8 +20,9 @@ import {
   getSyncJob,
   getSyncRun,
   inArray,
-  lastEndedRunForDisk,
   lastEndedRunForJob,
+  lastEndedRunIn,
+  listPoolsOnDisk,
   listQueuedRuns,
   listRunLog,
   listRunsPage,
@@ -34,16 +35,17 @@ import type { HelperClient } from "../../../helper/index.ts";
 import type { AuditLog } from "../../audit/audit-log.ts";
 import type { NoticeRegistry } from "../../notices/notice-registry.ts";
 import { SyncError, type AfterRunHook, type RunActivity, type RunEnded, type RunService, type StartRunOptions } from "../types.ts";
+import { poolDiskIdsIn, type PoolDiskIds } from "../pool-disks.ts";
 import { toRunSummary } from "../views.ts";
 import { ActiveRun, type RunPhase } from "./active-run.ts";
 import { storedDeletedPaths } from "./copy-log.ts";
-import { DiskWorker } from "./disk-worker.ts";
 import { silentLogger, systemTimers, type RunDisks, type RunLogger, type TimerHandle, type Timers } from "./env.ts";
 import { INTERRUPTED } from "./exit-codes.ts";
 import { cancelCopy, unmountShare } from "./helper-calls.ts";
 import { resumeCopy, runFromQueue, type LifecycleEnv } from "./lifecycle.ts";
 import { RETENTION_SWEEP_INTERVAL_MS, RUN_LOG_RETENTION_DAYS } from "./limits.ts";
 import { auditMirrorDeletions } from "./mirror-audit.ts";
+import { PoolWorker } from "./pool-worker.ts";
 import { planRecovery } from "./recovery.ts";
 import { RunEvents } from "./run-events.ts";
 import { RunStore, type RunEnding } from "./run-store.ts";
@@ -74,12 +76,12 @@ export interface RunEngine extends RunService {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ENDED_STATUSES = ["succeeded", "failed", "cancelled", "skipped"] as const;
 
-/** The sync runs of sync 0003 to 0006: per-disk queues, the run lifecycle, cancel, recovery, logs and notices. */
+/** The sync runs of sync 0003 to 0006 and 0008: per-Pool queues, the run lifecycle, cancel, recovery, logs and notices. */
 export function createRunService(deps: RunServiceDeps): RunEngine {
   return new Runs(deps);
 }
 
-/** A copy found running at start, which goes first in its disk's queue. */
+/** A copy found running at start, which goes first in its Pool's queue. */
 interface Resume {
   readonly run: ActiveRun;
   readonly row: SyncRunRow;
@@ -100,10 +102,12 @@ class Runs implements RunEngine {
   readonly #store: RunStore;
   readonly #hooks = new Map<string, AfterRunHook>();
   readonly #active = new Map<string, ActiveRun>();
-  readonly #workers = new Map<string, DiskWorker>();
+  /** By Pool id. */
+  readonly #workers = new Map<string, PoolWorker>();
   readonly #resumes = new Map<string, Resume[]>();
   readonly #closing = new AbortController();
   readonly #env: LifecycleEnv;
+  readonly #diskIds: PoolDiskIds;
   #retentionTimer: TimerHandle | undefined;
   #recovered = false;
 
@@ -117,6 +121,7 @@ class Runs implements RunEngine {
     this.#timers = deps.timers ?? systemTimers;
     this.#logger = deps.logger ?? silentLogger;
     this.#events = new RunEvents(this.#logger);
+    this.#diskIds = poolDiskIdsIn(this.#db);
     this.#store = new RunStore(this.#db, this.#clock, this.#events, (row) => plannedSteps(this.#hooks.size > 0, row.dryRun));
     this.#env = {
       db: this.#db,
@@ -131,8 +136,8 @@ class Runs implements RunEngine {
       hooks: this.#hooks,
       nextRun: deps.nextRun ?? (() => null),
       closing: this.#closing.signal,
-      failQueued: (diskId, error) => {
-        this.#failQueued(diskId, error);
+      failQueued: (poolId, error) => {
+        this.#failQueued(poolId, error);
       },
     };
     deps.notices.register("sync-runs", () => countUnseenNotices(this.#db));
@@ -147,15 +152,15 @@ class Runs implements RunEngine {
       if (options.trigger === "manual") {
         throw new SyncError("already-active", "The job is already queued or running.", { runId: active.id });
       }
-      return { run: toRunSummary(this.#insertSkipped(job, "already-running", options.scheduledFor ?? null)), skipped: true };
+      return { run: this.#summary(this.#insertSkipped(job, "already-running", options.scheduledFor ?? null)), skipped: true };
     }
 
     const runId = this.#newId();
-    const diskId = job.job.diskId;
+    const poolId = job.job.poolId;
     const keepAwake = options.keepAwake ?? false;
-    const leaseId = this.#disks.leases.acquireRun(diskId, { runId, keepAwake });
+    const leaseId = this.#disks.leases.acquireRun(poolId, { runId, keepAwake });
     // Tracked before the row is published, so a listener can already cancel it.
-    this.#active.set(runId, new ActiveRun(runId, diskId, leaseId));
+    this.#active.set(runId, new ActiveRun(runId, poolId, leaseId));
     let row: SyncRunRow;
     try {
       const at = this.#now();
@@ -163,8 +168,7 @@ class Runs implements RunEngine {
         id: runId,
         jobId,
         jobName: job.job.name,
-        diskId,
-        diskLabel: job.diskLabel,
+        ...this.#placeOf(job),
         trigger: options.trigger,
         dryRun: options.dryRun ?? false,
         keepAwake,
@@ -179,12 +183,12 @@ class Runs implements RunEngine {
       this.#disks.leases.release(leaseId);
       throw error;
     }
-    this.#worker(diskId).wake();
-    return { run: toRunSummary(row), skipped: false };
+    this.#worker(poolId).wake();
+    return { run: this.#summary(row), skipped: false };
   }
 
   recordSkipped(jobId: string, options: { readonly reason: RunSkipReason; readonly scheduledFor: string }): RunSummary {
-    return toRunSummary(this.#insertSkipped(this.#requireJob(jobId), options.reason, options.scheduledFor));
+    return this.#summary(this.#insertSkipped(this.#requireJob(jobId), options.reason, options.scheduledFor));
   }
 
   async cancel(runId: string): Promise<void> {
@@ -221,12 +225,13 @@ class Runs implements RunEngine {
     const page = listRunsPage(this.#db, {
       filter: query.filter,
       ...(query.jobId === undefined ? {} : { jobId: query.jobId }),
+      ...(query.poolId === undefined ? {} : { poolId: query.poolId }),
       ...(query.diskId === undefined ? {} : { diskId: query.diskId }),
       page: query.page,
       pageSize: RUNS_PAGE_SIZE,
     });
     return {
-      runs: page.rows.map(toRunSummary),
+      runs: page.rows.map((row) => this.#summary(row)),
       page: query.page,
       pageCount: Math.max(1, Math.ceil(page.total / RUNS_PAGE_SIZE)),
       counts: page.counts,
@@ -252,21 +257,28 @@ class Runs implements RunEngine {
   }
 
   queue(diskId: string): DiskQueue {
-    const running = getRunningRun(this.#db, diskId);
+    const poolIds = listPoolsOnDisk(this.#db, diskId).map((pool) => pool.id);
+    const running = poolIds
+      .flatMap((poolId) => getRunningRun(this.#db, poolId) ?? [])
+      .toSorted((a, b) => (a.startedAt ?? a.queuedAt).localeCompare(b.startedAt ?? b.queuedAt))[0];
+    // Each Pool's queue is in queued order; together, by queued time, ties staying in Pool order.
+    const queued = poolIds.flatMap((poolId) => listQueuedRuns(this.#db, poolId)).toSorted((a, b) => a.queuedAt.localeCompare(b.queuedAt));
     return {
-      running: running === undefined ? null : toRunSummary(running),
-      queued: listQueuedRuns(this.#db, diskId).map(toRunSummary),
+      running: running === undefined ? null : this.#summary(running),
+      queued: queued.map((row) => this.#summary(row)),
     };
   }
 
   lastForJob(jobId: string): RunSummary | null {
     const row = lastEndedRunForJob(this.#db, jobId);
-    return row === undefined ? null : toRunSummary(row);
+    return row === undefined ? null : this.#summary(row);
   }
 
-  lastForDisk(diskId: string): RunSummary | null {
-    const row = lastEndedRunForDisk(this.#db, diskId);
-    return row === undefined ? null : toRunSummary(row);
+  lastIn(scope: PoolScope): RunSummary | null {
+    // No scope would mean every Pool: not what a caller of this means.
+    if (scope.poolId === undefined && scope.diskId === undefined) return null;
+    const row = lastEndedRunIn(this.#db, scope);
+    return row === undefined ? null : this.#summary(row);
   }
 
   markSeen(selection: MarkRunsSeenBody): void {
@@ -275,7 +287,7 @@ class Runs implements RunEngine {
     markRunsSeen(this.#db, selection, this.#now());
     for (const runId of unseen) {
       const row = getSyncRun(this.#db, runId);
-      if (row !== undefined) this.#events.change(toRunSummary(row));
+      if (row !== undefined) this.#events.change(this.#summary(row));
     }
   }
 
@@ -319,19 +331,19 @@ class Runs implements RunEngine {
     const plan = await planRecovery(this.#db, this.#helper, this.#logger);
     for (const row of plan.interrupted) await this.#interrupt(row);
     for (const row of plan.attach) {
-      const resumes = this.#resumes.get(row.diskId) ?? [];
+      const resumes = this.#resumes.get(row.poolId) ?? [];
       resumes.push({ run: this.#track(row, "copying"), row, handle: row.helperHandle });
-      this.#resumes.set(row.diskId, resumes);
+      this.#resumes.set(row.poolId, resumes);
     }
     for (const row of plan.queued) this.#track(row, "queued");
-    for (const diskId of new Set([...plan.attach, ...plan.queued].map((row) => row.diskId))) this.#worker(diskId).wake();
+    for (const poolId of new Set([...plan.attach, ...plan.queued].map((row) => row.poolId))) this.#worker(poolId).wake();
     this.#recovered = true;
   }
 
   /** Takes the run's lease again after a restart: leases live in memory only (devices 0004). */
   #track(row: SyncRunRow, phase: RunPhase): ActiveRun {
-    const leaseId = this.#disks.leases.acquireRun(row.diskId, { runId: row.id, keepAwake: row.keepAwake });
-    const run = new ActiveRun(row.id, row.diskId, leaseId, phase);
+    const leaseId = this.#disks.leases.acquireRun(row.poolId, { runId: row.id, keepAwake: row.keepAwake });
+    const run = new ActiveRun(row.id, row.poolId, leaseId, phase);
     this.#active.set(row.id, run);
     return run;
   }
@@ -345,24 +357,24 @@ class Runs implements RunEngine {
       error: INTERRUPTED,
       ...(copied ? { filesCopied: row.progressFiles, bytesCopied: row.progressBytes, filesDeleted: row.progressDeleted } : {}),
     });
-    auditMirrorDeletions(this.#audit, ended, copied ? storedDeletedPaths(this.#db, row.id, row.copySeqBase ?? 0) : []);
+    auditMirrorDeletions(this.#db, this.#audit, ended, copied ? storedDeletedPaths(this.#db, row.id, row.copySeqBase ?? 0) : []);
     if (row.mountId !== null) await unmountShare(this.#helper, row.mountId);
   }
 
-  #worker(diskId: string): DiskWorker {
-    let worker = this.#workers.get(diskId);
+  #worker(poolId: string): PoolWorker {
+    let worker = this.#workers.get(poolId);
     if (worker === undefined) {
-      worker = new DiskWorker(() => this.#nextWork(diskId), this.#logger);
-      this.#workers.set(diskId, worker);
+      worker = new PoolWorker(() => this.#nextWork(poolId), this.#logger);
+      this.#workers.set(poolId, worker);
     }
     return worker;
   }
 
-  #nextWork(diskId: string): (() => Promise<void>) | undefined {
+  #nextWork(poolId: string): (() => Promise<void>) | undefined {
     if (this.#closing.signal.aborted) return undefined;
-    const resume = this.#resumes.get(diskId)?.shift();
+    const resume = this.#resumes.get(poolId)?.shift();
     if (resume !== undefined) return () => this.#settle(resume.run, resumeCopy(this.#env, resume.run, resume.row, resume.handle));
-    const row = listQueuedRuns(this.#db, diskId)[0];
+    const row = listQueuedRuns(this.#db, poolId)[0];
     if (row === undefined) return undefined;
     const run = this.#active.get(row.id) ?? this.#track(row, "queued");
     return () => this.#settle(run, runFromQueue(this.#env, run));
@@ -376,9 +388,9 @@ class Runs implements RunEngine {
     }
   }
 
-  /** After a wake failed, the disk's waiting runs fail with the same reason (sync 0003). */
-  #failQueued(diskId: string, error: RunError): void {
-    for (const row of listQueuedRuns(this.#db, diskId)) {
+  /** After a wake failed, the Pool's waiting runs fail with the same reason (sync 0003). */
+  #failQueued(poolId: string, error: RunError): void {
+    for (const row of listQueuedRuns(this.#db, poolId)) {
       const run = this.#active.get(row.id);
       if (run?.phase === "queued") this.#endQueued(run, { status: "failed", stepOutcome: "failed", error });
     }
@@ -396,8 +408,7 @@ class Runs implements RunEngine {
       id: this.#newId(),
       jobId: job.job.id,
       jobName: job.job.name,
-      diskId: job.job.diskId,
-      diskLabel: job.diskLabel,
+      ...this.#placeOf(job),
       trigger: "schedule",
       scheduledFor,
       status: "skipped",
@@ -406,6 +417,15 @@ class Runs implements RunEngine {
       endedAt: at,
       errorCode: reason,
     });
+  }
+
+  /** Where a run goes, copied when it is written so History still names it after the Pool is gone (sync 0008). */
+  #placeOf(job: SyncJobWithShare): { poolId: string; poolName: string; diskLabel: string } {
+    return { poolId: job.job.poolId, poolName: job.poolName, diskLabel: job.diskLabel };
+  }
+
+  #summary(row: SyncRunRow): RunSummary {
+    return toRunSummary(row, this.#diskIds);
   }
 
   #requireJob(jobId: string): SyncJobWithShare {

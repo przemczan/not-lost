@@ -1,9 +1,10 @@
 import { jobDetailSchema, scheduleTimelineRoute, upcomingRunsRoute, type Schedule } from "@notlost/contracts";
-import { eq, insertDisk, insertSyncJob, insertSyncRun, syncRuns, type NewSyncRun } from "@notlost/core";
+import { eq, insertSyncJob, insertSyncRun, syncRuns, type NewSyncRun } from "@notlost/core";
 import { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeClock, startTestServer, type TestServer } from "../../../test-support.ts";
 import { createFakeHelperClient } from "../../disks/testing.ts";
+import { seedDisk as seedStoredDisk, seedMirrorPool, type SeedPool } from "../test-seed.ts";
 import { ManualTimers } from "./test-kit.ts";
 
 const NOW = "2026-03-10T12:00:00.000Z";
@@ -38,26 +39,12 @@ function current(): TestServer {
   return server;
 }
 
-function seedDisk(id: string): void {
-  insertDisk(
-    current().app.database.db,
-    {
-      id,
-      label: `Disk ${id}`,
-      usbVendor: "0781",
-      usbProduct: "5583",
-      usbSerial: `S-${id}`,
-      usbPort: `2-${id}`,
-      usbModel: null,
-      sizeBytes: null,
-      poolName: `pool-${id}`,
-      poolGuid: `guid-${id}`,
-    },
-    NOW,
-  );
+/** A Disk with one Pool, `pool-<id>` named `<id>`, or with the Pools given. */
+function seedDisk(id: string, pools?: readonly SeedPool[]): void {
+  seedStoredDisk(current().app.database.db, { id, ...(pools === undefined ? {} : { pools }) });
 }
 
-function seedJob(id: string, seed: { name: string; diskId?: string; schedule: Schedule | null; enabled?: boolean }): void {
+function seedJob(id: string, seed: { name: string; poolId?: string; schedule: Schedule | null; enabled?: boolean }): void {
   insertSyncJob(current().app.database.db, {
     share: { id: `share-${id}`, address: "//nas/photos", username: "me", encryptedPassword: "blob", createdAt: NOW, updatedAt: NOW },
     job: {
@@ -65,7 +52,7 @@ function seedJob(id: string, seed: { name: string; diskId?: string; schedule: Sc
       name: seed.name,
       shareId: `share-${id}`,
       sourceSubpath: "",
-      diskId: seed.diskId ?? "d1",
+      poolId: seed.poolId ?? "pool-d1",
       destinationPath: `backups/${id}`,
       excludes: [],
       enabled: seed.enabled ?? true,
@@ -82,7 +69,8 @@ function seedRun(id: string, seed: Partial<NewSyncRun>): void {
     id,
     jobId: "j1",
     jobName: "Photos",
-    diskId: "d1",
+    poolId: "pool-d1",
+    poolName: "d1",
     diskLabel: "Disk d1",
     trigger: "schedule",
     status: "succeeded",
@@ -102,7 +90,7 @@ const jobBody = {
   username: "me",
   password: "secret",
   sourceSubpath: "",
-  diskId: "d1",
+  poolId: "pool-d1",
   destinationPath: "backups/photos",
   mirror: true,
   excludes: [],
@@ -184,7 +172,7 @@ describe("GET /api/schedules/upcoming", () => {
   it("lists each enabled job's next run soonest first, then by name, with the time zone", async () => {
     await start();
     seedJob("j1", { name: "Photos", schedule: { kind: "daily", time: "14:00" } });
-    seedJob("j2", { name: "Archive", diskId: "d2", schedule: { kind: "daily", time: "14:00" } });
+    seedJob("j2", { name: "Archive", poolId: "pool-d2", schedule: { kind: "daily", time: "14:00" } });
     seedJob("j3", { name: "Music", schedule: { kind: "weekly", weekdays: [3], time: "01:00" } });
     seedJob("j4", { name: "Off", schedule: { kind: "daily", time: "13:00" }, enabled: false });
     seedJob("j5", { name: "None", schedule: null });
@@ -194,19 +182,42 @@ describe("GET /api/schedules/upcoming", () => {
     expect(upcomingRunsRoute.response.parse(response.json())).toEqual({
       timeZone: WARSAW,
       runs: [
-        { jobId: "j2", jobName: "Archive", diskId: "d2", at: "2026-03-10T13:00:00.000Z" },
-        { jobId: "j1", jobName: "Photos", diskId: "d1", at: "2026-03-10T13:00:00.000Z" },
-        { jobId: "j3", jobName: "Music", diskId: "d1", at: "2026-03-11T00:00:00.000Z" },
+        { jobId: "j2", jobName: "Archive", poolId: "pool-d2", diskIds: ["d2"], at: "2026-03-10T13:00:00.000Z" },
+        { jobId: "j1", jobName: "Photos", poolId: "pool-d1", diskIds: ["d1"], at: "2026-03-10T13:00:00.000Z" },
+        { jobId: "j3", jobName: "Music", poolId: "pool-d1", diskIds: ["d1"], at: "2026-03-11T00:00:00.000Z" },
       ],
     });
 
     const onD1 = upcomingRunsRoute.response.parse((await get("/api/schedules/upcoming?diskId=d1")).json());
     expect(onD1.runs.map((run) => run.jobId)).toEqual(["j1", "j3"]);
+    const ofPool = upcomingRunsRoute.response.parse((await get("/api/schedules/upcoming?poolId=pool-d2")).json());
+    expect(ofPool.runs.map((run) => run.jobId)).toEqual(["j2"]);
     const limited = upcomingRunsRoute.response.parse((await get("/api/schedules/upcoming?limit=1")).json());
     expect(limited.runs.map((run) => run.jobId)).toEqual(["j2"]);
     expect((await get("/api/schedules/upcoming?limit=0")).statusCode).toBe(400);
     expect((await get("/api/schedules/upcoming?limit=101")).statusCode).toBe(400);
     expect(upcomingRunsRoute.response.parse((await get("/api/schedules/upcoming?diskId=d9")).json()).runs).toEqual([]);
+  });
+
+  it("lists the next runs of every Pool on a Disk with diskId, a Mirror Pool's under both Disks (sync 0008)", async () => {
+    await start();
+    seedDisk("d3", [
+      { id: "pa", name: "alpha" },
+      { id: "pb", name: "beta" },
+    ]);
+    seedMirrorPool(current().app.database.db, { id: "pm", name: "mirror" }, ["d2", "d3"]);
+    seedJob("ja", { name: "A", poolId: "pa", schedule: { kind: "daily", time: "14:00" } });
+    seedJob("jb", { name: "B", poolId: "pb", schedule: { kind: "daily", time: "15:00" } });
+    seedJob("jm", { name: "M", poolId: "pm", schedule: { kind: "daily", time: "16:00" } });
+    seedJob("j1", { name: "Photos", schedule: { kind: "daily", time: "17:00" } });
+
+    const upcoming = async (query: string): Promise<string[]> =>
+      upcomingRunsRoute.response.parse((await get(`/api/schedules/upcoming?${query}`)).json()).runs.map((run) => run.jobId);
+    expect(await upcoming("diskId=d3")).toEqual(["ja", "jb", "jm"]);
+    expect(await upcoming("diskId=d2")).toEqual(["jm"]);
+    expect(await upcoming("poolId=pm&diskId=d3")).toEqual(["jm"]);
+    const mirror = upcomingRunsRoute.response.parse((await get("/api/schedules/upcoming?poolId=pm")).json());
+    expect(mirror.runs).toEqual([{ jobId: "jm", jobName: "M", poolId: "pm", diskIds: ["d2", "d3"], at: "2026-03-10T15:00:00.000Z" }]);
   });
 });
 
@@ -239,7 +250,7 @@ describe("GET /api/schedules/timeline", () => {
   it("lists every occurrence of daily, weekly and monthly schedules in the window, soonest first, with the time zone", async () => {
     await start();
     seedJob("j1", { name: "Photos", schedule: { kind: "daily", time: "14:00" } });
-    seedJob("j2", { name: "Archive", diskId: "d2", schedule: { kind: "monthly", day: 15, time: "00:30" } });
+    seedJob("j2", { name: "Archive", poolId: "pool-d2", schedule: { kind: "monthly", day: 15, time: "00:30" } });
     // Monday 01:00 CET is the window's start, which counts; the next Monday is its end, which doesn't.
     seedJob("j3", { name: "Music", schedule: { kind: "weekly", weekdays: [1, 3], time: "01:00" } });
     seedJob("j4", { name: "Off", schedule: { kind: "daily", time: "13:00" }, enabled: false });
@@ -262,16 +273,44 @@ describe("GET /api/schedules/timeline", () => {
     expect(week.scheduled[0]).toEqual({
       jobId: "j3",
       jobName: "Music",
-      diskId: "d1",
+      poolId: "pool-d1",
+      diskIds: ["d1"],
       at: "2026-03-09T00:00:00.000Z",
       expectedDurationMs: null,
     });
 
     const onD2 = await timeline(`${WEEK}&diskId=d2`);
     expect(onD2.scheduled).toEqual([
-      { jobId: "j2", jobName: "Archive", diskId: "d2", at: "2026-03-14T23:30:00.000Z", expectedDurationMs: null },
+      { jobId: "j2", jobName: "Archive", poolId: "pool-d2", diskIds: ["d2"], at: "2026-03-14T23:30:00.000Z", expectedDurationMs: null },
     ]);
     expect((await timeline(`${WEEK}&diskId=d9`)).scheduled).toEqual([]);
+    expect((await timeline(`${WEEK}&poolId=pool-d2`)).scheduled.map((run) => run.jobId)).toEqual(["j2"]);
+  });
+
+  it("lists the occurrences and runs of every Pool on a Disk with diskId (sync 0008)", async () => {
+    await start();
+    seedDisk("d3", [
+      { id: "pa", name: "alpha" },
+      { id: "pb", name: "beta" },
+    ]);
+    seedMirrorPool(current().app.database.db, { id: "pm", name: "mirror" }, ["d2", "d3"]);
+    seedJob("ja", { name: "A", poolId: "pa", schedule: { kind: "daily", time: "14:00" } });
+    seedJob("jb", { name: "B", poolId: "pb", schedule: { kind: "daily", time: "15:00" } });
+    seedJob("jm", { name: "M", poolId: "pm", schedule: { kind: "daily", time: "16:00" } });
+    seedJob("j1", { name: "Photos", schedule: { kind: "daily", time: "17:00" } });
+    const run = { startedAt: "2026-03-09T13:00:00.000Z", endedAt: "2026-03-09T13:30:00.000Z" };
+    seedRun("ra", { ...run, jobId: "ja", poolId: "pa", poolName: "alpha" });
+    seedRun("rm", { ...run, jobId: "jm", poolId: "pm", poolName: "mirror" });
+    seedRun("r1", { ...run, jobId: "j1" });
+    const DAY = "from=2026-03-09T00:00:00.000Z&to=2026-03-10T00:00:00.000Z";
+
+    const onD3 = await timeline(`${DAY}&diskId=d3`);
+    expect(onD3.scheduled.map((occurrence) => occurrence.jobId)).toEqual(["ja", "jb", "jm"]);
+    expect(onD3.runs.map((entry) => entry.id).toSorted()).toEqual(["ra", "rm"]);
+    const onD2 = await timeline(`${DAY}&diskId=d2`);
+    expect(onD2.scheduled).toMatchObject([{ jobId: "jm", poolId: "pm", diskIds: ["d2", "d3"] }]);
+    expect(onD2.runs).toMatchObject([{ id: "rm", poolId: "pm", diskIds: ["d2", "d3"] }]);
+    expect((await timeline(`${DAY}&poolId=pa`)).runs.map((entry) => entry.id)).toEqual(["ra"]);
   });
 
   it("follows the host's DST changes: a skipped time runs shifted, a repeated one runs once", async () => {
@@ -331,7 +370,8 @@ describe("GET /api/schedules/timeline", () => {
       warningMessage: "Some files were skipped.",
     });
     seedRun("other-disk", {
-      diskId: "d2",
+      poolId: "pool-d2",
+      poolName: "d2",
       diskLabel: "Disk d2",
       startedAt: "2026-03-09T16:00:00.000Z",
       endedAt: "2026-03-09T17:00:00.000Z",
@@ -346,7 +386,8 @@ describe("GET /api/schedules/timeline", () => {
       id: "warned",
       jobId: "j1",
       jobName: "Photos",
-      diskId: "d1",
+      poolId: "pool-d1",
+      diskIds: ["d1"],
       status: "succeeded",
       startedAt: "2026-03-09T14:00:00.000Z",
       endedAt: "2026-03-09T15:00:00.000Z",

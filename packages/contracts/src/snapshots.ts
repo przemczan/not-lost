@@ -69,8 +69,8 @@ export const listSnapshotsQuerySchema = z.strictObject({
 });
 export type ListSnapshotsQuery = z.infer<typeof listSnapshotsQuerySchema>;
 
-/** Where a dataset's effective policy comes from (snapshots 0005). */
-export const retentionSourceSchema = z.enum(["own", "parent", "disk"]);
+/** Where a dataset's effective policy comes from (snapshots 0005, 0006). */
+export const retentionSourceSchema = z.enum(["own", "parent", "pool"]);
 export type RetentionSource = z.infer<typeof retentionSourceSchema>;
 
 export const RETENTION_COUNT_MAX = 999;
@@ -93,14 +93,14 @@ const keepsSomethingIssue = { message: "At least one count must be 1 or more.", 
 export const retentionPolicySchema = z.strictObject(retentionFields).refine(keepsSomething, keepsSomethingIssue);
 export type RetentionPolicy = z.infer<typeof retentionPolicySchema>;
 
-/** One dataset of the disk's pool, for the scope pickers (snapshots 0005, browse 0006). */
+/** One Dataset or Zvol of a Pool, for the scope pickers (snapshots 0005, 0006, browse 0006). */
 export const datasetSummarySchema = z.strictObject({
   /** The full ZFS name. */
   name: z.string(),
   /** The part below the pool, `""` for the root dataset. */
   path: z.string(),
-  type: z.enum(["filesystem", "volume"]),
-  /** Null when unmounted, and for a volume. */
+  type: z.enum(["filesystem", "zvol"]),
+  /** Null when unmounted, and for a zvol. */
   mountpoint: z.string().nullable(),
   /** A mounted, unencrypted filesystem: it can be a browse scope. */
   browsable: z.boolean(),
@@ -108,7 +108,7 @@ export const datasetSummarySchema = z.strictObject({
   snapshotCount: z.number().int().nonnegative(),
   retention: z.strictObject({
     source: retentionSourceSchema,
-    /** The full name of the dataset the policy comes from; null for the disk's. */
+    /** The full name of the dataset the policy comes from; null for the Pool's. */
     from: z.string().nullable(),
     policy: retentionPolicySchema,
   }),
@@ -255,91 +255,91 @@ export type SnapshotErrorCode = z.infer<typeof snapshotErrorCodeSchema>;
 export const snapshotWarningCodes = ["snapshot-failed", "snapshot-cancelled", "prune-cancelled", "prune-failed"] as const;
 export type SnapshotWarningCode = (typeof snapshotWarningCodes)[number];
 
-/** `GET /api/disks/:diskId/datasets`; 404; 409 `asleep` or a disk problem; 503 `helper-unavailable`. */
+/** `GET /api/pools/:poolId/datasets`; 404; 409 `asleep` or a disk problem; 503 `helper-unavailable`. */
 export const listDatasetsRoute = {
   method: "GET",
-  path: "/api/disks/:diskId/datasets",
+  path: "/api/pools/:poolId/datasets",
   response: datasetListSchema,
 } as const;
 
-/** `GET /api/disks/:diskId/snapshots?dataset=`; 404 (`dataset-not-found`); 409 `asleep` or a disk problem; 503. */
+/** `GET /api/pools/:poolId/snapshots?dataset=`; 404 (`dataset-not-found`); 409 `asleep` or a disk problem; 503. */
 export const listSnapshotsRoute = {
   method: "GET",
-  path: "/api/disks/:diskId/snapshots",
+  path: "/api/pools/:poolId/snapshots",
   query: listSnapshotsQuerySchema,
   response: snapshotListSchema,
 } as const;
 
-/** `POST /api/disks/:diskId/snapshots`: 201; 400; 404; 409 `asleep` or `disk-busy`; 502 `zfs-failed`; 503. */
+/** `POST /api/pools/:poolId/snapshots`: 201; 400; 404; 409 `asleep` or `disk-busy`; 502 `zfs-failed`; 503. */
 export const createSnapshotRoute = {
   method: "POST",
-  path: "/api/disks/:diskId/snapshots",
+  path: "/api/pools/:poolId/snapshots",
   body: createSnapshotBodySchema,
   response: snapshotSummarySchema,
 } as const;
 
-/** `POST /api/disks/:diskId/snapshots/removal-preview`: the dry run; 400; 404; 409; 502; 503. Changes nothing. */
+/** `POST /api/pools/:poolId/snapshots/removal-preview`: the dry run; 400; 404; 409; 502; 503. Changes nothing. */
 export const previewSnapshotRemovalRoute = {
   method: "POST",
-  path: "/api/disks/:diskId/snapshots/removal-preview",
+  path: "/api/pools/:poolId/snapshots/removal-preview",
   body: snapshotNamesBodySchema,
   response: removalPreviewSchema,
 } as const;
 
-/** `POST /api/disks/:diskId/snapshots/remove`: a result per `dataset@name`; one `snapshot-remove` audit entry; 400; 404; 409; 503. */
+/** `POST /api/pools/:poolId/snapshots/remove`: a result per `dataset@name`; one `snapshot-remove` audit entry; 400; 404; 409; 503. */
 export const removeSnapshotsRoute = {
   method: "POST",
-  path: "/api/disks/:diskId/snapshots/remove",
+  path: "/api/pools/:poolId/snapshots/remove",
   body: snapshotNamesBodySchema,
   response: snapshotActionResultsSchema,
 } as const;
 
-/** `POST /api/disks/:diskId/snapshots/protect`: holds tag `notlost`; a result per `dataset@name`; one audit entry. */
+/** `POST /api/pools/:poolId/snapshots/protect`: holds tag `notlost`; a result per `dataset@name`; one audit entry. */
 export const protectSnapshotsRoute = {
   method: "POST",
-  path: "/api/disks/:diskId/snapshots/protect",
+  path: "/api/pools/:poolId/snapshots/protect",
   body: snapshotNamesBodySchema,
   response: snapshotActionResultsSchema,
 } as const;
 
-/** `POST /api/disks/:diskId/snapshots/unprotect`: releases tag `notlost`; a result per `dataset@name`; one audit entry. */
+/** `POST /api/pools/:poolId/snapshots/unprotect`: releases tag `notlost`; a result per `dataset@name`; one audit entry. */
 export const unprotectSnapshotsRoute = {
   method: "POST",
-  path: "/api/disks/:diskId/snapshots/unprotect",
+  path: "/api/pools/:poolId/snapshots/unprotect",
   body: snapshotNamesBodySchema,
   response: snapshotActionResultsSchema,
 } as const;
 
-/** `GET /api/disks/:diskId/retention`; 404. Works while the disk is asleep. */
+/** `GET /api/pools/:poolId/retention`; 404. Works while the disk is asleep. */
 export const getRetentionRoute = {
   method: "GET",
-  path: "/api/disks/:diskId/retention",
+  path: "/api/pools/:poolId/retention",
   response: retentionSettingsSchema,
 } as const;
 
-/** `PUT /api/disks/:diskId/retention`; 400; 404; 409 `confirmation-required`. Destroys nothing: the next prune does. */
+/** `PUT /api/pools/:poolId/retention`; 400; 404; 409 `confirmation-required`. Destroys nothing: the next prune does. */
 export const saveRetentionRoute = {
   method: "PUT",
-  path: "/api/disks/:diskId/retention",
+  path: "/api/pools/:poolId/retention",
   body: saveRetentionBodySchema,
   response: retentionSettingsSchema,
 } as const;
 
 /**
- * `PUT /api/disks/:diskId/retention/dataset`: a dataset's own policy, or null for its parent's; 400 (`root-dataset`);
+ * `PUT /api/pools/:poolId/retention/dataset`: a dataset's own policy, or null for its parent's; 400 (`root-dataset`);
  * 404 (`dataset-not-found`); 409 `asleep` or `confirmation-required`. Destroys nothing: the next prune does.
  */
 export const saveDatasetRetentionRoute = {
   method: "PUT",
-  path: "/api/disks/:diskId/retention/dataset",
+  path: "/api/pools/:poolId/retention/dataset",
   body: saveDatasetRetentionBodySchema,
   response: retentionSettingsSchema,
 } as const;
 
-/** `POST /api/disks/:diskId/retention/preview`: what the next prune would remove under the policy; 400; 404; 503. */
+/** `POST /api/pools/:poolId/retention/preview`: what the next prune would remove under the policy; 400; 404; 503. */
 export const previewRetentionRoute = {
   method: "POST",
-  path: "/api/disks/:diskId/retention/preview",
+  path: "/api/pools/:poolId/retention/preview",
   body: previewRetentionBodySchema,
   response: retentionPreviewSchema,
 } as const;

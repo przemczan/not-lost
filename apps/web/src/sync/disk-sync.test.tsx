@@ -255,7 +255,7 @@ describe("Disks: Queue, Last run and Next run", () => {
       "GET /api/notices/summary": noUnseen,
       "GET /api/disks": () =>
         Response.json({
-          disks: [awakeDisk, other].map(({ id, label, model, poolName, state }) => ({ id, label, model, poolName, state })),
+          disks: [awakeDisk, other].map(({ id, label, model, poolName, state, pools }) => ({ id, label, model, poolName, state, pools })),
         }),
       "GET /api/disks/d1/queue": () => Response.json(makeQueue({ running, queued: [queuedMusic, queuedDocs] })),
       "GET /api/disks/d2/queue": () => Response.json(makeQueue()),
@@ -287,15 +287,22 @@ describe("Disks: Queue, Last run and Next run", () => {
       "GET /api/notices/summary": noUnseen,
       "GET /api/disks": () =>
         Response.json({
-          disks: [awakeDisk, other, third].map(({ id, label, model, poolName, state }) => ({ id, label, model, poolName, state })),
+          disks: [awakeDisk, other, third].map(({ id, label, model, poolName, state, pools }) => ({
+            id,
+            label,
+            model,
+            poolName,
+            state,
+            pools,
+          })),
         }),
       "GET /api/schedules/upcoming": () =>
         Response.json({
           timeZone: "UTC",
           runs: [
-            { jobId: "j2", jobName: "Music", diskId: "d2", at: soon },
-            { jobId: "j1", jobName: "Photos", diskId: "d1", at: later },
-            { jobId: "j3", jobName: "Videos", diskId: "d2", at: "2026-12-10T01:00:00.000Z" },
+            { jobId: "j2", jobName: "Music", poolId: "p2", diskIds: ["d2"], at: soon },
+            { jobId: "j1", jobName: "Photos", poolId: "p1", diskIds: ["d1"], at: later },
+            { jobId: "j3", jobName: "Videos", poolId: "p2", diskIds: ["d2"], at: "2026-12-10T01:00:00.000Z" },
           ],
         }),
     });

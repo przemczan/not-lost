@@ -39,14 +39,14 @@ describe("call", () => {
   it("returns typed results", async () => {
     helper.fakes.usb.addDevice({ busId: "2-1", vendor: "0781", product: "5583", serial: "S1" });
     const status = await client.call("helper.status", {});
-    expect(status).toMatchObject({ protocol: 1, keyPresent: true, runs: 0 });
+    expect(status).toMatchObject({ protocol: 2, keyPresent: true, runs: 0 });
     const { devices } = await client.call("usb.list", {});
     expect(devices[0]?.fingerprint).toBe("0781:5583:S1");
   });
 
   it("maps the helper's refusals to HelperError with their code", async () => {
     await expect(client.call("usb.bind", { busId: "9-9" })).rejects.toMatchObject({ name: "HelperError", code: "NotFound" });
-    await expect(client.call("zpool.export", { pool: "unknown" })).rejects.toBeInstanceOf(HelperError);
+    await expect(client.call("pool.export", { pool: "unknown" })).rejects.toBeInstanceOf(HelperError);
     await expect(client.call("zfs.listSnapshots", { pool: "-bad" })).rejects.toMatchObject({ code: "InvalidArguments" });
   });
 
@@ -97,11 +97,11 @@ describe("files", () => {
   it("closes the file when the stream is destroyed", async () => {
     writeFileSync(join(poolRoot, "tank", "big.bin"), Buffer.alloc(8 * 1024 * 1024));
     const file = await client.readFile({ dataset: "tank", view: "live", path: "big.bin" });
-    expect(await client.call("zpool.export", { pool: "tank" }).catch((error: unknown) => error)).toMatchObject({ code: "Busy" });
+    expect(await client.call("pool.export", { pool: "tank" }).catch((error: unknown) => error)).toMatchObject({ code: "Busy" });
     file.stream.destroy();
     await expect
       .poll(() =>
-        client.call("zpool.export", { pool: "tank" }).then(
+        client.call("pool.export", { pool: "tank" }).then(
           () => "exported",
           (error: unknown) => String(error),
         ),

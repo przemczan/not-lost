@@ -17,7 +17,7 @@ import {
 } from "@notlost/design-system";
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
-import { DiskAsleepCard, errorCode, errorMessage, formatSize } from "../disks/index.ts";
+import { DiskAsleepCard, diskPoolId, errorCode, errorMessage, formatSize } from "../disks/index.ts";
 import { formatTime, MISSING_VALUE, PageError, PageLoading, RouterButtonLink } from "../ui/index.ts";
 import { BreakableName } from "./breakable-name.tsx";
 import { EditRetentionDialog, type RetentionTarget } from "./edit-retention-dialog.tsx";
@@ -87,7 +87,7 @@ function useScope() {
 /** The second line of a dataset in the Scope picker: "41 snapshots · Own retention · Home backups". */
 function scopeDescription(dataset: DatasetSummary): string {
   return [
-    ...(dataset.type === "volume" ? ["Volume"] : []),
+    ...(dataset.type === "zvol" ? ["Volume"] : []),
     snapshotCount(dataset.snapshotCount),
     retentionSourceText(dataset.retention),
     ...dataset.jobs.map((job) => job.name),
@@ -274,10 +274,13 @@ function ProtectOtherDialog({
 export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
   const awake = disk.state.power === "awake";
   const { dataset, setScope } = useScope();
-  const snapshots = useSnapshots(disk.id, dataset, awake);
-  const datasets = useDatasets(disk.id, awake);
-  const retention = useRetention(disk.id);
-  const act = useSnapshotAction(disk.id);
+  // Datasets, snapshots and retention are the Disk's one Pool's.
+  const poolId = diskPoolId(disk);
+  const pool = poolId ?? "";
+  const snapshots = useSnapshots(pool, dataset, awake && poolId !== null);
+  const datasets = useDatasets(pool, awake && poolId !== null);
+  const retention = useRetention(poolId);
+  const act = useSnapshotAction(pool);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [failure, setFailure] = useState<ActionFailure | null>(null);
@@ -298,7 +301,7 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
   const asleep = !awake || (snapshots.isError && errorCode(snapshots.error) === "asleep");
   const listed = !asleep && snapshots.data !== undefined;
   const scopeDataset = dataset === null ? null : (datasets.data?.datasets.find((item) => item.name === dataset) ?? null);
-  const volume = scopeDataset?.type === "volume";
+  const volume = scopeDataset?.type === "zvol";
 
   const close = () => setDialog(null);
   const unselect = (names: readonly string[]) => setChosen((current) => new Set([...current].filter((name) => !names.includes(name))));
@@ -523,21 +526,12 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
         {inside}
       </Card>
       {below}
-      {dialog?.kind === "take" && (
-        <TakeSnapshotDialog diskId={disk.id} datasets={datasets.data?.datasets} dataset={dataset} onClose={close} />
-      )}
+      {dialog?.kind === "take" && <TakeSnapshotDialog poolId={pool} datasets={datasets.data?.datasets} dataset={dataset} onClose={close} />}
       {dialog?.kind === "remove" && (
-        <RemoveSnapshotsDialog
-          diskId={disk.id}
-          dataset={dataset}
-          names={dialog.names}
-          snapshots={rows}
-          onRemoved={unselect}
-          onClose={close}
-        />
+        <RemoveSnapshotsDialog poolId={pool} dataset={dataset} names={dialog.names} snapshots={rows} onRemoved={unselect} onClose={close} />
       )}
       {dialog?.kind === "retention" && settings !== undefined && retentionTarget !== null && (
-        <EditRetentionDialog diskId={disk.id} target={retentionTarget} settings={settings} onClose={close} />
+        <EditRetentionDialog poolId={pool} target={retentionTarget} settings={settings} onClose={close} />
       )}
       {dialog?.kind === "protect-other" && (
         <ProtectOtherDialog

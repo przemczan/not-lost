@@ -5,14 +5,30 @@ import {
   type FileSystemPort,
   type ImportablePool,
   type ImportedPool,
+  type PoolLayout,
+  type PoolMember,
 } from "../ports/fileSystem.ts";
+import { CommandTimedOut } from "../errors.ts";
 import { ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
-import { resolveParentDisks, type BlockDeviceLocations } from "./blockDevices.ts";
+import path from "node:path";
+import {
+  isPartition,
+  parentDisk,
+  partitionUuidOf,
+  partitionsOf,
+  resolveBlockDevice,
+  resolveParentDisks,
+  type BlockDeviceLocations,
+} from "./blockDevices.ts";
+import { layoutFromLabel, parseZdbLabel, type ZfsLabel } from "./parse/zdbLabel.ts";
 import { DATASET_COLUMNS, DATASET_TYPES, parseDatasets } from "./parse/zfs.ts";
-import { ZPOOL_LIST_COLUMNS, parseImportablePools, parseImportedPools, parsePoolStatusVdevs } from "./parse/zpool.ts";
+import { ZPOOL_LIST_COLUMNS, parseImportablePools, parseImportedPools, parsePoolStatusVdevs, type ParsedPoolTree } from "./parse/zpool.ts";
 import type { CommandRunner } from "./runner.ts";
-import { ZFS_POOL_TIMEOUT_MS, ZFS_QUICK_TIMEOUT_MS } from "./timeouts.ts";
+import { ZDB_LABEL_TIMEOUT_MS, ZFS_POOL_TIMEOUT_MS, ZFS_QUICK_TIMEOUT_MS } from "./timeouts.ts";
 import { executeZfs, type ZfsHostOptions } from "./zfsCommand.ts";
+
+/** A pool's disks, layout and members, as both listings answer them. */
+type PoolTree = Pick<ImportedPool, "devices" | "layout" | "members">;
 
 /** `FileSystemPort` on OpenZFS: the `zpool` commands, and `zfs` for datasets and mounting. */
 export class ZfsFileSystem implements FileSystemPort {
@@ -20,6 +36,8 @@ export class ZfsFileSystem implements FileSystemPort {
   private readonly runner: CommandRunner;
   private readonly deviceDirectories: readonly string[];
   private readonly blockDevices: BlockDeviceLocations;
+  /** The trees of the imported pools by GUID, with the leaves they were read from (`importedTree`). */
+  private readonly importedTrees = new Map<string, { leaves: string; tree: PoolTree }>();
 
   constructor({ runner, deviceDirectories = [], blockDevices = {} }: ZfsHostOptions) {
     this.runner = runner;
@@ -38,7 +56,9 @@ export class ZfsFileSystem implements FileSystemPort {
   async listImportablePools(): Promise<ImportablePool[]> {
     const parsed = parseImportablePools(await this.execute(["zpool", "import", ...this.searchArgs()], ZFS_POOL_TIMEOUT_MS));
     const pools: ImportablePool[] = [];
-    for (const { vdevs, ...pool } of parsed) pools.push({ ...pool, devices: await resolveParentDisks(vdevs, this.blockDevices) });
+    for (const { vdevs, hasAuxiliaryVdevs, ...pool } of parsed) {
+      pools.push({ ...pool, ...(await this.readTree(pool.guid, { vdevs, hasAuxiliaryVdevs })).tree });
+    }
     return pools;
   }
 
@@ -50,9 +70,95 @@ export class ZfsFileSystem implements FileSystemPort {
     const vdevsByPool = parsePoolStatusVdevs(await this.execute(["zpool", "status", "-P", "-L"]));
     const pools: ImportedPool[] = [];
     for (const pool of listed) {
-      pools.push({ ...pool, devices: await resolveParentDisks(vdevsByPool.get(pool.name) ?? [], this.blockDevices) });
+      pools.push({ ...pool, ...(await this.importedTree(pool.guid, vdevsByPool.get(pool.name) ?? { vdevs: [], hasAuxiliaryVdevs: false })) });
+    }
+    for (const guid of this.importedTrees.keys()) {
+      if (!listed.some((pool) => pool.guid === guid)) this.importedTrees.delete(guid);
     }
     return pools;
+  }
+
+  /**
+   * An imported pool's tree, read again only when its leaves change: the imported pools are listed every few seconds and
+   * before every dataset and file operation, and an imported pool's labels change only with its leaves (attach, detach,
+   * replace). A pool exported since is dropped from the cache, so an import reads it afresh.
+   */
+  private async importedTree(guid: string, parsed: ParsedPoolTree): Promise<PoolTree> {
+    const leaves = JSON.stringify(parsed);
+    const cached = this.importedTrees.get(guid);
+    if (cached?.leaves === leaves) return cached.tree;
+    const { tree, complete } = await this.readTree(guid, parsed);
+    if (complete) this.importedTrees.set(guid, { leaves, tree });
+    else this.importedTrees.delete(guid);
+    return tree;
+  }
+
+  /**
+   * A pool's disks, and its layout and members from the ZFS label of each leaf (platform 0015, devices 0006);
+   * `complete` when every leaf gave a label of the pool.
+   */
+  private async readTree(guid: string, { vdevs, hasAuxiliaryVdevs }: ParsedPoolTree): Promise<{ tree: PoolTree; complete: boolean }> {
+    const members: PoolMember[] = [];
+    let layoutLabel: ZfsLabel | null = null;
+    let complete = true;
+    for (const vdev of vdevs) {
+      const leaf = await this.readLeafLabel(guid, vdev);
+      if (leaf === null) {
+        complete = false;
+        continue;
+      }
+      if (layoutLabel === null && !leaf.label.topLevel.isLog) layoutLabel = leaf.label;
+      if (leaf.member !== null) members.push(leaf.member);
+    }
+    let layout: PoolLayout = layoutLabel === null ? "other" : layoutFromLabel(layoutLabel, { hasAuxiliaryVdevs });
+    // Devices 0006: the two sides of a Mirror are on two different disks.
+    if (layout === "mirror" && members.length === 2 && members[0]?.disk === members[1]?.disk) layout = "other";
+    return { tree: { devices: await resolveParentDisks(vdevs, this.blockDevices), layout, members }, complete };
+  }
+
+  /**
+   * The label of one leaf, with this pool's GUID, read-only (`zdb -l`), and the member it makes when the leaf is a block
+   * device. `zpool import` names a Whole disk's leaf by its disk (`sdb`) while the label is on the partition ZFS made, so
+   * a disk's partitions are read too when the disk itself has no label of the pool. A file-backed leaf gives a label
+   * and no member; what holds no label of this pool gives nothing.
+   */
+  private async readLeafLabel(guid: string, vdev: string): Promise<{ label: ZfsLabel; member: PoolMember | null } | null> {
+    const name = await resolveBlockDevice(vdev, this.blockDevices);
+    if (name === null) {
+      if (!path.isAbsolute(vdev)) return null;
+      const label = await this.readLabel(vdev);
+      return label?.poolGuid === guid ? { label, member: null } : null;
+    }
+    const candidates = (await isPartition(name, this.blockDevices)) ? [name] : [name, ...(await partitionsOf(name, this.blockDevices))];
+    for (const candidate of candidates) {
+      const label = await this.readLabel(path.join(this.blockDevices.devRoot ?? "/dev", candidate));
+      if (label?.poolGuid !== guid) continue;
+      const partition = (await isPartition(candidate, this.blockDevices)) ? candidate : null;
+      return {
+        label,
+        member: {
+          vdevGuid: label.vdevGuid,
+          disk: await parentDisk(candidate, this.blockDevices),
+          partitionUuid: label.wholeDisk || partition === null ? null : await partitionUuidOf(partition, this.blockDevices),
+          wholeDisk: label.wholeDisk,
+        },
+      };
+    }
+    return null;
+  }
+
+  /**
+   * `zdb -l <device>`, read-only. A device without a readable label makes zdb fail, and a hung one times out; either is
+   * no label, not an error, so one bad device doesn't fail the whole listing.
+   */
+  private async readLabel(device: string): Promise<ZfsLabel | null> {
+    try {
+      const { exitCode, stdout } = await this.runner.run(["zdb", "-l", device], { timeoutMs: ZDB_LABEL_TIMEOUT_MS });
+      return exitCode === 0 ? parseZdbLabel(stdout) : null;
+    } catch (error) {
+      if (error instanceof CommandTimedOut) return null;
+      throw error;
+    }
   }
 
   async importPool(guid: string, { force = false }: { readonly force?: boolean } = {}): Promise<void> {

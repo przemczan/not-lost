@@ -38,6 +38,38 @@ describe("the audit log", () => {
     expect(page).toMatchObject({ page: 1, pageCount: 1, disks: [{ id: "d1", name: "Photos" }] });
   });
 
+  it("records the Pool an entry is about, and lists an older entry without one with pool null", async () => {
+    const { server: test, advance } = await start();
+    // As written before Pools: the row has no pool columns filled.
+    test.app.database.sqlite
+      .prepare(
+        "INSERT INTO audit_entries (at, who, action, disk_id, disk_name, result, detail) VALUES ('2025-12-31T00:00:00.000Z', 'admin', 'snapshot-remove', 'd1', 'Photos', 'succeeded', 'older')",
+      )
+      .run();
+    test.app.services.audit.record({
+      action: "snapshot-prune",
+      disk: { id: "d1", name: "Photos" },
+      pool: { id: "p1", name: "tank" },
+      result: "succeeded",
+      detail: "newer",
+    });
+    advance(1000);
+    test.app.services.audit.record({
+      action: "pool-import-anyway",
+      pool: { id: "p2", name: "vault" },
+      result: "succeeded",
+      detail: "pool only",
+    });
+
+    const page = auditPageSchema.parse((await test.request({ method: "GET", url: "/api/audit" })).json());
+
+    expect(page.entries.map(({ detail, disk, pool }) => ({ detail, disk, pool }))).toEqual([
+      { detail: "pool only", disk: null, pool: { id: "p2", name: "vault" } },
+      { detail: "newer", disk: { id: "d1", name: "Photos" }, pool: { id: "p1", name: "tank" } },
+      { detail: "older", disk: { id: "d1", name: "Photos" }, pool: null },
+    ]);
+  });
+
   it("is one empty page with nothing in it", async () => {
     const { server: test } = await start();
 

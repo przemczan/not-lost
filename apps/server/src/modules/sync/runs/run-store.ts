@@ -2,6 +2,7 @@ import type { RunDetail, RunError, RunLogKind, RunStep, RunStepOutcome, RunWarni
 import type { Db, NewSyncRun, NewSyncRunLogLine, SyncRunChange, SyncRunLogRow, SyncRunRow } from "@notlost/core";
 import { appendRunBatch, getSyncRun, insertSyncRun } from "@notlost/core";
 import type { Clock } from "../../../clock.ts";
+import { poolDiskIdsIn, type PoolDiskIds } from "../pool-disks.ts";
 import { toRunDetail, toRunSummary } from "../views.ts";
 import { runLogLimits } from "./limits.ts";
 import type { RunEvents } from "./run-events.ts";
@@ -42,12 +43,14 @@ export class RunStore {
   readonly #clock: Clock;
   readonly #events: RunEvents;
   readonly #plannedSteps: (row: SyncRunRow) => RunStep[];
+  readonly #diskIds: PoolDiskIds;
 
   constructor(db: Db, clock: Clock, events: RunEvents, plannedSteps: (row: SyncRunRow) => RunStep[]) {
     this.#db = db;
     this.#clock = clock;
     this.#events = events;
     this.#plannedSteps = plannedSteps;
+    this.#diskIds = poolDiskIdsIn(db);
   }
 
   /** A run being worked on always has its row: runs are never deleted. */
@@ -58,7 +61,7 @@ export class RunStore {
   }
 
   detail(row: SyncRunRow): RunDetail {
-    return toRunDetail(row, this.#plannedSteps(row));
+    return toRunDetail(row, this.#plannedSteps(row), this.#diskIds);
   }
 
   insertQueued(run: NewSyncRun): SyncRunRow {
@@ -115,13 +118,13 @@ export class RunStore {
   }
 
   publishState(row: SyncRunRow): void {
-    this.#events.change(toRunSummary(row));
+    this.#events.change(toRunSummary(row, this.#diskIds));
     this.#events.activity(row.id, { type: "state", run: this.detail(row) });
   }
 
   /** The row's progress, after its batch was committed. */
   publishProgress(row: SyncRunRow): void {
-    const summary = toRunSummary(row);
+    const summary = toRunSummary(row, this.#diskIds);
     if (summary.progress !== null) this.#events.activity(row.id, { type: "progress", progress: summary.progress, logSeq: row.logSeq });
     this.#events.change(summary);
   }
@@ -147,7 +150,7 @@ export class RunStore {
   #publishEnded(row: SyncRunRow): void {
     const run = this.detail(row);
     // The ended state first, so a full-state client never sees a stale `run.state` after `run.ended`.
-    this.#events.change(toRunSummary(row));
+    this.#events.change(toRunSummary(row, this.#diskIds));
     this.#events.ended({ run });
     this.#events.activity(row.id, { type: "end", run });
   }

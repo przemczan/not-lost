@@ -5,9 +5,9 @@ import { operationTimeoutMs } from "./timeouts.ts";
 describe("operationTimeoutMs", () => {
   it("gives unary operations a minute and the slow ones five", () => {
     expect(operationTimeoutMs("usb.list")).toBe(60_000);
-    expect(operationTimeoutMs("zpool.import")).toBe(300_000);
-    expect(operationTimeoutMs("zpool.importForce")).toBe(300_000);
-    expect(operationTimeoutMs("zpool.export")).toBe(300_000);
+    expect(operationTimeoutMs("pool.import")).toBe(300_000);
+    expect(operationTimeoutMs("pool.importForce")).toBe(300_000);
+    expect(operationTimeoutMs("pool.export")).toBe(300_000);
     expect(operationTimeoutMs("zfs.destroySnapshots")).toBe(300_000);
   });
 

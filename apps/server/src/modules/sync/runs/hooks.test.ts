@@ -44,7 +44,7 @@ describe("after-run hooks", () => {
     expect(seen[0]?.context).toMatchObject({
       run: { id: run.id, status: "running" },
       job: { id: jobId, name: "Photos" },
-      disk: { diskId: "d1", poolName: "tank", poolGuid: expect.any(String) },
+      pool: { poolId: "pool-d1", poolName: "tank", poolGuid: expect.any(String) },
     });
     expect(ended.steps.map((step) => step.step)).toEqual(["queued", "waking", "mounting", "copying", "snapshot", "pruning", "finishing"]);
     expect(harness.runs.log(run.id, { limit: 1000, errorsOnly: false }).lines.map((line) => line.text)).toContain(

@@ -1,15 +1,15 @@
 import { ZfsOperationFailed, type ZfsFailureReason } from "../errors.ts";
-import type { CanMount, DatasetType } from "../ports/fileSystem.ts";
+import type { CanMount, DatasetType, PoolLayout, PoolMember } from "../ports/fileSystem.ts";
 import type { ZfsVersion } from "../ports/zfs.ts";
 
 export interface FakeDatasetSeed {
   /** Relative to the pool: `data` is `pool/data`, `data/child` is `pool/data/child`. */
   readonly name: string;
-  /** Default `filesystem`. A volume is never mounted and has no mountpoint or canmount. */
+  /** Default `filesystem`. A zvol is never mounted and has no mountpoint or canmount. */
   readonly type?: DatasetType;
-  /** A filesystem's; default `on`. Ignored for a volume. */
+  /** A filesystem's; default `on`. Ignored for a zvol. */
   readonly canMount?: CanMount;
-  /** A filesystem's; default `/<full name>`, null for `none` or `legacy`. Ignored for a volume. */
+  /** A filesystem's; default `/<full name>`, null for `none` or `legacy`. Ignored for a zvol. */
   readonly mountpoint?: string | null;
   readonly encrypted?: boolean;
 }
@@ -20,8 +20,14 @@ export interface FakePoolSeed {
   /** Imported pools have their datasets mounted. Default: not imported. */
   readonly imported?: boolean;
   readonly heldElsewhere?: boolean;
-  /** Kernel names of the disks under the pool, such as `sdb`. Default none. */
+  /** Kernel names of the disks under the pool, such as `sdb`. Default: the disks of `members`, else none. */
   readonly devices?: readonly string[];
+  /**
+   * Its leaf devices, as read from their labels. Default: one Whole disk member per device, each with a new vdev GUID.
+   */
+  readonly members?: readonly PoolMember[];
+  /** Default: `single` for one member or none, `mirror` for two on two different disks, `other` otherwise. */
+  readonly layout?: PoolLayout;
   /** Datasets besides the root, which is always there; a seed named `""` sets the root's own mountpoint or canmount. */
   readonly datasets?: readonly FakeDatasetSeed[];
 }
@@ -53,6 +59,8 @@ export interface FakePool {
   imported: boolean;
   heldElsewhere: boolean;
   readonly devices: readonly string[];
+  readonly layout: PoolLayout;
+  readonly members: readonly PoolMember[];
   readonly datasets: Map<string, FakeDataset>;
 }
 

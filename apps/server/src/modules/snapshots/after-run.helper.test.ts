@@ -1,4 +1,4 @@
-import { saveRetention } from "@notlost/core";
+import { savePoolRetention } from "@notlost/core";
 import { ZfsOperationFailed } from "@notlost/host";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HelperError, type HelperClient } from "../../helper/index.ts";
@@ -52,7 +52,7 @@ beforeEach(async () => {
     database: harness.database,
     helper: recording(harness.client),
     disks: {
-      requireAwake: () => {
+      requirePoolAwake: () => {
         throw new DiskError("asleep", "Only the hook runs here.");
       },
       leases: { touchHand: () => undefined },
@@ -129,7 +129,7 @@ describe("the snapshot after a run", () => {
 
   it("warns when it fails, and then does not prune", async () => {
     const old = seedOld(["tank/backups"], "20200101");
-    saveRetention(harness.database.db, "d1", ONE_DAY);
+    savePoolRetention(harness.database.db, "pool-d1", ONE_DAY);
     harness.helper.fakes.zfs.failures.failNext("createSnapshot", new ZfsOperationFailed("unknown", "cannot create snapshot: out of space"));
     const { run } = await harness.runs.start(harness.addJob(), { trigger: "manual" });
 
@@ -147,7 +147,7 @@ describe("the snapshot after a run", () => {
   it("prunes only the target's datasets, one dataset@name at a time, past a failure, with one audit entry and a warning", async () => {
     const old = seedOld(["tank/backups", "tank/backups/photos"], "20200101", "20200102");
     const untouched = seedOld(["tank", "tank/media"], "20200101");
-    saveRetention(harness.database.db, "d1", ONE_DAY);
+    savePoolRetention(harness.database.db, "pool-d1", ONE_DAY);
     failDestroyOf = old[1];
     const { run } = await harness.runs.start(harness.addJob({ destinationPath: "backups/docs" }), { trigger: "manual" });
 
@@ -167,6 +167,7 @@ describe("the snapshot after a run", () => {
       {
         action: "snapshot-prune",
         disk: { id: "d1", name: "Disk d1" },
+        pool: { id: "pool-d1", name: "tank" },
         result: "failed",
         detail: expect.stringContaining(`${old[0]}: removed; ${old[1]}: failed: `),
       },

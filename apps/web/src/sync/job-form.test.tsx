@@ -9,12 +9,13 @@ import { makeJob, makeRun } from "./test-helpers.ts";
 const disks = () =>
   Response.json({
     disks: [makeDisk({ id: "d1", label: "Backup A" }), makeDisk({ id: "d2", label: "Backup B" })].map(
-      ({ id, label, model, poolName, state }) => ({
+      ({ id, label, model, poolName, state, pools }) => ({
         id,
         label,
         model,
         poolName,
         state,
+        pools,
       }),
     ),
   });
@@ -62,7 +63,7 @@ describe("Create sync job", () => {
     renderApp("/jobs/new?diskId=d2");
     await diskOptionsLoaded();
     expect(screen.getByRole("heading", { name: "Create sync job" })).toBeTruthy();
-    expect(field(/^Disk/).value).toBe("d2");
+    expect(field(/^Disk/).value).toBe("p2");
 
     fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
     for (const message of [
@@ -106,7 +107,7 @@ describe("Create sync job", () => {
     type(/^Subfolder/, "/2024/");
     type(/^User name/, "backup");
     type(/^Password/, "secret");
-    fireEvent.change(field(/^Disk/), { target: { value: "d1" } });
+    fireEvent.change(field(/^Disk/), { target: { value: "p1" } });
     type(/^Folder/, " /photos/ ");
     type(/^Exclude patterns/, "*.tmp\n\n  \n.DS_Store\n");
     fireEvent.click(screen.getByRole("switch", { name: /Mirror/ }));
@@ -120,7 +121,7 @@ describe("Create sync job", () => {
       username: "backup",
       password: "secret",
       sourceSubpath: "2024",
-      diskId: "d1",
+      poolId: "p1",
       destinationPath: "photos",
       mirror: false,
       excludes: ["*.tmp", ".DS_Store"],
@@ -336,6 +337,7 @@ describe("Edit sync job", () => {
     expect(field(/^Name/).value).toBe("Photos");
     expect(field(/^Exclude patterns/).value).toBe("*.tmp\n.DS_Store");
     expect(field(/^Password/).value).toBe("");
+    expect(field(/^Disk/).value).toBe("p1");
     expect(screen.getByText(/Leave it empty to keep the saved password/)).toBeTruthy();
     expect(screen.queryByText("A run is in progress")).toBeNull();
 
@@ -346,6 +348,7 @@ describe("Edit sync job", () => {
     expect(body).not.toHaveProperty("password");
     expect(body).toHaveProperty("name", "Pictures");
     expect(body).toHaveProperty("excludes", ["*.tmp", ".DS_Store"]);
+    expect(body).toHaveProperty("poolId", "p1");
   });
 
   it("sends a typed password", async () => {

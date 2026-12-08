@@ -1,26 +1,27 @@
 import { snapshotKindOf, type ActionResult, type AuditAction } from "@notlost/contracts";
-import { getDisk, type Db } from "@notlost/core";
+import type { Db } from "@notlost/core";
 import type { Clock } from "../../clock.ts";
 import { HelperError, type HelperClient } from "../../helper/index.ts";
 import type { AuditLog } from "../audit/audit-log.ts";
-import type { DiskMutex } from "./disk-mutex.ts";
+import { poolAuditSubject } from "../audit/pool-subject.ts";
+import type { PoolMutex } from "./pool-mutex.ts";
 import { isPoolGone, messageOf } from "./errors.ts";
 import { fullNameOf } from "./listing.ts";
 
-/** What the snapshot parts share. Every helper call of a disk goes through `mutex`. */
+/** What the snapshot parts share. Every helper call of a Pool goes through `mutex`. */
 export interface SnapshotEnv {
   readonly db: Db;
   readonly helper: HelperClient;
   readonly audit: Pick<AuditLog, "record">;
   readonly clock: Clock;
-  readonly mutex: DiskMutex;
+  readonly mutex: PoolMutex;
   /** Each as its full `dataset@name`. */
-  viewed(diskId: string): ReadonlySet<string>;
+  viewed(poolId: string): ReadonlySet<string>;
 }
 
-/** The disk a request works on, with its pool known awake. */
-export interface AwakeDisk {
-  readonly diskId: string;
+/** The Pool a request works on, known imported: its id and the name it is imported under. */
+export interface ImportedPool {
+  readonly poolId: string;
   readonly pool: string;
 }
 
@@ -53,10 +54,9 @@ export async function destroyOne(helper: HelperClient, target: DatasetSnapshot):
  */
 export function auditResults(
   env: SnapshotEnv,
-  disk: AwakeDisk,
+  pool: ImportedPool,
   entry: { readonly action: AuditAction; readonly done: string; readonly results: readonly ActionResult[]; readonly stopped?: unknown },
 ): void {
-  const label = getDisk(env.db, disk.diskId)?.label ?? disk.diskId;
   const each = entry.results.map((result) => {
     const target = `${fullNameOf(result)}${snapshotKindOf(result.name) === "other" ? " (not made by NotLost)" : ""}`;
     if (!result.ok) return `${target}: failed: ${result.message ?? ""}`;
@@ -65,7 +65,7 @@ export function auditResults(
   const stopped = entry.stopped === undefined ? "" : ` Stopped: ${messageOf(entry.stopped)}`;
   env.audit.record({
     action: entry.action,
-    disk: { id: disk.diskId, name: label },
+    ...poolAuditSubject(env.db, { id: pool.poolId, name: pool.pool }),
     result: entry.stopped === undefined && entry.results.every((result) => result.ok) ? "succeeded" : "failed",
     detail: `${each.join("; ")}.${stopped}`,
   });

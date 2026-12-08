@@ -8,7 +8,7 @@ import { failingHealth, installEventSource, makeDisk, MockEventSource, unknownHe
 const base = {
   "GET /api/session": signedIn,
   "GET /api/notices/summary": noUnseen,
-  "GET /api/disks/d1/retention": () => Response.json({ disk: { days: 7, weeks: 4, months: 6, years: 0 }, datasets: [] }),
+  "GET /api/pools/p1/retention": () => Response.json({ disk: { days: 7, weeks: 4, months: 6, years: 0 }, datasets: [] }),
 };
 const AT = "2026-12-07T10:00:00.000Z";
 
@@ -96,7 +96,7 @@ describe("Disk › Overview", () => {
     const calls = mockApi({
       ...serve(makeDisk()),
       "GET /api/schedules/upcoming?diskId=d1&limit=1": () =>
-        Response.json({ timeZone: "UTC", runs: [{ jobId: "j1", jobName: "Photos", diskId: "d1", at }] }),
+        Response.json({ timeZone: "UTC", runs: [{ jobId: "j1", jobName: "Photos", poolId: "p1", diskIds: ["d1"], at }] }),
     });
     renderApp("/disks/d1");
     await screen.findByRole("heading", { name: "Backup A" });
@@ -294,7 +294,7 @@ describe("Disk › Overview", () => {
   it("imports a pool in use elsewhere only after the tick", async () => {
     const calls = mockApi({
       ...serve(makeDisk({ state: { problem: { code: "pool-in-use-elsewhere", message: "The pool was last used by nas-2.", at: AT } } })),
-      "POST /api/disks/d1/import-anyway": accepted,
+      "POST /api/pools/p1/import-anyway": accepted,
     });
     renderApp("/disks/d1");
 
@@ -309,14 +309,14 @@ describe("Disk › Overview", () => {
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
 
-    await waitFor(() => expect(calls.find((call) => call.url === "/api/disks/d1/import-anyway")?.body).toBe('{"confirmed":true}'));
+    await waitFor(() => expect(calls.find((call) => call.url === "/api/pools/p1/import-anyway")?.body).toBe('{"confirmed":true}'));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("shows a failed Import anyway inside its dialog, and forgets it on Cancel", async () => {
     mockApi({
       ...serve(makeDisk({ state: { problem: { code: "pool-in-use-elsewhere", message: "The pool was last used by nas-2.", at: AT } } })),
-      "POST /api/disks/d1/import-anyway": () =>
+      "POST /api/pools/p1/import-anyway": () =>
         Response.json({ code: "not-applicable", message: "The pool is no longer in use elsewhere." }, { status: 409 }),
     });
     renderApp("/disks/d1");
@@ -458,7 +458,7 @@ describe("Disk › Overview", () => {
   it("browses the files on Files when the disk is awake", async () => {
     mockApi({
       ...serve(makeDisk({ state: awake })),
-      "GET /api/disks/d1/files": () =>
+      "GET /api/pools/p1/files": () =>
         Response.json({
           scope: { dataset: null },
           view: {},
