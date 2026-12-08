@@ -1,5 +1,9 @@
 import { listKnownDisks, loadSecretKey, readSmbShare, type Database, type SecretKey, type SmbShareCredentials } from "@notlost/core";
 import type { DiskPreparationPort, FileSystemPort, RsyncPort, SmartPort, SmbPort, UsbPort, ZfsPort } from "@notlost/host";
+import { BlockUsage, type BlockUsageOptions } from "./blockUsage.ts";
+import { ConfirmationStore } from "./confirmations.ts";
+import { DiskTargetGuard } from "./guards/diskTarget.ts";
+import { PreparingDisks } from "./guards/preparingDisks.ts";
 import { LockTable } from "./locks.ts";
 import { PoolUse } from "./poolUse.ts";
 import { RunRegistry } from "./runs/registry.ts";
@@ -21,6 +25,10 @@ export interface HelperContext {
   readonly version: string;
   readonly ports: HostPorts;
   readonly guard: TargetGuard;
+  /** The checks of a disk a destructive operation names (platform 0016). */
+  readonly diskTargets: DiskTargetGuard;
+  readonly preparingDisks: PreparingDisks;
+  readonly confirmations: ConfirmationStore;
   readonly locks: LockTable;
   readonly poolUse: PoolUse;
   readonly runs: RunRegistry;
@@ -47,6 +55,10 @@ export interface HelperContextOptions {
   readonly protectedPools: readonly string[];
   /** The pool that holds `/`. Defaults to reading `/proc/self/mountinfo`. */
   readonly detectRootPool?: () => Promise<string | null>;
+  /** Where block usage is read from: `/proc` and `/sys` unless a test gives its own trees. */
+  readonly blockUsage?: BlockUsageOptions;
+  /** The clock of the confirmations, in milliseconds since the epoch. Default `Date.now`. */
+  readonly now?: () => number;
   readonly logger: HelperLogger;
 }
 
@@ -61,16 +73,30 @@ function withDatabase<Result>(openDb: () => Database, read: (database: Database)
 }
 
 export function createHelperContext(options: HelperContextOptions): HelperContext {
+  const readKnownDisks = () => withDatabase(options.openDb, ({ db }) => listKnownDisks(db));
+  const guard = new TargetGuard({
+    usb: options.ports.usb,
+    fileSystem: options.ports.fileSystem,
+    readKnownDisks,
+    protectedPools: options.protectedPools,
+    detectRootPool: options.detectRootPool ?? (() => detectRootPool()),
+  });
+  const preparingDisks = new PreparingDisks();
   return {
     version: options.version,
     ports: options.ports,
-    guard: new TargetGuard({
+    guard,
+    diskTargets: new DiskTargetGuard({
       usb: options.ports.usb,
       fileSystem: options.ports.fileSystem,
-      readKnownDisks: () => withDatabase(options.openDb, ({ db }) => listKnownDisks(db)),
-      protectedPools: options.protectedPools,
-      detectRootPool: options.detectRootPool ?? (() => detectRootPool()),
+      diskPreparation: options.ports.diskPreparation,
+      blockUsage: new BlockUsage(options.blockUsage),
+      preparingDisks,
+      readKnownDisks,
+      isSystemPool: (name) => guard.isSystemPool(name),
     }),
+    preparingDisks,
+    confirmations: new ConfirmationStore(options.now === undefined ? {} : { now: options.now }),
     locks: new LockTable(),
     poolUse: new PoolUse(),
     runs: new RunRegistry(),

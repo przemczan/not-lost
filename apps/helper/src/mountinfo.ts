@@ -1,4 +1,6 @@
 export interface MountEntry {
+  /** The `major:minor` of the mounted device, which catches a mount by UUID or label too. */
+  readonly majorMinor: string;
   readonly mountPoint: string;
   readonly fileSystemType: string;
   readonly source: string;
@@ -14,11 +16,14 @@ export function parseMountInfo(text: string): MountEntry[] {
   for (const line of text.split("\n")) {
     const fields = line.split(" ");
     const separator = fields.indexOf("-", 6);
+    const majorMinor = fields[2];
     const mountPoint = fields[4];
     const fileSystemType = fields[separator + 1];
     const source = fields[separator + 2];
-    if (separator < 6 || mountPoint === undefined || fileSystemType === undefined || source === undefined) continue;
-    entries.push({ mountPoint: decodeEscapes(mountPoint), fileSystemType, source: decodeEscapes(source) });
+    if (separator < 6 || majorMinor === undefined || mountPoint === undefined || fileSystemType === undefined || source === undefined) {
+      continue;
+    }
+    entries.push({ majorMinor, mountPoint: decodeEscapes(mountPoint), fileSystemType, source: decodeEscapes(source) });
   }
   return entries;
 }

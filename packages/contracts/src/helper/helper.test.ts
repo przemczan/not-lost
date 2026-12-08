@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  confirmationArgument,
   helperOperations,
   helperRequestSchema,
   isHelperOperation,
@@ -104,5 +105,15 @@ describe("names", () => {
     for (const bad of ["../a", "a/../b", "a//b", "/a", "a/", "a/./b", "a\0b"]) {
       expect(relativePathSchema.safeParse(bad).success, bad).toBe(false);
     }
+  });
+});
+
+describe("confirmationArgument", () => {
+  it("takes a UUID and typed text of at most 300 characters, and nothing else", () => {
+    expect(confirmationArgument.safeParse({ id: handle, typed: "tank" }).success).toBe(true);
+    expect(confirmationArgument.safeParse({ id: handle, typed: "x".repeat(300) }).success).toBe(true);
+    expect(confirmationArgument.safeParse({ id: handle, typed: "x".repeat(301) }).success).toBe(false);
+    expect(confirmationArgument.safeParse({ id: "not-a-uuid", typed: "tank" }).success).toBe(false);
+    expect(confirmationArgument.safeParse({ id: handle, typed: "tank", phrase: "tank" }).success).toBe(false);
   });
 });

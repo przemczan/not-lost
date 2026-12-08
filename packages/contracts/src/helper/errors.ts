@@ -18,8 +18,19 @@ export const helperErrorCodeSchema = z.enum(helperErrorCodes);
 
 export type HelperErrorCode = z.infer<typeof helperErrorCodeSchema>;
 
-/** A finer reason a refusal may carry, for the caller to act on. `source-empty`: a mirror `rsync.start` on an empty source. */
-export const helperErrorReasons = ["source-empty"] as const;
+/**
+ * A finer reason a refusal may carry, for the caller to act on. `source-empty`: a mirror `rsync.start` on an empty
+ * source. The target and confirmation reasons are the destructive-operation guards' (platform 0016).
+ */
+export const helperErrorReasons = [
+  "source-empty",
+  "target-in-use",
+  "target-system",
+  "confirmation-required",
+  "confirmation-mismatch",
+  "confirmation-expired",
+  "confirmation-stale",
+] as const;
 
 export const helperErrorReasonSchema = z.enum(helperErrorReasons);
 

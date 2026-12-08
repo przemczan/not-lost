@@ -12,7 +12,7 @@ A Task that needs a new operation or a changed argument rule edits this file, th
 - **Peer check.** Node has no `SO_PEERCRED` and the supply-chain rules rule out a native addon, so the check is the socket's permissions: the Installer sets `SocketUser=notlost` and `SocketMode=0600`. At start the helper refuses to serve if the socket is group- or world-accessible or has an unexpected owner. It will not replace a file that is not a socket.
 - **One request per connection.** The request is one line, `{"operation": "...", "arguments": {...}}`, at most 64 KiB, complete within 5 s (`TimedOut` otherwise). At most 64 connections are open at once; further ones are dropped. A client must never half-close (`socket.end()`) after writing: the helper treats that as the client leaving.
 - **Reply lines** (newline-delimited JSON, discriminated by `type`):
-  - `result`, or `error {code, message, reason?}`; `reason` is a finer cause of a refusal the caller acts on, only `source-empty` so far; the [storage operations](#storage-operations) add the target and confirmation reasons
+  - `result`, or `error {code, message, reason?}`; `reason` is a finer cause of a refusal the caller acts on: `source-empty`, and the target and confirmation reasons of the [storage operations](#storage-operations)
   - `run {handle}`, then `event {seq, event}`…, then `end {result}`
   - `entries {entries}`…, then `end {truncated}`
   - `file {size, range}`, then raw bytes until the helper closes the connection. This is the one exception to NDJSON: base64 would add a third to multi-GB downloads. If fewer bytes than `range.length` arrive, the client treats it as an error.
@@ -172,6 +172,16 @@ Follows [0002](decisions/0002-secrets-and-audit-log.md).
 ## Storage operations
 
 Decided in [0015](decisions/0015-file-system-port.md) and [0016](decisions/0016-guards-for-destructive-operations.md), **not built yet**. Until a row is moved into the [Allow-list](#allow-list) and [Host commands](#host-commands) tables by the Task that builds it, with its contracts, its helper code and its refusal tests, the operation doesn't exist. The rules below bind that Task.
+
+The shared guard and confirmation code exists, with its refusal tests, but no wire operation uses it yet:
+
+- `apps/helper/src/blockUsage.ts` reads whether a disk or a partition of it is mounted (by major:minor), in swap or held.
+- `apps/helper/src/guards/diskTarget.ts` (`DiskTargetGuard`, `context.diskTargets`) runs the [disk target](#destructive-targets) checks: `diskForWipe(busId)` and `diskBeingPrepared(busId)`.
+- `apps/helper/src/guards/preparingDisks.ts` (`context.preparingDisks`) is the set of disks being prepared: `markPrepared` after a wipe, `noteWritten` after each step that writes, so the next step's signature check tells what the preparation wrote from someone else's data.
+- `apps/helper/src/confirmations.ts` (`context.confirmations`) is the [typed confirmation](#typed-confirmations) store: `issue` and `consume`.
+- `@notlost/contracts` has the target and confirmation reasons and the `confirmationArgument` schema.
+
+"Prepare a disk" wires `confirmation.issue`, `disk.readLayout`, `disk.wipe`, `disk.writePartitionTable`, `pool.create`, `pool.destroy`, `pool.attachMirrorDisk` and `pool.replaceMirrorDisk` to them, and adds the pool-target rule that each device is on a stored Disk or a disk being prepared. "Create, rename and destroy datasets" wires the dataset and zvol operations and adds the dataset-target rules.
 
 ### Renamed operations
 

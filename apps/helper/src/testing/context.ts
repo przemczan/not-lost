@@ -12,6 +12,7 @@ import {
   type FakeFileSystem,
   type FakeZfsPort,
 } from "@notlost/host/fakes";
+import type { BlockUsageOptions } from "../blockUsage.ts";
 import { createHelperContext, type HelperContext } from "../context.ts";
 import type { HelperLogger } from "../types.ts";
 
@@ -95,6 +96,10 @@ export interface TestHostOptions {
   readonly fileSystemPort?: FileSystemPort;
   readonly protectedPools?: readonly string[];
   readonly rootPool?: string | null;
+  /** Proc and sysfs trees the guards read block usage from, such as ones `writeBlockTree` made. */
+  readonly blockUsage?: BlockUsageOptions;
+  /** The confirmations' clock. */
+  readonly now?: () => number;
   /** Leaves the key file out, to test `SecretKeyUnavailable`. */
   readonly withoutKey?: boolean;
 }
@@ -121,6 +126,8 @@ export function createTestHost(options: TestHostOptions): TestHost {
     mountRoot,
     protectedPools: options.protectedPools ?? [],
     detectRootPool: async () => options.rootPool ?? null,
+    ...(options.blockUsage === undefined ? {} : { blockUsage: options.blockUsage }),
+    ...(options.now === undefined ? {} : { now: options.now }),
     logger,
   });
   let diskCounter = 0;

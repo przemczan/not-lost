@@ -1,0 +1,120 @@
+import type { KnownDisk } from "@notlost/core";
+import { usbFingerprint, type DiskPreparationPort, type FileSystemPort, type UsbDisk, type UsbPort } from "@notlost/host";
+import { isDiskInUse, type BlockUsage } from "../blockUsage.ts";
+import { notAllowed, notFound } from "../failure.ts";
+import type { PreparingDisks } from "./preparingDisks.ts";
+
+export interface DiskTargetGuardOptions {
+  readonly usb: UsbPort;
+  readonly fileSystem: FileSystemPort;
+  readonly diskPreparation: DiskPreparationPort;
+  readonly blockUsage: BlockUsage;
+  readonly preparingDisks: PreparingDisks;
+  /** Opens the database read-only, reads the `disks` table and closes it again. */
+  readonly readKnownDisks: () => KnownDisk[];
+  /** The pool holding `/` or one in `NOTLOST_PROTECTED_POOLS`. */
+  readonly isSystemPool: (name: string) => Promise<boolean>;
+}
+
+/** A disk the helper may write to: the USB device and the kernel name of its one disk, such as `sdb`. */
+export interface DiskTarget {
+  readonly device: UsbDisk;
+  readonly disk: string;
+}
+
+export interface DiskBeingPreparedOptions {
+  /** The pool the operation is about, by GUID: its own devices don't make the disk in use. */
+  readonly poolGuid?: string;
+}
+
+/**
+ * The checks of a disk a destructive operation names (platform 0016), run under the disk's lock just before the
+ * host command. The disk is found from its bus id through `usb.listDisks()` only, so a disk that isn't behind USB
+ * can't be named; then a system pool on it is refused first, before the `disks` table is read.
+ */
+export class DiskTargetGuard {
+  private readonly options: DiskTargetGuardOptions;
+
+  constructor(options: DiskTargetGuardOptions) {
+    this.options = options;
+  }
+
+  /** Whether a `disks` row has this fingerprint. Disks the helper bound since it started don't count. */
+  isStoredDisk(fingerprint: string): boolean {
+    return this.options
+      .readKnownDisks()
+      .some((disk) => usbFingerprint(disk.usbVendor, disk.usbProduct, disk.usbSerial) === fingerprint);
+  }
+
+  /** A disk `disk.wipe` may take: a USB disk that isn't a stored Disk, in no system pool and not in use. */
+  async diskForWipe(busId: string): Promise<DiskTarget> {
+    const listed = await this.options.usb.listDisks();
+    this.options.preparingDisks.dropUnlisted(listed);
+    const target = diskOf(listed, busId);
+    await this.refuseSystemPoolDisk(target);
+    if (this.isStoredDisk(target.device.fingerprint)) {
+      throw notAllowed(`USB device ${busId} is a stored Disk: remove it from NotLost before wiping it.`);
+    }
+    await this.refuseInUse(target, {});
+    return target;
+  }
+
+  /**
+   * A disk being prepared that may be written to: in no system pool, not in use, and with no signature on it the
+   * preparation didn't write itself.
+   */
+  async diskBeingPrepared(busId: string, options: DiskBeingPreparedOptions = {}): Promise<DiskTarget> {
+    const { preparingDisks } = this.options;
+    const listed = await this.options.usb.listDisks();
+    preparingDisks.dropUnlisted(listed);
+    const target = diskOf(listed, busId);
+    await this.refuseSystemPoolDisk(target);
+    preparingDisks.dropStored((fingerprint) => this.isStoredDisk(fingerprint));
+    if (!preparingDisks.has(target.device)) throw notAllowed(`USB device ${busId} is not a disk being prepared.`);
+    await this.refuseInUse(target, options);
+    const foreign = preparingDisks.foreignSignatures(target.device, await this.options.diskPreparation.readLayout(target.disk));
+    if (foreign.length > 0) {
+      const found = foreign.map(({ device, type }) => `${type} on ${device}`).join(", ");
+      throw notAllowed(`USB device ${busId} holds data written since it was wiped: ${found}.`, "target-in-use");
+    }
+    return target;
+  }
+
+  /** `target-system` when the disk holds a device of a system pool, imported or exported. */
+  private async refuseSystemPoolDisk({ device, disk }: DiskTarget): Promise<void> {
+    const { fileSystem, isSystemPool } = this.options;
+    const [imported, importable] = await Promise.all([fileSystem.listImportedPools(), fileSystem.listImportablePools()]);
+    for (const pool of [...imported, ...importable]) {
+      if (pool.devices.includes(disk) && (await isSystemPool(pool.name))) {
+        throw notAllowed(`USB device ${device.busId} holds system pool ${pool.name}.`, "target-system");
+      }
+    }
+  }
+
+  /** `target-in-use` when the disk or a partition of it is mounted, in swap, held, or a device of another imported pool. */
+  private async refuseInUse({ device, disk }: DiskTarget, { poolGuid }: DiskBeingPreparedOptions): Promise<void> {
+    const use = await this.options.blockUsage.diskUse(disk);
+    if (isDiskInUse(use)) {
+      const uses = [
+        ...use.mounted.map((name) => `${name} is mounted`),
+        ...use.inSwap.map((name) => `${name} is in swap`),
+        ...use.held.map((name) => `${name} has holders`),
+      ];
+      throw notAllowed(`USB device ${device.busId} is in use: ${uses.join(", ")}.`, "target-in-use");
+    }
+    const pool = (await this.options.fileSystem.listImportedPools()).find(
+      (candidate) => candidate.guid !== poolGuid && candidate.devices.includes(disk),
+    );
+    if (pool !== undefined) throw notAllowed(`USB device ${device.busId} holds imported pool ${pool.name}.`, "target-in-use");
+  }
+}
+
+/** The one disk behind a listed USB device. */
+function diskOf(listed: readonly UsbDisk[], busId: string): DiskTarget {
+  const device = listed.find((candidate) => candidate.busId === busId);
+  if (device === undefined) throw notFound(`USB device ${busId} is not present.`);
+  const [disk, ...others] = device.blockDevices;
+  if (disk === undefined) throw notFound(`USB device ${busId} has no disk.`);
+  if (others.length > 0) throw notAllowed(`USB device ${busId} has more than one disk, so which one is meant isn't clear.`);
+  return { device, disk };
+}

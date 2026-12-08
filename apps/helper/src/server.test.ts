@@ -270,6 +270,17 @@ describe("logging", () => {
     expect(host.logger.lines.map((line) => line.fields["operation"])).toEqual(["secrets.encrypt", "smb.mount"]);
     expect(host.logger.lines.every((line) => line.fields["outcome"] === "ok")).toBe(true);
   });
+
+  it("never logs the typed text of a confirmation, whatever the request is refused for", async () => {
+    const { socketPath, host } = await start();
+    const confirmation = { id: randomUUID(), typed: "WD Elements typed-secret" };
+    expect(await request(socketPath, "disk.wipe", { busId: "2-4", confirmation })).toEqual([errorLine("UnknownOperation")]);
+    expect(await request(socketPath, "zpool.export", { pool: "tank", confirmation })).toEqual([errorLine("InvalidArguments")]);
+    await vi.waitFor(() => expect(host.logger.lines).toHaveLength(2));
+    const logged = JSON.stringify(host.logger.lines);
+    for (const argument of ["typed-secret", "typed"]) expect(logged).not.toContain(argument);
+    expect(host.logger.lines.map((line) => line.fields["outcome"])).toEqual(["refused", "refused"]);
+  });
 });
 
 function fakeRun(events: number, afterSeqSeen: (afterSeq: number) => void): ManagedRun {
