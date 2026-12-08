@@ -221,6 +221,34 @@ describe("Add disk", () => {
       expect(calls.some((call) => call.url.endsWith("/confirm"))).toBe(false);
     });
 
+    it("says where a Mirror's other side is", async () => {
+      mockApi({
+        ...base,
+        "GET /api/usb-disks": devices(makeUsbDisk()),
+        "POST /api/disk-additions": started,
+        "GET /api/disk-additions/a1": () =>
+          Response.json(
+            makeAddition({
+              status: "found",
+              step: null,
+              pools: [
+                makeFoundPool({ name: "vault", guid: "77", layout: "mirror", mirroredWith: "Backup B" }),
+                makeFoundPool({ name: "media", guid: "88", layout: "mirror", otherDiskNotAdded: true }),
+              ],
+            }),
+          ),
+      });
+      renderApp("/disks/new");
+      await begin();
+
+      const pools = await screen.findByRole("list", { name: "Pools on this disk" });
+      const items = within(pools).getAllByRole("listitem");
+      expect(items.map((item) => item.textContent)).toEqual([
+        "vaultMirror · Whole diskMirrored with Backup B",
+        "mediaMirror · Whole diskIts other disk isn't added yet",
+      ]);
+    });
+
     it("adds the disk on Add disk, then offers Create sync job and Open disk", async () => {
       const found = makeAddition({ status: "found", step: null, pools: [makeFoundPool()] });
       const calls = mockApi({

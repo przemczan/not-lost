@@ -17,6 +17,7 @@ export function usePoolActions(pool: PoolDetail) {
   const exportPool = useAskingWrite((flags) => ({ url: poolUrl(pool.id, "/export"), body: flags }), known);
   const scrub = useDiskWrite((action: "start" | "stop") => ({ url: poolUrl(pool.id, "/scrub"), body: { action } }));
 
+  const problemCode = pool.problem?.code;
   const sleepReason = runActive
     ? "A run is queued or running, so the pool can't sleep."
     : resilvering
@@ -32,8 +33,11 @@ export function usePoolActions(pool: PoolDetail) {
     resilvering,
     /** Why Sleep pool and Export pool are disabled, or null. */
     sleepReason,
-    /** NotLost won't import a pool whose layout it doesn't manage. */
-    wakeBlocked: pool.problem?.code === "unsupported-layout",
+    /**
+     * NotLost won't import a pool whose layout or disks it doesn't manage, nor a Mirror until its other disk is added.
+     * A stale Mirror disk stays wakeable: the wake checks again once the other disk is connected.
+     */
+    wakeBlocked: problemCode === "unsupported-layout" || problemCode === "unknown-member" || problemCode === "pool-incomplete",
   };
 }
 

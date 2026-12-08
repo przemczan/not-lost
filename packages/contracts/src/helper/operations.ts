@@ -102,6 +102,8 @@ const importablePoolSchema = z.strictObject({
   devices: z.array(z.string()).readonly(),
   layout: hostPoolLayoutSchema,
   members: z.array(hostPoolMemberSchema).readonly(),
+  /** The vdev GUIDs of the leaves in the label's top-level mirror that have no device present (devices 0007). */
+  absentMembers: z.array(z.string()).readonly(),
 });
 
 export const importedPoolSchema = z.strictObject({
@@ -114,6 +116,8 @@ export const importedPoolSchema = z.strictObject({
   devices: z.array(z.string()).readonly(),
   layout: hostPoolLayoutSchema,
   members: z.array(hostPoolMemberSchema).readonly(),
+  /** The vdev GUIDs of the leaves in the label's top-level mirror that have no device present (devices 0007). */
+  absentMembers: z.array(z.string()).readonly(),
 });
 
 /** A pool's or a member's state, in ZFS's words (platform 0015). */

@@ -1,28 +1,36 @@
 import type { SleepStep, WakeStep } from "@notlost/contracts";
 import {
+  addPoolMember,
   clearDiskProblem,
+  clearMembersMissing,
   clearPoolProblem,
   fillPoolMember,
+  getPool,
   getSyncRun,
+  listDisks,
+  listPoolMembers,
+  markMemberMissing,
   recordPoolName,
   recordPoolSpace,
   recordWake,
+  setPoolLayout,
   setPoolProblem,
   type PoolRow,
 } from "@notlost/core";
 import { poolAuditSubject } from "../audit/pool-subject.ts";
 import type { DevicesCore } from "./devices-core.ts";
 import { isPoolImported } from "./disk-state.ts";
-import { isPoolProblem, toDiskError } from "./errors.ts";
+import { isBlockingPoolProblem, isPoolProblem, toDiskError } from "./errors.ts";
 import type { HealthReads } from "./health-reads.ts";
 import { disksOfPool, poolsOfDisk, requirePool } from "./links.ts";
+import { degradedMessageOf } from "./mirror-problems.ts";
 import { lockKeys, poolKey } from "./operation-queue.ts";
 import { checkPoolUse } from "./pool-use.ts";
 import type { PoolStatusReads } from "./pool-status.ts";
 import type { ImportedPool } from "./presence.ts";
 import { performExport } from "./sleep.ts";
 import { DiskError, type AwakePool, type DatasetChangeOptions, type ManualSleepOptions } from "./types.ts";
-import { performPoolWake } from "./wake.ts";
+import { performPoolWake, type PoolWakeEnv } from "./wake.ts";
 
 const LOCKED_MESSAGE = "An encrypted dataset is locked. NotLost cannot unlock it yet, so that data stays out of reach.";
 
@@ -49,6 +57,9 @@ export class PoolSide {
     this.#health = reads.health;
     this.#status = reads.status;
     this.#hooks = hooks;
+    this.#status.onScanEnded((poolId, scan) => {
+      if (scan.kind === "resilver" && scan.state === "finished") this.#settleResilver(poolId);
+    });
   }
 
   diskIds(poolId: string): string[] {
@@ -63,9 +74,10 @@ export class PoolSide {
   async ensureAwake(poolId: string, signal: AbortSignal | undefined): Promise<AwakePool> {
     const core = this.#core;
     const pool = requirePool(core.db, poolId);
-    // A Pool of a layout NotLost doesn't support is never used, even when imported outside NotLost: the wake says so.
+    // A Pool of a layout or members NotLost doesn't know is never used, even when imported outside NotLost: the wake
+    // checks it again and says so.
     const usable =
-      pool.problemCode !== "unsupported-layout" &&
+      !isBlockingPoolProblem(pool.problemCode) &&
       isPoolImported(pool, core.presence.snapshot) &&
       core.presence.helperAvailable &&
       this.diskIds(poolId).every((diskId) => !core.progress.has(diskId));
@@ -225,7 +237,9 @@ export class PoolSide {
     try {
       // Exported or already not imported, the Pool is out of use: what kept it from being used is over.
       await performExport({ ...core.env, step: show }, pool.guid);
-      clearPoolProblem(core.db, pool.id);
+      // Whether a Mirror has one copy or a side on no added Disk outlasts the import (devices 0007).
+      const lasting = getPool(core.db, pool.id)?.problemCode;
+      if (lasting !== "pool-degraded" && lasting !== "pool-incomplete") clearPoolProblem(core.db, pool.id);
       // Its scrub or resilver stops with it; the caller sleeps the Disks or leaves them.
       this.#status.forget(pool.id, { quiet: true });
     } catch (error) {
@@ -276,6 +290,34 @@ export class PoolSide {
         core.leases.acquire(pool.id, { kind: "restart", holderId: "restart", timeToLiveMs: core.timings.leaseMs });
       }
     }
+  }
+
+  /** Keeps `pool-degraded` on a Mirror imported whole whose returned member still has `missing_since`. */
+  #markStillDegraded(poolId: string, at: string): void {
+    const { db } = this.#core;
+    if (getPool(db, poolId)?.problemCode === "pool-degraded") return;
+    const missing = listPoolMembers(db, poolId).flatMap((member) =>
+      member.missingSince === null || member.vdevGuid === null ? [] : [member.vdevGuid],
+    );
+    setPoolProblem(db, poolId, { code: "pool-degraded", message: degradedMessageOf(db, poolId, new Set(missing)), at });
+  }
+
+  /**
+   * Once a Mirror's members are back in step, with no resilver running and every member online, `missing_since` and
+   * `pool-degraded` are cleared (devices 0007). Checked when a resilver ends, and after a whole wake in case ZFS had
+   * nothing to copy.
+   */
+  #settleResilver(poolId: string): void {
+    const core = this.#core;
+    const members = listPoolMembers(core.db, poolId);
+    if (!members.some((member) => member.missingSince !== null)) return;
+    const view = this.#status.view(poolId);
+    if (view === null || this.#status.runningKind(poolId) !== null || view.state !== "online") return;
+    const online = new Set(view.members.filter((member) => member.state === "online").map((member) => member.vdevGuid));
+    if (!members.every((member) => member.vdevGuid !== null && online.has(member.vdevGuid))) return;
+    clearMembersMissing(core.db, poolId);
+    if (getPool(core.db, poolId)?.problemCode === "pool-degraded") clearPoolProblem(core.db, poolId);
+    core.emitPool(poolId);
   }
 
   #checkScrub(pool: PoolRow): void {
@@ -329,12 +371,25 @@ export class PoolSide {
       if (wakeStep !== "finding" && wakeStep !== "mounting") core.leases.startCycle(poolId);
       core.setProgress(diskIds, { kind: "waking", step: wakeStep, startedAt, limitMs: core.timings.wakeLimitMs });
     };
-    const fillMember: Parameters<typeof performPoolWake>[0]["fillMember"] = (diskId, member) => {
-      const { vdevGuid, partitionUuid, partitionNumber, wholeDisk } = member;
-      fillPoolMember(db, poolId, diskId, { vdevGuid, partitionUuid, partitionNumber, wholeDisk });
+    const env: PoolWakeEnv = {
+      ...core.env,
+      step,
+      fillMember: (diskId, { vdevGuid, partitionUuid, partitionNumber, wholeDisk }) => {
+        fillPoolMember(db, poolId, diskId, { vdevGuid, partitionUuid, partitionNumber, wholeDisk });
+      },
+      storedMembers: () => listPoolMembers(db, poolId),
+      addedDisks: () => listDisks(db),
+      recordMirror: (otherSide) => {
+        db.transaction((tx) => {
+          setPoolLayout(tx, poolId, "mirror", core.now());
+          addPoolMember(tx, poolId, otherSide);
+        });
+      },
     };
     try {
-      const result = await performPoolWake({ ...core.env, step, fillMember }, { pool, disks }, { force });
+      // Read before this wake marks a member missing: a Mirror back whole after a degraded spell resilvers.
+      const wasDegraded = listPoolMembers(db, poolId).some((member) => member.missingSince !== null);
+      const result = await performPoolWake(env, { pool, disks }, { force });
       const at = core.now();
       for (const { diskId, busId } of result.ports) {
         recordWake(db, diskId, { at, usbPort: busId });
@@ -342,11 +397,21 @@ export class PoolSide {
       }
       recordPoolName(db, poolId, result.poolName, at);
       recordPoolSpace(db, poolId, { sizeBytes: result.listing.sizeBytes, allocatedBytes: result.listing.allocatedBytes, at });
-      if (result.locked) setPoolProblem(db, poolId, { code: "locked", message: LOCKED_MESSAGE, at });
+      for (const vdevGuid of result.missing) markMemberMissing(db, poolId, vdevGuid, at);
+      if (result.missing.length > 0) {
+        setPoolProblem(db, poolId, { code: "pool-degraded", message: degradedMessageOf(db, poolId, new Set(result.missing)), at });
+      } else if (wasDegraded) {
+        // Still one copy until ZFS has copied the returned Disk back into step; the Pool stays awake meanwhile.
+        this.#markStillDegraded(poolId, at);
+        this.#status.holdUpkeep(poolId, "resilver");
+      } else if (result.locked) setPoolProblem(db, poolId, { code: "locked", message: LOCKED_MESSAGE, at });
       else clearPoolProblem(db, poolId);
-      // Queued behind this wake: the wake reports awake first and never waits on the read.
-      for (const diskId of diskIds) this.#health.read(diskId);
-      void this.#status.read(poolId);
+      // Queued behind this wake: the wake reports awake first and never waits on the read. A Disk left missing keeps
+      // its Health as last read.
+      for (const { diskId } of result.ports) this.#health.read(diskId);
+      void this.#status.read(poolId).then(() => {
+        this.#settleResilver(poolId);
+      });
       return { poolId, poolName: result.poolName, poolGuid: result.poolGuid, locked: result.locked };
     } catch (error) {
       const failure = toDiskError(error);

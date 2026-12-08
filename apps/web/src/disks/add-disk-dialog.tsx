@@ -172,15 +172,25 @@ function foundPoolLine(pool: FoundPool): string {
   return place === null ? layoutLabels[pool.layout] : `${layoutLabels[pool.layout]} · ${place}`;
 }
 
+/** A Mirror's other side: "Mirrored with Backup B", or "Its other disk isn't added yet"; null for a Single Pool. */
+function mirrorLine(pool: FoundPool): string | null {
+  if (pool.mirroredWith !== null) return `Mirrored with ${pool.mirroredWith}`;
+  return pool.otherDiskNotAdded ? "Its other disk isn't added yet" : null;
+}
+
 function FoundPools({ pools }: { readonly pools: readonly FoundPool[] }) {
   return (
     <ul aria-label="Pools on this disk" className="m-0 flex list-none flex-col gap-2 p-0">
-      {pools.map((pool) => (
-        <li key={pool.guid} className="flex flex-col">
-          <span className="type-mono text-fg-1">{pool.name}</span>
-          <span className="type-caption text-fg-3">{foundPoolLine(pool)}</span>
-        </li>
-      ))}
+      {pools.map((pool) => {
+        const mirror = mirrorLine(pool);
+        return (
+          <li key={pool.guid} className="flex flex-col">
+            <span className="type-mono text-fg-1">{pool.name}</span>
+            <span className="type-caption text-fg-3">{foundPoolLine(pool)}</span>
+            {mirror !== null && <span className="type-caption text-fg-3">{mirror}</span>}
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -10,11 +10,19 @@ import {
   QuotaMeter,
   type DataTableColumn,
 } from "@notlost/design-system";
-import { Link } from "react-router";
-import { errorMessage, formatSize, ImportAnyway, partitionLabel } from "../disks/index.ts";
+import { Link, useNavigate } from "react-router";
+import { ADD_DISK_PATH, errorMessage, formatSize, ImportAnyway, partitionLabel } from "../disks/index.ts";
 import { diskPath, DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
-import { damagedFilesLine, healthStateLabels, healthStateTones, lastScanLine, poolLayoutLine, scanTitles } from "./pool-labels.ts";
+import {
+  damagedFilesLine,
+  healthStateLabels,
+  healthStateTones,
+  isPoolImported,
+  lastScanLine,
+  poolLayoutLine,
+  scanTitles,
+} from "./pool-labels.ts";
 import { usePool } from "./pool-layout.tsx";
 import { usePoolStatusQuery } from "./pool-queries.ts";
 import type { PoolActions } from "./use-pool-actions.ts";
@@ -40,6 +48,7 @@ const placeOf = (member: PoolMember | undefined) => (member === undefined ? null
 
 /** The Pool's problem, in the words of Pool › Overview. */
 function PoolProblem({ pool, actions }: { readonly pool: PoolDetail; readonly actions: PoolActions }) {
+  const navigate = useNavigate();
   const problem = pool.problem;
   if (problem === null) return null;
   switch (problem.code) {
@@ -71,13 +80,45 @@ function PoolProblem({ pool, actions }: { readonly pool: PoolDetail; readonly ac
           The pool is locked. NotLost v1 doesn't unlock encrypted pools. {problem.message}
         </Alert>
       );
+    case "pool-degraded":
+      return (
+        <Alert tone="warning" title="Pool degraded">
+          {problem.message}
+        </Alert>
+      );
+    case "pool-incomplete":
+      return (
+        <Alert
+          tone="warning"
+          title="Pool incomplete"
+          action={
+            <Button variant="secondary" size="sm" onClick={() => void navigate(ADD_DISK_PATH)}>
+              Add disk
+            </Button>
+          }
+        >
+          {problem.message}
+        </Alert>
+      );
+    case "stale-mirror-disk":
+      return (
+        <Alert tone="danger" title="Stale disk">
+          {problem.message}
+        </Alert>
+      );
+    case "unknown-member":
+      return (
+        <Alert tone="danger" title="Changed outside NotLost">
+          {problem.message}
+        </Alert>
+      );
     default:
       return (
         <Alert
           tone="danger"
           title="Something went wrong"
           action={
-            pool.state === "imported" ? null : (
+            isPoolImported(pool.state) ? null : (
               <Button variant="secondary" size="sm" loading={actions.wake.isPending} onClick={() => actions.wake.mutate()}>
                 Try again
               </Button>
@@ -107,6 +148,18 @@ function ActionErrors({ actions }: { readonly actions: PoolActions }) {
   );
 }
 
+/** A disk's state in the Status card; one the Pool was imported without says since when (devices 0007). */
+function MemberState({ member }: { readonly member: PoolStatusMember }) {
+  const since = member.missingSince === null ? null : `Missing since ${formatTime(member.missingSince)}`;
+  if (member.device === null) return <Badge tone="danger">{since ?? "Missing"}</Badge>;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Badge tone={healthStateTones[member.state]}>{healthStateLabels[member.state]}</Badge>
+      {since !== null && <span className="type-caption text-fg-3">{since}</span>}
+    </span>
+  );
+}
+
 function memberColumns(pool: PoolDetail): DataTableColumn<PoolStatusMember>[] {
   const stored = (member: PoolStatusMember) => pool.members.find((item) => item.diskId !== null && item.diskId === member.diskId);
   return [
@@ -119,12 +172,7 @@ function memberColumns(pool: PoolDetail): DataTableColumn<PoolStatusMember>[] {
     {
       key: "state",
       header: "State",
-      render: (member) =>
-        member.device === null ? (
-          <Badge tone="danger">Missing</Badge>
-        ) : (
-          <Badge tone={healthStateTones[member.state]}>{healthStateLabels[member.state]}</Badge>
-        ),
+      render: (member) => <MemberState member={member} />,
     },
     { key: "read", header: "Read", align: "right", mono: true, render: (member) => member.readErrors },
     { key: "write", header: "Write", align: "right", mono: true, render: (member) => member.writeErrors },
@@ -139,6 +187,12 @@ const storedColumns: DataTableColumn<PoolMember>[] = [
     render: (member) => <DiskName diskId={member.diskId} label={member.diskLabel} fallback="A disk not added yet" />,
   },
   { key: "place", header: "Partition", render: (member) => placeOf(member) },
+  {
+    key: "missing",
+    header: "Missing",
+    render: (member) =>
+      member.missingSince === null ? null : <Badge tone="warning">Missing since {formatTime(member.missingSince)}</Badge>,
+  },
 ];
 
 function ImportedStatus({ pool, status }: { readonly pool: PoolDetail; readonly status: PoolStatusView }) {
@@ -167,7 +221,7 @@ function ImportedStatus({ pool, status }: { readonly pool: PoolDetail; readonly 
 function StatusCard({ pool }: { readonly pool: PoolDetail }) {
   const query = usePoolStatusQuery(pool);
   const status = query.data?.status ?? null;
-  const imported = pool.state === "imported";
+  const imported = isPoolImported(pool.state);
   return (
     <Card title="Status">
       {imported && status !== null ? (
@@ -184,7 +238,7 @@ function StatusCard({ pool }: { readonly pool: PoolDetail }) {
           <DataTable
             columns={storedColumns}
             rows={[...pool.members]}
-            rowKey={(member) => member.diskId ?? member.partitionUuid ?? "member"}
+            rowKey={(member) => member.vdevGuid ?? member.diskId ?? member.partitionUuid ?? "member"}
             density="compact"
             caption="The pool's disks"
           />
@@ -233,7 +287,7 @@ function RunningScan({
 
 function ScrubCard({ pool, actions }: { readonly pool: PoolDetail; readonly actions: PoolActions }) {
   const status = usePoolStatusQuery(pool).data?.status ?? null;
-  const imported = pool.state === "imported";
+  const imported = isPoolImported(pool.state);
   // The progress comes live with the Pool; the bytes repaired and errors with the last status read.
   const live = pool.scan;
   const read = status?.scan ?? null;

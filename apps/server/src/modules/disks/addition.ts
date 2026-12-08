@@ -1,11 +1,22 @@
 import { randomUUID } from "node:crypto";
-import type { AdditionRefusalCode, AdditionStep, DiskAddition, FoundPool, HelperResult } from "@notlost/contracts";
-import { addDisk, getPoolByGuid, listDisks, poolDiskLabels, type Db } from "@notlost/core";
+import type { AdditionRefusalCode, AdditionStep, DiskAddition, FoundPool, HelperResult, HostPoolMember } from "@notlost/contracts";
+import {
+  addDisk,
+  getDisk,
+  getPoolByGuid,
+  listDisks,
+  listPoolMembers,
+  poolDiskLabels,
+  type Db,
+  type NewDiskWithPools,
+  type PoolMemberLink,
+} from "@notlost/core";
 import { toDiskError } from "./errors.ts";
 import { checkLabel } from "./labels.ts";
+import { incompleteMessage } from "./mirror-problems.ts";
 import type { OperationQueue } from "./operation-queue.ts";
 import type { OperationEnv } from "./operations.ts";
-import { isAddedDisk, memberOnDevice, type UsbDevice } from "./recognition.ts";
+import { findDisk, isAddedDisk, memberOnDevice, type UsbDevice } from "./recognition.ts";
 import { DiskError, type AdditionRequest } from "./types.ts";
 
 export interface AdditionDeps extends Pick<OperationEnv, "helper" | "clock" | "timings" | "delay" | "mutate"> {
@@ -18,10 +29,27 @@ export interface AdditionDeps extends Pick<OperationEnv, "helper" | "clock" | "t
 /** A pool as the host lists it, importable or imported. */
 type ListedPool = HelperResult<"pool.listImportable">["pools"][number] | HelperResult<"pool.listImported">["pools"][number];
 
-/** What a `found` addition keeps until the user confirms it: the disk as it was read, and its pools. */
+/** What a `found` addition keeps until the user confirms it: the disk as it was read, the USB disks beside it, and its pools. */
 interface FoundDisk {
   readonly device: UsbDevice;
+  readonly devices: readonly UsbDevice[];
   readonly pools: readonly ListedPool[];
+}
+
+/**
+ * How a pool on the disk is saved (devices 0006): a new Pool, or the member of a stored Mirror that waits on no Disk.
+ * A new Mirror's other side is on an added Disk, or on none (`pool-incomplete`).
+ */
+interface PoolPlan {
+  readonly listed: ListedPool;
+  /** The member on this disk; undefined when its label couldn't be read. */
+  readonly own: HostPoolMember | undefined;
+  /** The stored Mirror this disk's member is the missing side of. */
+  readonly link: { readonly poolId: string; readonly vdevGuid: string } | null;
+  /** A new Mirror's other side: its vdev GUID, its facts when present, and its added Disk. */
+  readonly other: { readonly vdevGuid: string; readonly member: HostPoolMember | undefined; readonly diskId: string | null } | null;
+  /** The label of the added Disk the Mirror's other side is on. */
+  readonly mirroredWith: string | null;
 }
 
 class Refused extends Error {
@@ -38,7 +66,8 @@ const usbKey = (busId: string): string => `usb:${busId}`;
 /**
  * Add disk (devices 0001, 0006): bind the disk if needed, wait until a pool lists it, read every pool on it and list
  * them (`found`), then put the disk back in the power state it was found in. Nothing is saved until the user confirms:
- * then the Disk is saved with every Pool and its member on it, in one transaction (`added`). The additions live in
+ * then the Disk is saved with every Pool and its member on it, and linked to each stored Mirror waiting for it, in one
+ * transaction (`added`). The additions live in
  * memory, by id.
  */
 export class Additions {
@@ -110,6 +139,7 @@ export class Additions {
     const { busId } = request;
     let boundByUs = false;
     let found: FoundDisk | undefined;
+    let plans: PoolPlan[] = [];
     let failure: unknown;
     try {
       const device = await this.#device(busId);
@@ -121,7 +151,7 @@ export class Additions {
       this.#step(additionId, "waiting-for-pool");
       found = await this.#waitForPools(busId);
       this.#step(additionId, "finding-pool");
-      this.#check(found.pools, request.expectedPoolName);
+      plans = this.#check(found, request.expectedPoolName);
     } catch (error) {
       failure = error;
     }
@@ -139,14 +169,18 @@ export class Additions {
       return;
     }
     this.#found.set(additionId, found);
-    this.#update(additionId, { status: "found", step: null, pools: found.pools.map((pool) => foundPool(pool, found.device)) });
+    this.#update(additionId, { status: "found", step: null, pools: plans.map(foundPool) });
   }
 
   async #device(busId: string): Promise<UsbDevice> {
+    return (await this.#devices(busId)).device;
+  }
+
+  async #devices(busId: string): Promise<{ device: UsbDevice; devices: readonly UsbDevice[] }> {
     const { devices } = await this.#deps.helper.call("usb.list", {});
     const device = devices.find((candidate) => candidate.busId === busId);
     if (device === undefined) throw new Refused("not-listed", "The USB disk is gone.");
-    return device;
+    return { device, devices };
   }
 
   /** Polls until a pool lists a block device of the disk, then takes every such pool, importable or already imported. */
@@ -154,51 +188,118 @@ export class Additions {
     const { helper, clock, timings, delay } = this.#deps;
     const startedAt = clock().getTime();
     for (;;) {
-      const device = await this.#device(busId);
+      const { device, devices } = await this.#devices(busId);
       const [importable, imported] = await Promise.all([helper.call("pool.listImportable", {}), helper.call("pool.listImported", {})]);
       const pools = [...importable.pools, ...imported.pools]
         .filter((pool) => pool.devices.some((name) => device.blockDevices.includes(name)))
         .toSorted((a, b) => a.name.localeCompare(b.name));
-      if (pools.length > 0) return { device, pools };
+      if (pools.length > 0) return { device, devices, pools };
       const waited = clock().getTime() - startedAt;
       if (waited >= timings.wakeLimitMs) throw new Refused("no-pool", "No ZFS pool was found on this disk.");
       await delay(Math.min(timings.wakePollMs, timings.wakeLimitMs - waited));
     }
   }
 
-  /** Refuses the disk unless the expected pool is on it and each pool is a Single Pool NotLost doesn't know yet. */
-  #check(pools: readonly ListedPool[], expectedPoolName: string | undefined): void {
+  /**
+   * Refuses the disk unless the expected pool is on it and each pool is a Single or two-way Mirror Pool NotLost doesn't
+   * know yet, or a stored Mirror's side that waits on no Disk.
+   */
+  #check(found: FoundDisk, expectedPoolName: string | undefined): PoolPlan[] {
+    const { pools } = found;
     if (expectedPoolName !== undefined && !pools.some((pool) => pool.name === expectedPoolName)) {
       const names = pools.map((pool) => pool.name).join(", ");
       throw new Refused("pool-mismatch", `The pools on this disk are ${names}, not ${expectedPoolName}.`);
     }
     for (const pool of pools) {
-      // Devices 0006: a Mirror is refused too until "Mirror pools" adds it.
-      if (pool.layout !== "single") {
-        throw new Refused("unsupported-layout", `Pool ${pool.name} is not on one disk alone. NotLost does not manage this layout.`);
+      // The host lists two sides on one disk, a wider mirror and any other layout as `other` (devices 0006).
+      if (pool.layout === "other") {
+        throw new Refused(
+          "unsupported-layout",
+          `Pool ${pool.name} is not on one disk alone or mirrored on two disks. NotLost does not manage this layout.`,
+        );
       }
     }
-    this.#checkPoolsNew(pools);
+    return this.#plan(found);
   }
 
-  /** `pool-already-added` for a pool whose GUID is stored, naming the Disks that hold it. */
-  #checkPoolsNew(pools: readonly ListedPool[]): void {
+  /** How each pool is saved, as the database stands now; refuses a pool already added. */
+  #plan({ device, devices, pools }: FoundDisk): PoolPlan[] {
+    return pools.map((listed) => {
+      const own = memberOnDevice(listed.members, device);
+      const known = getPoolByGuid(this.#deps.db, listed.guid);
+      if (known !== undefined) return this.#planLink(listed, own, known.id);
+      if (listed.layout !== "mirror") return { listed, own, link: null, other: null, mirroredWith: null };
+      return this.#planMirror(listed, own, devices);
+    });
+  }
+
+  /** A stored Pool's GUID is fine only for a Mirror whose member on this disk waits on no Disk; else `pool-already-added`. */
+  #planLink(listed: ListedPool, own: HostPoolMember | undefined, poolId: string): PoolPlan {
     const { db } = this.#deps;
-    for (const pool of pools) {
-      const known = getPoolByGuid(db, pool.guid);
-      if (known === undefined) continue;
-      const labels = poolDiskLabels(db, known.id);
+    const stored = listPoolMembers(db, poolId);
+    const waiting = stored.find((member) => member.diskId === null && own !== undefined && member.vdevGuid === own.vdevGuid);
+    if (waiting === undefined || own === undefined) {
+      const labels = poolDiskLabels(db, poolId);
       const where = labels === "" ? "" : ` on ${labels}`;
-      throw new Refused("pool-already-added", `Pool ${pool.name} is already added${where}.`);
+      throw new Refused("pool-already-added", `Pool ${listed.name} is already added${where}.`);
     }
+    const otherDiskId = stored.find((member) => member !== waiting)?.diskId ?? null;
+    const mirroredWith = otherDiskId === null ? null : (getDisk(db, otherDiskId)?.label ?? null);
+    return { listed, own, link: { poolId, vdevGuid: own.vdevGuid }, other: null, mirroredWith };
   }
 
-  /** Saves the Disk with every Pool, each with its member on the disk, after checking again that neither is known. */
-  #save(addition: DiskAddition, { device, pools }: FoundDisk): string {
+  /** A new Mirror: its other side, known by its vdev GUID, on the added Disk that holds it or on none. */
+  #planMirror(listed: ListedPool, own: HostPoolMember | undefined, devices: readonly UsbDevice[]): PoolPlan {
+    const otherMember = listed.members.find((member) => member.vdevGuid !== own?.vdevGuid);
+    const otherGuid = otherMember?.vdevGuid ?? listed.absentMembers[0];
+    if (own === undefined || otherGuid === undefined) {
+      throw new Refused("failed", `NotLost could not read which side of mirror pool ${listed.name} is on this disk.`);
+    }
+    const otherDisk =
+      otherMember === undefined
+        ? undefined
+        : listDisks(this.#deps.db).find((disk) => {
+            const found = findDisk(disk, devices);
+            return found.kind === "found" && found.device.blockDevices.includes(otherMember.disk);
+          });
+    return {
+      listed,
+      own,
+      link: null,
+      other: { vdevGuid: otherGuid, member: otherMember, diskId: otherDisk?.id ?? null },
+      mirroredWith: otherDisk?.label ?? null,
+    };
+  }
+
+  /**
+   * Saves the Disk with every Pool, each with its member on the disk and a Mirror's other side, and links each stored
+   * Mirror's side it holds, after checking again that neither is known.
+   */
+  #save(addition: DiskAddition, found: FoundDisk): string {
     const { db, clock } = this.#deps;
+    const { device } = found;
     if (listDisks(db).some((disk) => isAddedDisk(disk, device))) throw new Refused("already-added", "This disk is already added.");
-    this.#checkPoolsNew(pools);
+    const plans = this.#plan(found);
     const diskId = randomUUID();
+    const now = clock().toISOString();
+    const pools: NewDiskWithPools["pools"][number][] = [];
+    const links: PoolMemberLink[] = [];
+    for (const plan of plans) {
+      const { listed, own, link, other } = plan;
+      if (link !== null) {
+        links.push({ ...link, device: deviceFacts(own) });
+        continue;
+      }
+      const incomplete = other !== null && other.diskId === null;
+      pools.push({
+        pool: { id: randomUUID(), name: listed.name, guid: listed.guid, layout: other === null ? "single" : "mirror" },
+        members: [
+          { diskId, vdevGuid: own?.vdevGuid ?? null, ...deviceFacts(own) },
+          ...(other === null ? [] : [{ diskId: other.diskId, vdevGuid: other.vdevGuid, ...deviceFacts(other.member) }]),
+        ],
+        ...(incomplete ? { problem: { code: "pool-incomplete", message: incompleteMessage(listed.name), at: now } } : {}),
+      });
+    }
     addDisk(
       db,
       {
@@ -212,23 +313,10 @@ export class Additions {
           usbModel: device.model,
           sizeBytes: device.sizeBytes,
         },
-        pools: pools.map((pool) => {
-          const member = memberOnDevice(pool.members, device);
-          return {
-            pool: { id: randomUUID(), name: pool.name, guid: pool.guid, layout: "single" },
-            members: [
-              {
-                diskId,
-                vdevGuid: member?.vdevGuid ?? null,
-                partitionUuid: member?.partitionUuid ?? null,
-                partitionNumber: member?.partitionNumber ?? null,
-                wholeDisk: member?.wholeDisk ?? null,
-              },
-            ],
-          };
-        }),
+        pools,
+        links,
       },
-      clock().toISOString(),
+      now,
     );
     return diskId;
   }
@@ -266,17 +354,30 @@ export class Additions {
   }
 }
 
-/** A pool as the user sees it before confirming: its name, layout, and the Whole disk or Partition it uses here. */
-function foundPool(pool: ListedPool, device: UsbDevice): FoundPool {
-  const member = memberOnDevice(pool.members, device);
+/** A member's device facts; unknown (null) when its label couldn't be read. */
+function deviceFacts(member: HostPoolMember | undefined): {
+  partitionUuid: string | null;
+  partitionNumber: number | null;
+  wholeDisk: boolean | null;
+} {
   return {
-    name: pool.name,
-    guid: pool.guid,
-    // `#check` refused every other layout.
-    layout: "single",
-    wholeDisk: member?.wholeDisk ?? null,
     partitionUuid: member?.partitionUuid ?? null,
     partitionNumber: member?.partitionNumber ?? null,
+    wholeDisk: member?.wholeDisk ?? null,
+  };
+}
+
+/** A pool as the user sees it before confirming: its name, layout, the Whole disk or Partition it uses here, and a Mirror's other disk. */
+function foundPool({ listed, own, link, other, mirroredWith }: PoolPlan): FoundPool {
+  return {
+    name: listed.name,
+    guid: listed.guid,
+    layout: link !== null || other !== null ? "mirror" : "single",
+    wholeDisk: own?.wholeDisk ?? null,
+    partitionUuid: own?.partitionUuid ?? null,
+    partitionNumber: own?.partitionNumber ?? null,
+    mirroredWith,
+    otherDiskNotAdded: other !== null && other.diskId === null,
   };
 }
 

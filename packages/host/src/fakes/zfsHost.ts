@@ -13,9 +13,11 @@ import {
   type FakeSnapshotSeed,
 } from "./zfsState.ts";
 
-function defaultLayout(members: readonly PoolMember[]): PoolLayout {
-  if (members.length <= 1) return "single";
-  return members.length === 2 && members[0]?.disk !== members[1]?.disk ? "mirror" : "other";
+function defaultLayout(members: readonly PoolMember[], absentMembers: readonly string[]): PoolLayout {
+  const sides = members.length + absentMembers.length;
+  if (sides <= 1) return "single";
+  if (sides !== 2) return "other";
+  return absentMembers.length > 0 || members[0]?.disk !== members[1]?.disk ? "mirror" : "other";
 }
 
 /**
@@ -52,6 +54,7 @@ export class FakeZfsHost {
     heldElsewhere = false,
     devices,
     members,
+    absentMembers = [],
     layout,
     datasets = [],
   }: FakePoolSeed): string {
@@ -71,8 +74,9 @@ export class FakeZfsHost {
       imported,
       heldElsewhere,
       devices: poolDevices,
-      layout: layout ?? defaultLayout(poolMembers),
+      layout: layout ?? defaultLayout(poolMembers, absentMembers),
       members: poolMembers,
+      absentMembers: [...absentMembers],
       datasets: new Map(),
       scan: null,
     };
@@ -117,6 +121,16 @@ export class FakeZfsHost {
     pool.scan = finish
       ? { ...scan, state: "finished", progress: 1, finishedAt: this.state.now() }
       : { ...scan, progress: Math.min(1, Math.max(0, progress ?? scan.progress)) };
+  }
+
+  /**
+   * Sets which sides of a seeded pool are present, such as a mirror's other disk coming back: `absentMembers` are
+   * the vdev GUIDs of the sides with no disk present.
+   */
+  setPoolMembers(poolName: string, members: readonly PoolMember[], absentMembers: readonly string[] = []): void {
+    const pool = this.requirePool(poolName);
+    pool.members = [...members];
+    pool.absentMembers = [...absentMembers];
   }
 
   private requirePool(poolName: string): FakePool {

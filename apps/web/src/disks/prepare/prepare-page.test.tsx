@@ -484,8 +484,26 @@ describe("Prepare a disk", () => {
         addition: makeAddition({ busId: "2-1", label: "Backup D", status: "added", step: null, diskId: "d9", pools: [] }),
       };
       done.addition.pools = [
-        { name: "media", guid: "100", layout: "single", wholeDisk: false, partitionUuid: "b1", partitionNumber: 1 },
-        { name: "vm-store", guid: "200", layout: "single", wholeDisk: false, partitionUuid: "b2", partitionNumber: 2 },
+        {
+          name: "media",
+          guid: "100",
+          layout: "single",
+          wholeDisk: false,
+          partitionUuid: "b1",
+          partitionNumber: 1,
+          mirroredWith: null,
+          otherDiskNotAdded: false,
+        },
+        {
+          name: "vm-store",
+          guid: "200",
+          layout: "single",
+          wholeDisk: false,
+          partitionUuid: "b2",
+          partitionNumber: 2,
+          mirroredWith: null,
+          otherDiskNotAdded: false,
+        },
       ];
       act(() => MockEventSource.at("/api/disks/events").emit("disk.preparation", { type: "disk.preparation", preparation: done }));
       expect(await screen.findByText("Backup D is added with 2 pools.")).toBeTruthy();

@@ -36,8 +36,10 @@ export interface ImportablePool {
   /** Kernel names of the disks holding the pool's leaf vdevs, such as `sdb`. Empty for file-backed vdevs. */
   readonly devices: readonly string[];
   readonly layout: PoolLayout;
-  /** The leaf devices present, each with its vdev GUID; a missing side of a mirror is not listed. */
+  /** The leaf devices present, each with its vdev GUID; a missing side of a mirror is in `absentMembers`. */
   readonly members: readonly PoolMember[];
+  /** The vdev GUIDs of the leaves in the label's top-level mirror that have no device present, decimal text. */
+  readonly absentMembers: readonly string[];
 }
 
 export interface ImportedPool {
@@ -50,8 +52,10 @@ export interface ImportedPool {
   /** Kernel names of the disks holding the pool's leaf vdevs, such as `sdb`. Empty for file-backed vdevs. */
   readonly devices: readonly string[];
   readonly layout: PoolLayout;
-  /** The leaf devices present, each with its vdev GUID; a missing side of a mirror is not listed. */
+  /** The leaf devices present, each with its vdev GUID; a missing side of a mirror is in `absentMembers`. */
   readonly members: readonly PoolMember[];
+  /** The vdev GUIDs of the leaves in the label's top-level mirror that have no device present, decimal text. */
+  readonly absentMembers: readonly string[];
 }
 
 /** A pool's or a member's state, in ZFS's words (platform 0015): the states the UI needs to tell apart. */

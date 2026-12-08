@@ -206,6 +206,43 @@ describe("ZfsFileSystem layout and members", () => {
     ]);
   });
 
+  it("lists a mirror's missing side by the vdev GUID the present side's label names, imported or not", async () => {
+    const runner = hostWith(
+      { sdb1: readFixture("zdb/label-mirror-one-side-missing.txt") },
+      {
+        import: importBlock("vault", "9876543210987654321", [
+          "\t  mirror-0  DEGRADED",
+          "\t    sdb1  ONLINE",
+          "\t    222333444555666777  UNAVAIL  cannot open",
+        ]),
+        list: "vault\t9876543210987654321\t100\t10\t90\tDEGRADED\n",
+        status: statusTree([
+          "\t  mirror-0  DEGRADED  0 0 0",
+          `\t    ${path.join(blockDevices.devRoot, "sdb1")}  ONLINE  0 0 0`,
+          "\t    222333444555666777  UNAVAIL  0 0 0  was /dev/sdc1",
+        ]),
+      },
+    );
+    const fileSystem = new ZfsFileSystem({ runner, blockDevices });
+    const [importable] = await fileSystem.listImportablePools();
+    expect(importable).toMatchObject({
+      layout: "mirror",
+      members: [{ vdevGuid: "111222333444555666", disk: "sdb", partitionUuid: UUID_B, partitionNumber: 1, wholeDisk: false }],
+      absentMembers: ["222333444555666777"],
+    });
+    const [imported] = await fileSystem.listImportedPools();
+    expect(imported).toMatchObject({ layout: "mirror", members: importable?.members, absentMembers: ["222333444555666777"] });
+  });
+
+  it("lists no absent member of a mirror with both sides present", async () => {
+    const runner = hostWith(
+      { sdb1: otherSideLabel, sdd1: mirrorLabel },
+      { import: importBlock("vault", "9876543210987654321", ["\t  mirror-0  ONLINE", "\t    sdb1  ONLINE", "\t    sdd1  ONLINE"]) },
+    );
+    const [pool] = await new ZfsFileSystem({ runner, blockDevices }).listImportablePools();
+    expect(pool).toMatchObject({ layout: "mirror", absentMembers: [] });
+  });
+
   it("reads a Whole disk's label from the partition ZFS made when zpool names the disk", async () => {
     const runner = hostWith(
       { sdc1: readFixture("zdb/label-single-whole-disk.txt") },
@@ -225,7 +262,16 @@ describe("ZfsFileSystem layout and members", () => {
       { import: importBlock("elsewhere", "1", ["\t  sdb1  ONLINE"]) },
     );
     expect(await new ZfsFileSystem({ runner, blockDevices }).listImportablePools()).toEqual([
-      { name: "elsewhere", guid: "1", state: "ONLINE", heldElsewhere: false, devices: ["sdb"], layout: "other", members: [] },
+      {
+        name: "elsewhere",
+        guid: "1",
+        state: "ONLINE",
+        heldElsewhere: false,
+        devices: ["sdb"],
+        layout: "other",
+        members: [],
+        absentMembers: [],
+      },
     ]);
   });
 

@@ -24,7 +24,7 @@ import {
   WakeToList,
 } from "../datasets/index.ts";
 import { formatSize } from "../disks/index.ts";
-import { usePool } from "../pools/index.ts";
+import { isPoolImported, usePool } from "../pools/index.ts";
 import { useDatasets } from "../snapshots/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
 import { DestroyZvolDialog } from "./destroy-zvol-dialog.tsx";
@@ -85,7 +85,7 @@ function columnsFor(menuOf: (zvol: DatasetSummary) => MenuItem[]): DataTableColu
 /** `/pools/:poolId/zvols`: the Pool's Zvols, and New zvol, Properties, Resize, Rename and Destroy. */
 export function ZvolsPage() {
   const { pool, actions } = usePool();
-  const imported = pool.state === "imported";
+  const imported = isPoolImported(pool.state);
   const query = useDatasets(pool.id, imported);
   const toast = useToast();
   const [open, setOpen] = useState<Open | null>(null);

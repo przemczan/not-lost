@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, rmdir, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, rmdir, truncate, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { FileSystemHarness } from "../../src/contract/fileSystem.contract.ts";
 import type { ZfsHarness } from "../../src/contract/zfs.contract.ts";
 import { runChecked, createCommandRunner } from "../../src/real/runner.ts";
+import { parseZdbLabel } from "../../src/real/parse/zdbLabel.ts";
 import { RealZfsPort } from "../../src/real/zfs.ts";
 import { ZfsFileSystem } from "../../src/real/zfsFileSystem.ts";
 
@@ -58,6 +59,19 @@ async function filePools() {
       const guid = await poolGuid(name);
       await zpool("export", name);
       return { name, guid };
+    },
+    /** A mirror on two sparse files, exported, then the second file removed: its side's vdev GUID read from its label first. */
+    createExportedMirrorPoolMissingSide: async () => {
+      const name = newPoolName();
+      const files = [await sparseFile(`${name}-a`), await sparseFile(`${name}-b`)];
+      await zpool("create", "-O", `mountpoint=${path.join(directory, name)}`, name, "mirror", ...files);
+      created.push(name);
+      const guid = await poolGuid(name);
+      await zpool("export", name);
+      const label = parseZdbLabel((await runChecked(runner, ["zdb", "-l", files[1] ?? ""], { timeoutMs: 60_000 })).stdout);
+      if (label === null) throw new Error(`No label on ${files[1]}.`);
+      await unlink(files[1] ?? "");
+      return { name, guid, absentVdevGuid: label.vdevGuid };
     },
     createExportedPool: async () => {
       const name = newPoolName();
@@ -127,6 +141,7 @@ export async function realFileSystemHarness(): Promise<FileSystemHarness> {
     listsMembers: false,
     createExportedPool: pools.createExportedPool,
     createExportedMirrorPool: pools.createExportedMirrorPool,
+    createExportedMirrorPoolMissingSide: pools.createExportedMirrorPoolMissingSide,
     createSnapshot: pools.createSnapshot,
     createClone: pools.createClone,
     ...(canMakeLoopDevices ? { blankDevice: pools.blankDevice } : {}),

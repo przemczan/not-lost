@@ -380,6 +380,38 @@ describe("Overview", () => {
     expect(card.queryByText("Nothing is running.")).toBeNull();
   });
 
+  it("warns once about a degraded or incomplete Mirror, links to its Pool, and isn't all quiet", async () => {
+    const at = "2026-12-07T09:00:00.000Z";
+    const degraded = makePool({
+      id: "p2",
+      name: "media",
+      layout: "mirror",
+      state: "degraded",
+      problem: { code: "pool-degraded", message: "Mirrored on Backup A and Backup B, but Backup B is missing.", at },
+    });
+    const incomplete = makePool({
+      id: "p3",
+      name: "vault",
+      layout: "mirror",
+      problem: { code: "pool-incomplete", message: "Pool vault is mirrored, but its other disk isn't added yet.", at },
+    });
+    api({
+      disks: [
+        makeDisk({ state: { power: "awake", poolImported: true }, pools: [degraded, incomplete] }),
+        makeDisk({ id: "d2", label: "Backup B", pools: [degraded] }),
+      ],
+    });
+    renderApp("/");
+
+    const notices = within(await screen.findByRole("region", { name: "Pool notices" }));
+    expect(notices.getAllByText("Pool media is degraded")).toHaveLength(1);
+    expect(notices.getByText("Mirrored on Backup A and Backup B, but Backup B is missing.")).toBeTruthy();
+    expect(notices.getByRole("link", { name: "Open media" }).getAttribute("href")).toBe("/pools/p2");
+    expect(notices.getByText("Pool vault is missing its other disk")).toBeTruthy();
+    expect(notices.getByRole("link", { name: "Open vault" }).getAttribute("href")).toBe("/pools/p3");
+    expect(screen.queryByText("All quiet")).toBeNull();
+  });
+
   it("asks for the notices again when a run ends", async () => {
     const { calls, state } = api({ active: [makeRun()] });
     renderApp("/");

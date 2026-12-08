@@ -64,9 +64,10 @@ export class PoolStatusReads {
     const stored = listPoolMembers(db, poolId);
     const members = last.status.members.map((member): PoolStatusMember => {
       // A member is matched by its vdev GUID (devices 0006), never by the kernel name, which moves between boots.
-      const diskId = stored.find((candidate) => candidate.vdevGuid === member.vdevGuid)?.diskId ?? null;
+      const own = stored.find((candidate) => candidate.vdevGuid === member.vdevGuid);
+      const diskId = own?.diskId ?? null;
       const diskLabel = diskId === null ? null : (getDisk(db, diskId)?.label ?? null);
-      return { ...member, diskId, diskLabel };
+      return { ...member, diskId, diskLabel, missingSince: own?.missingSince ?? null };
     });
     const { state, scan, dataErrors, message } = last.status;
     return { state, members, scan: scan === null ? null : { ...scan }, dataErrors, message, readAt: last.readAt.toISOString() };

@@ -64,7 +64,8 @@ function spaceOf(pool: PoolRow): PoolSummary["space"] {
 
 /** A Pool as the API shows it (devices 0006): the live import state is never stored, only read from the snapshot. */
 export function derivePool({ pool, members, snapshot, leases, scan }: PoolInputs): PoolSummary {
-  const imported = isPoolImported(pool, snapshot);
+  const listing = importedPool(snapshot, pool.guid);
+  const imported = listing !== undefined;
   return {
     id: pool.id,
     name: pool.name,
@@ -76,8 +77,10 @@ export function derivePool({ pool, members, snapshot, leases, scan }: PoolInputs
       partitionUuid: member.partitionUuid,
       partitionNumber: member.partitionNumber,
       wholeDisk: member.wholeDisk,
+      vdevGuid: member.vdevGuid,
+      missingSince: member.missingSince,
     })),
-    state: imported ? "imported" : "not-imported",
+    state: listing === undefined ? "not-imported" : listing.health.toUpperCase() === "DEGRADED" ? "degraded" : "imported",
     problem: storedProblem(pool),
     space: spaceOf(pool),
     leases: leases.list(pool.id),
@@ -102,7 +105,7 @@ function power(inputs: DiskStateInputs, found: FindResult, poolImported: boolean
 export function deriveDiskState(inputs: DiskStateInputs, at: Date): DiskState {
   const { disk, pools, snapshot, helperAvailable, progress, health } = inputs;
   const found = findInSnapshot(disk, snapshot);
-  const anyImported = pools.some((pool) => pool.state === "imported");
+  const anyImported = pools.some((pool) => pool.state !== "not-imported");
   const powerState = power(inputs, found, anyImported);
   const poolImported = powerState !== "not-found" && snapshot !== null && anyImported;
   const now = at.toISOString();
@@ -110,8 +113,10 @@ export function deriveDiskState(inputs: DiskStateInputs, at: Date): DiskState {
     found.kind === "ambiguous" && !poolImported
       ? found.candidates.map((device) => ({ busId: device.busId, model: device.model, sizeBytes: device.sizeBytes, serial: device.serial }))
       : [];
-  // The Disk's own problem, else its Pools'.
-  let problem = storedProblem(disk) ?? pools.find((pool) => pool.problem !== null)?.problem ?? null;
+  // The Disk's own problem, else its Pools'. A degraded Mirror says so on both its Disks first, the missing one
+  // included: only one copy of its data is left (devices 0007).
+  const degraded = pools.find((pool) => pool.problem?.code === "pool-degraded")?.problem ?? null;
+  let problem = degraded ?? storedProblem(disk) ?? pools.find((pool) => pool.problem !== null)?.problem ?? null;
   if (candidates.length > 0 && progress === null) {
     problem = derivedProblem("which-disk", "Several USB disks fit this disk. Pick the one that is it.", now);
   }

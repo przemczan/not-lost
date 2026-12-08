@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { layoutFromLabel, parseZdbLabel, type ZfsLabel } from "../../src/real/parse/zdbLabel.ts";
+import { absentMirrorChildren, layoutFromLabel, parseZdbLabel, type ZfsLabel } from "../../src/real/parse/zdbLabel.ts";
 import { readFixture } from "../support/fixture.ts";
 
 function label(name: string): ZfsLabel {
@@ -116,5 +116,34 @@ describe("layoutFromLabel", () => {
     };
     expect(layoutFromLabel(threeWay, plain)).toBe("other");
     expect(layoutFromLabel(replacing, plain)).toBe("other");
+  });
+});
+
+describe("absentMirrorChildren", () => {
+  it("lists the side of a mirror no label was read of, which the present side's label still names", () => {
+    const parsed = label("label-mirror-one-side-missing.txt");
+    expect(parsed.vdevGuid).toBe("111222333444555666");
+    expect(parsed.topLevel.children.map((child) => child.guid)).toEqual(["111222333444555666", "222333444555666777"]);
+    expect(absentMirrorChildren(parsed, new Set([parsed.vdevGuid]))).toEqual(["222333444555666777"]);
+  });
+
+  it("lists none when both sides are present, nor for a top-level vdev that is not a mirror", () => {
+    expect(absentMirrorChildren(label("label-mirror-partitions.txt"), new Set(["111222333444555666", "222333444555666777"]))).toEqual([]);
+    expect(absentMirrorChildren(label("label-single-whole-disk.txt"), new Set())).toEqual([]);
+    expect(absentMirrorChildren(label("label-raidz.txt"), new Set())).toEqual([]);
+  });
+
+  it("takes a child that is not a leaf as present when a leaf below it is", () => {
+    const mirror = label("label-mirror-partitions.txt");
+    const leaf = { type: "disk", guid: "9", path: null, wholeDisk: false, isLog: false, children: [] };
+    const replacing = {
+      ...mirror,
+      topLevel: {
+        ...mirror.topLevel,
+        children: [mirror.topLevel.children[0] ?? leaf, { ...leaf, guid: "8", type: "replacing", children: [leaf] }],
+      },
+    };
+    expect(absentMirrorChildren(replacing, new Set(["111222333444555666", "9"]))).toEqual([]);
+    expect(absentMirrorChildren(replacing, new Set(["111222333444555666"]))).toEqual(["8"]);
   });
 });

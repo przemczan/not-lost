@@ -51,6 +51,10 @@ export const diskProblemCodes = [
   "failed",
   "may-be-spinning",
   "unsupported-layout",
+  "pool-degraded",
+  "pool-incomplete",
+  "stale-mirror-disk",
+  "unknown-member",
 ] as const;
 
 export const diskProblemCodeSchema = z.enum(diskProblemCodes);
@@ -59,8 +63,9 @@ export type DiskProblemCode = z.infer<typeof diskProblemCodeSchema>;
 
 /**
  * A Disk's or a Pool's problem (devices 0006). A Disk keeps those about power and identity; a Pool those about the
- * pool (`pool-in-use-elsewhere`, `export-failed`, `locked`, `unsupported-layout`); `failed` sits on whichever the
- * failed operation acted on.
+ * pool (`pool-in-use-elsewhere`, `export-failed`, `locked`, `unsupported-layout`, and those of a Mirror (devices 0007):
+ * `pool-degraded`, `pool-incomplete`, `stale-mirror-disk`, `unknown-member`); `failed` sits on whichever the failed
+ * operation acted on.
  */
 export const diskProblemSchema = z.strictObject({
   code: diskProblemCodeSchema,
@@ -173,12 +178,19 @@ export const poolMemberSchema = z.strictObject({
   partitionNumber: z.number().int().positive().nullable(),
   /** Null until the first wake reads it. */
   wholeDisk: z.boolean().nullable(),
+  /** The ZFS vdev GUID of the member; null until the first wake reads it. */
+  vdevGuid: z.string().nullable(),
+  /** ISO UTC; set when the Pool was imported without this member, until a resilver brings it back in step (devices 0007). */
+  missingSince: z.iso.datetime().nullable(),
 });
 
 export type PoolMember = z.infer<typeof poolMemberSchema>;
 
-/** Whether the Pool is imported now; the live state is never stored (devices 0007). */
-export const poolStateSchema = z.enum(["not-imported", "imported"]);
+/**
+ * Whether the Pool is imported now, and `degraded` when imported with a Mirror member missing, from the imported
+ * listing's health; the live state is never stored (devices 0007).
+ */
+export const poolStateSchema = z.enum(["not-imported", "imported", "degraded"]);
 
 export type PoolState = z.infer<typeof poolStateSchema>;
 
@@ -238,6 +250,8 @@ export const poolStatusMemberSchema = z.strictObject({
   readErrors: z.number().int().nonnegative(),
   writeErrors: z.number().int().nonnegative(),
   checksumErrors: z.number().int().nonnegative(),
+  /** ISO UTC; the stored member's `missingSince`, null when none matches or it isn't missing. */
+  missingSince: z.iso.datetime().nullable(),
 });
 
 export type PoolStatusMember = z.infer<typeof poolStatusMemberSchema>;
@@ -405,6 +419,10 @@ export const foundPoolSchema = z.strictObject({
   wholeDisk: z.boolean().nullable(),
   partitionUuid: z.string().nullable(),
   partitionNumber: z.number().int().positive().nullable(),
+  /** A Mirror's: the label of the added Disk its other side is on; null for a Single Pool or when it is on no added Disk. */
+  mirroredWith: z.string().nullable(),
+  /** A Mirror whose other side is on no added Disk: it is added as incomplete ("Its other disk isn't added yet"). */
+  otherDiskNotAdded: z.boolean(),
 });
 
 export type FoundPool = z.infer<typeof foundPoolSchema>;

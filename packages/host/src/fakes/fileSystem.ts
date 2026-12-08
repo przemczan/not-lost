@@ -63,7 +63,7 @@ export class FakeFileSystem implements FileSystemPort {
     this.failures.check("listImportablePools");
     return [...this.state.pools.values()]
       .filter((pool) => !pool.imported)
-      .map(({ name, guid, heldElsewhere, devices, layout, members }) => ({
+      .map(({ name, guid, heldElsewhere, devices, layout, members, absentMembers }) => ({
         name,
         guid,
         state: "ONLINE",
@@ -71,6 +71,7 @@ export class FakeFileSystem implements FileSystemPort {
         devices,
         layout,
         members: [...members],
+        absentMembers: [...absentMembers],
       }));
   }
   async listImportedPools(): Promise<ImportedPool[]> {
@@ -122,6 +123,7 @@ export class FakeFileSystem implements FileSystemPort {
       devices: [disk],
       layout: "single",
       members: [{ vdevGuid: this.state.nextGuid(), disk, partitionUuid, partitionNumber, wholeDisk: partitionNumber === null }],
+      absentMembers: [],
       datasets,
       scan: null,
     };
@@ -152,20 +154,20 @@ export class FakeFileSystem implements FileSystemPort {
     for (const clone of this.state.clones.keys()) if (poolOf(clone) === name) this.state.clones.delete(clone);
   }
 
-  /** Online, one member per seeded member with its vdev GUID and disk, and the pool's scan. */
+  /**
+   * One member per seeded member with its vdev GUID and disk, online, and the pool's scan; a mirror's absent side is
+   * unavailable with no device, and the pool degraded.
+   */
   async poolStatus(name: string): Promise<PoolStatus> {
     this.failures.check("poolStatus");
     const pool = this.state.requireImportedPool(name);
+    const errors = { readErrors: 0, writeErrors: 0, checksumErrors: 0 };
     return {
-      state: "online",
-      members: pool.members.map(({ vdevGuid, disk }) => ({
-        vdevGuid,
-        device: disk,
-        state: "online",
-        readErrors: 0,
-        writeErrors: 0,
-        checksumErrors: 0,
-      })),
+      state: pool.absentMembers.length > 0 ? "degraded" : "online",
+      members: [
+        ...pool.members.map(({ vdevGuid, disk }) => ({ vdevGuid, device: disk, state: "online" as const, ...errors })),
+        ...pool.absentMembers.map((vdevGuid) => ({ vdevGuid, device: null, state: "unavailable" as const, ...errors })),
+      ],
       scan: pool.scan === null ? null : { ...pool.scan },
       dataErrors: 0,
       message: null,
@@ -439,16 +441,18 @@ export class FakeFileSystem implements FileSystemPort {
   }
 }
 
-function importedPoolOf({ name, guid, devices, layout, members }: FakePool): ImportedPool {
+function importedPoolOf({ name, guid, devices, layout, members, absentMembers }: FakePool): ImportedPool {
   return {
     name,
     guid,
     devices,
     layout,
     members: [...members],
+    absentMembers: [...absentMembers],
     sizeBytes: FAKE_POOL_SIZE_BYTES,
     allocatedBytes: FAKE_POOL_ALLOCATED_BYTES,
     freeBytes: FAKE_POOL_FREE_BYTES,
-    health: "ONLINE",
+    // A mirror with a side gone is degraded, as `zpool list` shows it.
+    health: absentMembers.length > 0 ? "DEGRADED" : "ONLINE",
   };
 }

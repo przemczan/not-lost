@@ -26,23 +26,39 @@ function DiskRowMenu({ disk }: { readonly disk: DiskSummary }) {
   );
 }
 
-/** One line per Pool on the Disk, in Partition order: its name, where it is on the Disk, and its problem. */
+type DiskPool = DiskSummary["pools"][number];
+
+/** A Mirror's other side, seen from one of its Disks: "Mirror with Backup B"; null for a Single Pool. */
+function mirrorLine(pool: DiskPool, member: DiskPool["members"][number] | undefined): string | null {
+  if (pool.layout !== "mirror") return null;
+  const other = pool.members.find((item) => item !== member);
+  if (other === undefined || other.diskId === null) return "Mirror, other disk not added";
+  return `Mirror with ${other.diskLabel ?? other.diskId}`;
+}
+
+/** One line per Pool on the Disk, in Partition order: its name, where it is on the Disk, its Mirror and its problem. */
 function DiskPools({ disk }: { readonly disk: DiskSummary }) {
   if (disk.pools.length === 0) return MISSING_VALUE;
   const lines = disk.pools.map((pool) => {
     const member = pool.members.find((item) => item.diskId === disk.id);
-    return { pool, place: member === undefined ? null : partitionLabel(member), number: member?.partitionNumber ?? 0 };
+    return {
+      pool,
+      place: member === undefined ? null : partitionLabel(member),
+      mirror: mirrorLine(pool, member),
+      number: member?.partitionNumber ?? 0,
+    };
   });
   return (
     <span className="flex flex-col gap-1">
       {lines
         .toSorted((a, b) => a.number - b.number)
-        .map(({ pool, place }) => (
+        .map(({ pool, place, mirror }) => (
           <span key={pool.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <Link to={poolPath(pool.id)} className="type-mono text-fg-1 hover:underline">
               {pool.name}
             </Link>
             {place !== null && <span className="type-caption text-fg-3">{place}</span>}
+            {mirror !== null && <span className="type-caption text-fg-3">{mirror}</span>}
             {pool.problem !== null && <PoolStateBadge pool={pool} />}
           </span>
         ))}

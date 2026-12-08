@@ -15,7 +15,7 @@ import {
 } from "@notlost/design-system";
 import { useState } from "react";
 import { formatSize } from "../disks/index.ts";
-import { usePool } from "../pools/index.ts";
+import { isPoolImported, usePool } from "../pools/index.ts";
 import { useDatasets } from "../snapshots/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
 import { depthOf, lastPart, parentOf } from "./dataset-labels.ts";
@@ -113,7 +113,7 @@ function columnsFor(menuOf: (dataset: DatasetSummary) => MenuItem[]): DataTableC
 /** `/pools/:poolId/datasets`: the Pool's Datasets as a tree, and Properties, New dataset, Rename and Destroy. */
 export function DatasetsPage() {
   const { pool, actions } = usePool();
-  const imported = pool.state === "imported";
+  const imported = isPoolImported(pool.state);
   const query = useDatasets(pool.id, imported);
   const toast = useToast();
   const [open, setOpen] = useState<Open | null>(null);

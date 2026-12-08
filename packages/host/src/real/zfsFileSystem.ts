@@ -35,7 +35,7 @@ import {
   resolveParentDisks,
   type BlockDeviceLocations,
 } from "./blockDevices.ts";
-import { layoutFromLabel, parseZdbLabel, type ZfsLabel } from "./parse/zdbLabel.ts";
+import { absentMirrorChildren, layoutFromLabel, parseZdbLabel, type ZfsLabel } from "./parse/zdbLabel.ts";
 import {
   DATASET_COLUMNS,
   DATASET_TYPES,
@@ -54,8 +54,8 @@ import type { CommandRunner } from "./runner.ts";
 import { ZDB_LABEL_TIMEOUT_MS, ZFS_POOL_TIMEOUT_MS, ZFS_QUICK_TIMEOUT_MS } from "./timeouts.ts";
 import { executeZfs, type ZfsHostOptions } from "./zfsCommand.ts";
 
-/** A pool's disks, layout and members, as both listings answer them. */
-type PoolTree = Pick<ImportedPool, "devices" | "layout" | "members">;
+/** A pool's disks, layout, members and absent members, as both listings answer them. */
+type PoolTree = Pick<ImportedPool, "devices" | "layout" | "members" | "absentMembers">;
 
 /** `FileSystemPort` on OpenZFS: the `zpool` commands, and `zfs` for datasets and mounting. */
 export class ZfsFileSystem implements FileSystemPort {
@@ -124,11 +124,14 @@ export class ZfsFileSystem implements FileSystemPort {
   }
 
   /**
-   * A pool's disks, and its layout and members from the ZFS label of each leaf (platform 0015, devices 0006);
-   * `complete` when every leaf gave a label of the pool.
+   * A pool's disks, and its layout and members from the ZFS label of each leaf (platform 0015, devices 0006), and the
+   * sides of its top-level mirror no leaf was read of, from the same label (devices 0007); `complete` when every leaf
+   * gave a label of the pool.
    */
   private async readTree(guid: string, { vdevs, hasAuxiliaryVdevs }: ParsedPoolTree): Promise<{ tree: PoolTree; complete: boolean }> {
     const members: PoolMember[] = [];
+    // Every leaf a label was read of, file-backed ones too, which make no member.
+    const present = new Set<string>();
     let layoutLabel: ZfsLabel | null = null;
     let complete = true;
     for (const vdev of vdevs) {
@@ -137,13 +140,15 @@ export class ZfsFileSystem implements FileSystemPort {
         complete = false;
         continue;
       }
+      present.add(leaf.label.vdevGuid);
       if (layoutLabel === null && !leaf.label.topLevel.isLog) layoutLabel = leaf.label;
       if (leaf.member !== null) members.push(leaf.member);
     }
     let layout: PoolLayout = layoutLabel === null ? "other" : layoutFromLabel(layoutLabel, { hasAuxiliaryVdevs });
     // Devices 0006: the two sides of a Mirror are on two different disks.
     if (layout === "mirror" && members.length === 2 && members[0]?.disk === members[1]?.disk) layout = "other";
-    return { tree: { devices: await resolveParentDisks(vdevs, this.blockDevices), layout, members }, complete };
+    const absentMembers = layoutLabel === null ? [] : absentMirrorChildren(layoutLabel, present);
+    return { tree: { devices: await resolveParentDisks(vdevs, this.blockDevices), layout, members, absentMembers }, complete };
   }
 
   /**

@@ -1,4 +1,4 @@
-import type { DiskProblemCode, PoolHealthState, PoolLayout, PoolScan, PoolScanKind, PoolSummary } from "@notlost/contracts";
+import type { DiskProblemCode, PoolHealthState, PoolLayout, PoolScan, PoolScanKind, PoolState, PoolSummary } from "@notlost/contracts";
 import { formatSize, problemLabels, type BadgeTone } from "../disks/index.ts";
 import { formatDuration } from "../sync/index.ts";
 import { formatTime } from "../ui/index.ts";
@@ -40,24 +40,37 @@ const poolProblemLabels: Partial<Record<DiskProblemCode, string>> = {
 
 const poolProblemTones: Partial<Record<DiskProblemCode, BadgeTone>> = {
   "export-failed": "warning",
+  "pool-degraded": "warning",
+  "pool-incomplete": "warning",
   locked: "info",
 };
 
 export const scanTitles: Record<PoolScanKind, string> = { scrub: "Scrubbing", resilver: "Resilvering" };
+
+/** Whether the Pool is imported now: a `degraded` Pool is imported with a Mirror member missing. */
+export function isPoolImported(state: PoolState): boolean {
+  return state !== "not-imported";
+}
 
 export interface PoolBadgeContent {
   label: string;
   tone: BadgeTone;
 }
 
-/** The Pool's state badge: its problem, else Resilvering, Imported or Not imported. */
+const poolStateBadges: Record<PoolState, PoolBadgeContent> = {
+  imported: { label: "Imported", tone: "success" },
+  degraded: { label: "Degraded", tone: "warning" },
+  "not-imported": { label: "Not imported", tone: "neutral" },
+};
+
+/** The Pool's state badge: its problem, else Resilvering, Degraded, Imported or Not imported. */
 export function poolStateBadge(pool: Pick<PoolSummary, "problem" | "scan" | "state">): PoolBadgeContent {
   if (pool.problem !== null) {
     const code = pool.problem.code;
     return { label: poolProblemLabels[code] ?? problemLabels[code], tone: poolProblemTones[code] ?? "danger" };
   }
   if (pool.scan?.kind === "resilver") return { label: "Resilvering", tone: "info" };
-  return pool.state === "imported" ? { label: "Imported", tone: "success" } : { label: "Not imported", tone: "neutral" };
+  return poolStateBadges[pool.state];
 }
 
 export interface PoolPlace {

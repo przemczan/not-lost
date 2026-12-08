@@ -1,4 +1,4 @@
-import { setDiskProblem, setPoolProblem } from "@notlost/core";
+import { eq, poolMembers, setDiskProblem, setPoolProblem } from "@notlost/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DiskHarness } from "./test-kit.ts";
 import { runningScan } from "./testing.ts";
@@ -66,20 +66,41 @@ describe("the first wake of a Pool", () => {
 
     await expect(waking).resolves.toMatchObject({ poolId: disk.poolId, poolName: disk.poolName });
     expect(h.disks.getPool(disk.poolId)?.members).toEqual([
-      { diskId: disk.id, diskLabel: `Disk ${disk.id}`, partitionUuid: "a1b2-c3", partitionNumber: 2, wholeDisk: false },
+      {
+        diskId: disk.id,
+        diskLabel: `Disk ${disk.id}`,
+        vdevGuid: "7001",
+        partitionUuid: "a1b2-c3",
+        partitionNumber: 2,
+        wholeDisk: false,
+        missingSince: null,
+      },
     ]);
   });
 
-  it("keeps the facts a member already has", async () => {
+  it("stops a Pool whose listed member isn't the stored one with unknown-member, keeping its facts", async () => {
     const disk = h.add({
       storedVdevGuid: "5005",
       hostMembers: [{ vdevGuid: "7001", disk: "sda", partitionUuid: null, partitionNumber: null, wholeDisk: true }],
     });
     await h.disks.ready;
 
-    await h.disks.ensurePoolAwake(disk.poolId);
+    await expect(h.disks.ensurePoolAwake(disk.poolId)).rejects.toMatchObject({ code: "unknown-member" });
 
+    expect(h.client.callsTo("pool.import")).toEqual([]);
     expect(h.members(disk.poolId)).toMatchObject([{ vdevGuid: "5005", wholeDisk: true }]);
+    expect(h.poolRow(disk.poolId)).toMatchObject({ problemCode: "unknown-member" });
+  });
+
+  it("stops a Pool whose member is on a partition other than the stored one with unknown-member", async () => {
+    const hostMember = { vdevGuid: "7001", disk: "sda", partitionUuid: "other-part", partitionNumber: 2, wholeDisk: false };
+    const disk = h.add({ storedVdevGuid: "7001", hostMembers: [hostMember] });
+    h.database.db.update(poolMembers).set({ partitionUuid: "a1b2-c3" }).where(eq(poolMembers.poolId, disk.poolId)).run();
+    await h.disks.ready;
+
+    await expect(h.disks.ensurePoolAwake(disk.poolId)).rejects.toMatchObject({ code: "unknown-member" });
+
+    expect(h.client.callsTo("pool.import")).toEqual([]);
   });
 
   it("refreshes the partition number when a wake finds a different one", async () => {
@@ -96,7 +117,7 @@ describe("the first wake of a Pool", () => {
 
   it("gives a Pool of another layout the problem unsupported-layout and never imports it", async () => {
     const disk = h.add({
-      hostLayout: "mirror",
+      hostLayout: "other",
       hostMembers: [
         { vdevGuid: "7001", disk: "sda", partitionUuid: null, partitionNumber: null, wholeDisk: true },
         { vdevGuid: "7002", disk: "sdz", partitionUuid: null, partitionNumber: null, wholeDisk: true },

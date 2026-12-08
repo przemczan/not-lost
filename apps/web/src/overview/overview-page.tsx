@@ -7,7 +7,7 @@ import { formatTime, PageError, PageLoading } from "../ui/index.ts";
 import { DiskCards } from "./disk-cards.tsx";
 import { queuesByDisk, useActiveRuns } from "./disk-queues.ts";
 import { NextScheduledRuns, useNextScheduledRuns } from "./next-scheduled-runs.tsx";
-import { OverviewNotices } from "./overview-notices.tsx";
+import { mirrorTroubles, MirrorNotices, OverviewNotices } from "./overview-notices.tsx";
 import { RunningNow, scanningPools } from "./running-now.tsx";
 
 /** The command that brings nas-sync's jobs over, shown to a new install. */
@@ -59,9 +59,11 @@ interface OverviewContentProps {
 function OverviewContent({ disks, notices, activeRuns }: OverviewContentProps) {
   const queues = queuesByDisk(activeRuns.runs);
   const diskLabels = new Map(disks.map((disk) => [disk.id, disk.label]));
-  const quiet = notices.runs.length === 0 && queues.length === 0;
+  const mirrors = mirrorTroubles(disks);
+  const quiet = notices.runs.length === 0 && queues.length === 0 && mirrors.length === 0;
   return (
     <div className="flex flex-col gap-6">
+      {mirrors.length > 0 && <MirrorNotices troubles={mirrors} />}
       {quiet ? <AllQuiet /> : <OverviewNotices page={notices} />}
       <div className="grid items-start gap-4 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">

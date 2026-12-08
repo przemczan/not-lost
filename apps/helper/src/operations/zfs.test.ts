@@ -97,12 +97,40 @@ describe("read-only operations", () => {
     host.fakes.zfsHost.addPool({ name: "mirrored", guid: "333", members });
     const importable = await handlers()["pool.listImportable"]({}, call);
     expect(importable.pools).toEqual([
-      { name: "mirrored", guid: "333", state: "ONLINE", heldElsewhere: false, devices: ["sdb", "sdc"], layout: "mirror", members },
+      {
+        name: "mirrored",
+        guid: "333",
+        state: "ONLINE",
+        heldElsewhere: false,
+        devices: ["sdb", "sdc"],
+        layout: "mirror",
+        members,
+        absentMembers: [],
+      },
     ]);
     const imported = await handlers()["pool.listImported"]({}, call);
     expect(imported.pools.map(({ name, layout, members: listed }) => ({ name, layout, members: listed }))).toEqual([
       { name: "tank", layout: "single", members: [] },
     ]);
+  });
+
+  it("lists the vdev GUID of a mirror's missing side as an absent member", async () => {
+    const member = { vdevGuid: "31", disk: "sdb", partitionUuid: null, partitionNumber: null, wholeDisk: true };
+    host.fakes.zfsHost.addPool({ name: "degraded", guid: "333", members: [member], absentMembers: ["32"] });
+    const importable = await handlers()["pool.listImportable"]({}, call);
+    expect(importable.pools).toEqual([
+      {
+        name: "degraded",
+        guid: "333",
+        state: "ONLINE",
+        heldElsewhere: false,
+        devices: ["sdb"],
+        layout: "mirror",
+        members: [member],
+        absentMembers: ["32"],
+      },
+    ]);
+    expect(helperOperations["pool.listImportable"].result.safeParse(importable).success).toBe(true);
   });
 });
 

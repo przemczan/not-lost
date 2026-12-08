@@ -73,8 +73,24 @@ describe("Create sync job", () => {
       name: "shared",
       layout: "mirror",
       members: [
-        { diskId: "d1", diskLabel: "Backup A", partitionUuid: "u1", partitionNumber: 2, wholeDisk: false },
-        { diskId: "d2", diskLabel: "Backup B", partitionUuid: "u2", partitionNumber: 2, wholeDisk: false },
+        {
+          diskId: "d1",
+          diskLabel: "Backup A",
+          partitionUuid: "u1",
+          partitionNumber: 2,
+          wholeDisk: false,
+          vdevGuid: null,
+          missingSince: null,
+        },
+        {
+          diskId: "d2",
+          diskLabel: "Backup B",
+          partitionUuid: "u2",
+          partitionNumber: 2,
+          wholeDisk: false,
+          vdevGuid: null,
+          missingSince: null,
+        },
       ],
       problem: { code: "pool-in-use-elsewhere", message: "In use.", at: "2026-12-07T10:00:00.000Z" },
     });

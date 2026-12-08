@@ -155,3 +155,18 @@ export function layoutFromLabel(label: ZfsLabel, { hasAuxiliaryVdevs }: { readon
   if (top.type === "mirror" && top.children.length === 2 && top.children.every((child) => LEAF_TYPES.has(child.type))) return "mirror";
   return "other";
 }
+
+function hasGuid(vdev: LabelVdev, guids: ReadonlySet<string>): boolean {
+  return guids.has(vdev.guid) || vdev.children.some((child) => hasGuid(child, guids));
+}
+
+/**
+ * The children of a label's top-level mirror that have no device present, by vdev GUID (devices 0007): a present
+ * leaf's label lists every child of its top-level vdev, a missing one too. `present` are the vdev GUIDs of the leaves
+ * whose labels were read; a child that is not a leaf (`replacing`, `spare`) is present when any leaf below it is.
+ * Empty when the top-level vdev is not a mirror, whatever the layout.
+ */
+export function absentMirrorChildren(label: ZfsLabel, present: ReadonlySet<string>): string[] {
+  if (label.topLevel.type !== "mirror") return [];
+  return label.topLevel.children.filter((child) => !hasGuid(child, present)).map((child) => child.guid);
+}

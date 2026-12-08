@@ -44,7 +44,7 @@ describe("Disks", () => {
     expect(within(table).getAllByText("—").length).toBeGreaterThanOrEqual(9);
   });
 
-  it("shows one line per pool, in partition order, with its place and its problem", async () => {
+  it("shows one line per pool, in partition order, with its place, its Mirror and its problem", async () => {
     const disk = makeDisk({
       id: "d1",
       pools: [
@@ -53,15 +53,41 @@ describe("Disks", () => {
           name: "vault",
           layout: "mirror",
           members: [
-            { diskId: "d1", diskLabel: "Backup A", partitionUuid: "u2", partitionNumber: 2, wholeDisk: false },
-            { diskId: "d2", diskLabel: "Backup B", partitionUuid: "u9", partitionNumber: 1, wholeDisk: false },
+            {
+              diskId: "d1",
+              diskLabel: "Backup A",
+              partitionUuid: "u2",
+              partitionNumber: 2,
+              wholeDisk: false,
+              vdevGuid: null,
+              missingSince: null,
+            },
+            {
+              diskId: "d2",
+              diskLabel: "Backup B",
+              partitionUuid: "u9",
+              partitionNumber: 1,
+              wholeDisk: false,
+              vdevGuid: null,
+              missingSince: null,
+            },
           ],
           problem: { code: "pool-in-use-elsewhere", message: "In use.", at: "2026-12-07T10:00:00.000Z" },
         }),
         makePool({
           id: "p1",
           name: "tank",
-          members: [{ diskId: "d1", diskLabel: "Backup A", partitionUuid: "u1", partitionNumber: 1, wholeDisk: false }],
+          members: [
+            {
+              diskId: "d1",
+              diskLabel: "Backup A",
+              partitionUuid: "u1",
+              partitionNumber: 1,
+              wholeDisk: false,
+              vdevGuid: null,
+              missingSince: null,
+            },
+          ],
         }),
       ],
     });
@@ -75,8 +101,45 @@ describe("Disks", () => {
     expect(vault.getAttribute("href")).toBe("/pools/p2");
     expect(tank.compareDocumentPosition(vault) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(tank.parentElement?.textContent).toBe("tankPartition 1");
-    expect(vault.parentElement?.textContent).toBe("vaultPartition 2In use elsewhere");
+    expect(vault.parentElement?.textContent).toBe("vaultPartition 2Mirror with Backup BIn use elsewhere");
     expect(within(table).getByRole("link", { name: "photos" }).parentElement?.textContent).toBe("photosWhole disk");
+  });
+
+  it("says when a Mirror's other disk isn't added", async () => {
+    const disk = makeDisk({
+      pools: [
+        makePool({
+          layout: "mirror",
+          members: [
+            {
+              diskId: "d1",
+              diskLabel: "Backup A",
+              partitionUuid: null,
+              partitionNumber: null,
+              wholeDisk: true,
+              vdevGuid: "1",
+              missingSince: null,
+            },
+            {
+              diskId: null,
+              diskLabel: null,
+              partitionUuid: null,
+              partitionNumber: null,
+              wholeDisk: true,
+              vdevGuid: "2",
+              missingSince: null,
+            },
+          ],
+          problem: { code: "pool-incomplete", message: "Incomplete.", at: "2026-12-07T10:00:00.000Z" },
+        }),
+      ],
+    });
+    mockApi({ ...base, "GET /api/disks": list(disk) });
+    renderApp("/disks");
+
+    const table = await screen.findByRole("table");
+    const tank = within(table).getByRole("link", { name: "tank" });
+    expect(tank.parentElement?.textContent).toBe("tankWhole diskMirror, other disk not addedIncomplete");
   });
 
   it("shows each power state", async () => {

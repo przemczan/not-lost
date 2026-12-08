@@ -19,6 +19,11 @@ export interface FileSystemHarness {
   createExportedPool(): Promise<{ name: string; guid: string }>;
   /** A new exported two-way mirror. Absent when the host cannot make one. */
   createExportedMirrorPool?(): Promise<{ name: string; guid: string }>;
+  /**
+   * A new exported two-way mirror whose one side's device is gone, with that side's vdev GUID. Absent when the host
+   * cannot make one.
+   */
+  createExportedMirrorPoolMissingSide?(): Promise<{ name: string; guid: string; absentVdevGuid: string }>;
   /** Whether the pools' devices are disks, so members are listed; file-backed vdevs have none. */
   readonly listsMembers: boolean;
   /** A new exported pool that another system holds. Absent when the host cannot simulate it. */
@@ -147,6 +152,9 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       const imported = (await port.listImportedPools()).find((candidate) => candidate.guid === pool.guid);
       expect(imported?.layout).toBe(importable?.layout);
       expect(imported?.members).toEqual(importable?.members);
+      // A whole Single pool has no side missing.
+      expect(importable?.absentMembers).toEqual([]);
+      expect(imported?.absentMembers).toEqual([]);
     });
 
     it("lists a two-way mirror as a mirror", async ({ skip }) => {
@@ -157,8 +165,28 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       expect(importable?.layout).toBe("mirror");
       expect(importable?.members).toHaveLength(harness.listsMembers ? 2 : 0);
       expect(new Set(importable?.members.map((member) => member.vdevGuid)).size).toBe(importable?.members.length);
+      expect(importable?.absentMembers).toEqual([]);
       await port.importPool(pool.guid);
-      expect((await port.listImportedPools()).find((candidate) => candidate.guid === pool.guid)?.layout).toBe("mirror");
+      const imported = (await port.listImportedPools()).find((candidate) => candidate.guid === pool.guid);
+      expect(imported?.layout).toBe("mirror");
+      expect(imported?.absentMembers).toEqual([]);
+    });
+
+    it("lists the vdev GUID of a mirror's missing side as absent, never as a member", async ({ skip }) => {
+      const createMissingSide = harness.createExportedMirrorPoolMissingSide?.bind(harness);
+      skip(createMissingSide === undefined);
+      const pool = await createMissingSide!();
+      expect(pool.absentVdevGuid).toMatch(/^\d+$/);
+      const importable = (await port.listImportablePools()).find((candidate) => candidate.guid === pool.guid);
+      expect(importable?.layout).toBe("mirror");
+      expect(importable?.absentMembers).toEqual([pool.absentVdevGuid]);
+      expect(importable?.members).toHaveLength(harness.listsMembers ? 1 : 0);
+      expect(importable?.members.map((member) => member.vdevGuid)).not.toContain(pool.absentVdevGuid);
+      await port.importPool(pool.guid);
+      const imported = (await port.listImportedPools()).find((candidate) => candidate.guid === pool.guid);
+      expect(imported?.layout).toBe("mirror");
+      expect(imported?.absentMembers).toEqual([pool.absentVdevGuid]);
+      expect(imported?.members).toEqual(importable?.members);
     });
 
     it("fails to import a pool that does not exist", async () => {

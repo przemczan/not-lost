@@ -131,7 +131,17 @@ export function makePool(overrides: Partial<PoolSummary> = {}): PoolSummary {
     name: "tank",
     guid: "1234567890123456789",
     layout: "single",
-    members: [{ diskId: "d1", diskLabel: "Backup A", partitionUuid: null, partitionNumber: null, wholeDisk: true }],
+    members: [
+      {
+        diskId: "d1",
+        diskLabel: "Backup A",
+        partitionUuid: null,
+        partitionNumber: null,
+        wholeDisk: true,
+        vdevGuid: null,
+        missingSince: null,
+      },
+    ],
     state: "not-imported",
     problem: null,
     space: null,
@@ -174,6 +184,7 @@ export function makePoolStatus(overrides: Partial<PoolStatusView> = {}): PoolSta
         readErrors: 0,
         writeErrors: 0,
         checksumErrors: 0,
+        missingSince: null,
       },
     ],
     scan: null,
@@ -198,7 +209,9 @@ export function makeDisk(overrides: Partial<Omit<DiskDetail, "state">> & { state
     id: poolIdOf(id),
     name: poolName ?? "tank",
     guid: rest.poolGuid ?? "1234567890123456789",
-    members: [{ diskId: id, diskLabel: label, partitionUuid: null, partitionNumber: null, wholeDisk: true }],
+    members: [
+      { diskId: id, diskLabel: label, partitionUuid: null, partitionNumber: null, wholeDisk: true, vdevGuid: null, missingSince: null },
+    ],
     state: full.poolImported ? "imported" : "not-imported",
     space: full.space,
     leases: full.leases,
@@ -251,6 +264,8 @@ export function makeFoundPool(overrides: Partial<FoundPool> = {}): FoundPool {
     wholeDisk: true,
     partitionUuid: null,
     partitionNumber: null,
+    mirroredWith: null,
+    otherDiskNotAdded: false,
     ...overrides,
   };
 }

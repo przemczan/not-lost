@@ -60,7 +60,7 @@ function poolTree(block: string): ParsedPoolTree {
   return { vdevs: parseLeafVdevs(block), hasAuxiliaryVdevs: hasAuxiliaryVdevs(block) };
 }
 
-export type ParsedImportablePool = Omit<ImportablePool, "devices" | "layout" | "members"> & ParsedPoolTree;
+export type ParsedImportablePool = Omit<ImportablePool, "devices" | "layout" | "members" | "absentMembers"> & ParsedPoolTree;
 
 /**
  * Parses the text of `zpool import` (no pool argument). `vdevs` are the leaf names as printed; the adapter resolves them
@@ -92,7 +92,7 @@ export function parsePoolStatusVdevs(output: string): Map<string, ParsedPoolTree
 export const ZPOOL_LIST_COLUMNS = "name,guid,size,allocated,free,health";
 
 /** Parses `zpool list -Hp -o name,guid,size,allocated,free,health`. */
-export function parseImportedPools(output: string): Omit<ImportedPool, "devices" | "layout" | "members">[] {
+export function parseImportedPools(output: string): Omit<ImportedPool, "devices" | "layout" | "members" | "absentMembers">[] {
   return tabRows(output, 6).map(([name, guid, size, allocated, free, health]) => ({
     name: required(name),
     guid: required(guid),

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db, Executor } from "./database.ts";
 import { insertDisk, type DiskRow, type NewDisk, type StoredProblem } from "./disks.ts";
 import { datasetRetention, disks, poolMembers, pools, type PoolLayoutValue } from "./schema.ts";
@@ -52,26 +52,54 @@ export interface StoredDatasetRetention {
   readonly policy: StoredRetention;
 }
 
-/** A Disk with the Pools Add disk found on it, each with its members. */
-export interface NewDiskWithPools {
-  readonly disk: NewDisk;
-  readonly pools: readonly { readonly pool: NewPool; readonly members: readonly NewPoolMember[] }[];
+/** A stored Mirror's member on no Disk that the Disk being added holds (devices 0006). */
+export interface PoolMemberLink {
+  readonly poolId: string;
+  readonly vdevGuid: string;
+  readonly device: Omit<MemberDevice, "vdevGuid">;
 }
 
-/** Saves a Disk and its Pools in one transaction. */
+/**
+ * A Disk with the Pools Add disk found on it, each with its members and, for a Mirror whose other side is on no added
+ * Disk, its `pool-incomplete` problem; and the stored Mirrors' members it links.
+ */
+export interface NewDiskWithPools {
+  readonly disk: NewDisk;
+  readonly pools: readonly {
+    readonly pool: NewPool;
+    readonly members: readonly NewPoolMember[];
+    readonly problem?: StoredProblem;
+  }[];
+  readonly links?: readonly PoolMemberLink[];
+}
+
+/**
+ * Saves a Disk and its Pools in one transaction, and links the stored Mirrors' members it holds, clearing their
+ * `pool-incomplete`. Throws, saving nothing, when a member to link isn't on no Disk any more.
+ */
 export function addDisk(db: Db, input: NewDiskWithPools, now: string): { disk: DiskRow; pools: PoolRow[] } {
   return db.transaction((tx) => {
     const disk = insertDisk(tx, input.disk, now);
-    const saved = input.pools.map(({ pool, members }) => insertPool(tx, pool, members, now));
+    const saved = input.pools.map(({ pool, members, problem }) => insertPool(tx, pool, members, now, problem));
+    for (const link of input.links ?? []) {
+      if (!linkPoolMember(tx, link.poolId, link.vdevGuid, disk.id, link.device)) {
+        throw new Error(`Pool ${link.poolId} has no member ${link.vdevGuid} on no disk.`);
+      }
+      tx.update(pools)
+        .set({ problemCode: null, problemMessage: null, problemAt: null, updatedAt: now })
+        .where(and(eq(pools.id, link.poolId), eq(pools.problemCode, "pool-incomplete")))
+        .run();
+    }
     return { disk, pools: saved };
   });
 }
 
 /** A Pool and its members. Call it inside a transaction with the Disk it sits on. */
-export function insertPool(db: Executor, pool: NewPool, members: readonly NewPoolMember[], now: string): PoolRow {
+export function insertPool(db: Executor, pool: NewPool, members: readonly NewPoolMember[], now: string, problem?: StoredProblem): PoolRow {
+  const stored = problem === undefined ? {} : { problemCode: problem.code, problemMessage: problem.message, problemAt: problem.at };
   const row = db
     .insert(pools)
-    .values({ ...pool, createdAt: now, updatedAt: now })
+    .values({ ...pool, ...stored, createdAt: now, updatedAt: now })
     .returning()
     .get();
   if (members.length > 0) {
@@ -147,6 +175,63 @@ export function fillPoolMember(db: Db, poolId: string, diskId: string, device: M
         .run().changes > 0
     );
   });
+}
+
+/**
+ * Gives the member with this vdev GUID, stored on no Disk, that Disk and its device facts (devices 0006): a Mirror's
+ * other side, once its Disk is added or found added. Returns whether a member was linked.
+ */
+export function linkPoolMember(
+  db: Executor,
+  poolId: string,
+  vdevGuid: string,
+  diskId: string,
+  device: Omit<MemberDevice, "vdevGuid">,
+): boolean {
+  return (
+    db
+      .update(poolMembers)
+      .set({ diskId, ...device })
+      .where(and(eq(poolMembers.poolId, poolId), eq(poolMembers.vdevGuid, vdevGuid), isNull(poolMembers.diskId)))
+      .run().changes > 0
+  );
+}
+
+/** Adds a member to a stored Pool: a migrated Pool's other side, found at its first wake (devices 0006). */
+export function addPoolMember(db: Executor, poolId: string, member: NewPoolMember): void {
+  db.insert(poolMembers)
+    .values({ ...member, poolId })
+    .run();
+}
+
+/** A migrated Pool that turned out to be a Mirror (devices 0006). */
+export function setPoolLayout(db: Executor, poolId: string, layout: PoolLayoutValue, now: string): void {
+  db.update(pools).set({ layout, updatedAt: now }).where(eq(pools.id, poolId)).run();
+}
+
+/**
+ * Records that the Pool was imported without this member (devices 0007). A member already missing keeps the time it
+ * was first missed. Returns whether it changed.
+ */
+export function markMemberMissing(db: Executor, poolId: string, vdevGuid: string, since: string): boolean {
+  return (
+    db
+      .update(poolMembers)
+      .set({ missingSince: since })
+      .where(and(eq(poolMembers.poolId, poolId), eq(poolMembers.vdevGuid, vdevGuid), isNull(poolMembers.missingSince)))
+      .run().changes > 0
+  );
+}
+
+/** Clears every member's `missing_since`, once a resilver brought the Pool back in step (devices 0007). */
+export function clearMembersMissing(db: Executor, poolId: string): boolean {
+  return (
+    db
+      .update(poolMembers)
+      .set({ missingSince: null })
+      .where(and(eq(poolMembers.poolId, poolId), isNotNull(poolMembers.missingSince)))
+      .run().changes > 0
+  );
 }
 
 /** The labels of the Pool's added Disks, by label, joined with ", ": what a run copies as its `disk_label`. */

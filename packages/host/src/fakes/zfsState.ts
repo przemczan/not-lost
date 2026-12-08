@@ -45,7 +45,15 @@ export interface FakePoolSeed {
    * Its leaf devices, as read from their labels. Default: one Whole disk member per device, each with a new vdev GUID.
    */
   readonly members?: readonly PoolMember[];
-  /** Default: `single` for one member or none, `mirror` for two on two different disks, `other` otherwise. */
+  /**
+   * The vdev GUIDs of the mirror's sides whose disk is not present, as the present side's label names them (devices
+   * 0007): `members: [sideA], absentMembers: ["8002"]` is a mirror whose other side's disk is gone. Default: none.
+   */
+  readonly absentMembers?: readonly string[];
+  /**
+   * Default: `single` for one member or none and no absent member, `mirror` for two sides on two different disks or
+   * with one absent, `other` otherwise.
+   */
   readonly layout?: PoolLayout;
   /** Datasets besides the root, which is always there; a seed named `""` sets the root's own mountpoint or canmount. */
   readonly datasets?: readonly FakeDatasetSeed[];
@@ -102,7 +110,9 @@ export interface FakePool {
   heldElsewhere: boolean;
   readonly devices: readonly string[];
   readonly layout: PoolLayout;
-  readonly members: readonly PoolMember[];
+  members: readonly PoolMember[];
+  /** The vdev GUIDs of the sides with no disk present; listed by both listings, never in `members`. */
+  absentMembers: readonly string[];
   readonly datasets: Map<string, FakeDataset>;
   /** The last or running scrub or resilver; null when there was none. */
   scan: PoolScan | null;

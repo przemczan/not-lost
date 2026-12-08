@@ -9,13 +9,34 @@ const persistedCodes: ReadonlySet<string> = new Set<DiskProblemCode>([
   "export-failed",
   "locked",
   "unsupported-layout",
+  "pool-degraded",
+  "pool-incomplete",
+  "stale-mirror-disk",
+  "unknown-member",
   "failed",
   "not-found",
   "may-be-spinning",
 ]);
 
 /** The problems about the pool, saved on the Pool (devices 0006); the others are the Disk's. */
-const poolCodes: ReadonlySet<string> = new Set<DiskProblemCode>(["pool-in-use-elsewhere", "export-failed", "locked", "unsupported-layout"]);
+const poolCodes: ReadonlySet<string> = new Set<DiskProblemCode>([
+  "pool-in-use-elsewhere",
+  "export-failed",
+  "locked",
+  "unsupported-layout",
+  "pool-degraded",
+  "pool-incomplete",
+  "stale-mirror-disk",
+  "unknown-member",
+]);
+
+/** The Pool's problems that keep it from being used until a wake checks it again (devices 0006, 0007). */
+const blockingCodes: ReadonlySet<string> = new Set<DiskProblemCode>([
+  "unsupported-layout",
+  "pool-incomplete",
+  "stale-mirror-disk",
+  "unknown-member",
+]);
 
 export function isPersistedProblem(code: string): code is DiskProblemCode {
   return persistedCodes.has(code);
@@ -24,6 +45,11 @@ export function isPersistedProblem(code: string): code is DiskProblemCode {
 /** Whether the problem belongs on the Pool rather than on its Disks. `failed` goes on whichever the operation acted on. */
 export function isPoolProblem(code: string): boolean {
   return poolCodes.has(code);
+}
+
+/** Whether a Pool with this problem is never used as it is, even when imported outside NotLost: a wake checks it again. */
+export function isBlockingPoolProblem(code: string | null): boolean {
+  return code !== null && blockingCodes.has(code);
 }
 
 /** Everything that goes wrong in an operation reaches its caller and the state as a `DiskError`. */

@@ -38,6 +38,29 @@ const partition = (disk: string, number: number) => ({
   wholeDisk: false,
 });
 
+/** A side of a two-way mirror, the whole disk. */
+const mirrorSide = (disk: string, vdevGuid: string) => ({ vdevGuid, disk, partitionUuid: null, partitionNumber: null, wholeDisk: true });
+
+const wholeDiskPool = { wholeDisk: true, partitionUuid: null, partitionNumber: null };
+
+/** How a Single Pool on partition `number` is listed. */
+const singleOn = (number: number) => ({
+  layout: "single",
+  wholeDisk: false,
+  partitionUuid: `part-${number}`,
+  partitionNumber: number,
+  mirroredWith: null,
+  otherDiskNotAdded: false,
+});
+
+/** A Pool view's member, as saved from the host's member. */
+const memberView = (diskId: string, diskLabel: string, { disk: _disk, ...member }: ReturnType<typeof partition>) => ({
+  diskId,
+  diskLabel,
+  ...member,
+  missingSince: null,
+});
+
 describe("adding a disk", () => {
   it("binds the disk, lists its pool without saving anything, and unbinds the disk again", async () => {
     const device = plug({ serial: "S1", poolName: "tank", guid: "4242", blockDevices: ["sdc"] });
@@ -54,7 +77,18 @@ describe("adding a disk", () => {
       status: "found",
       step: null,
       diskId: null,
-      pools: [{ name: "tank", guid: "4242", layout: "single", wholeDisk: true, partitionUuid: null, partitionNumber: null }],
+      pools: [
+        {
+          name: "tank",
+          guid: "4242",
+          layout: "single",
+          wholeDisk: true,
+          partitionUuid: null,
+          partitionNumber: null,
+          mirroredWith: null,
+          otherDiskNotAdded: false,
+        },
+      ],
       refusal: null,
     });
     expect(steps.map((step) => step.step)).toEqual([null, "powering-on", "waiting-for-pool", "finding-pool", null]);
@@ -112,8 +146,8 @@ describe("adding a disk", () => {
     await tick(0);
 
     expect(h.disks.getAddition(additionId)?.pools).toEqual([
-      { name: "archive", guid: "2", layout: "single", wholeDisk: false, partitionUuid: "part-3", partitionNumber: 3 },
-      { name: "tank", guid: "1", layout: "single", wholeDisk: false, partitionUuid: "part-2", partitionNumber: 2 },
+      { ...singleOn(3), name: "archive", guid: "2" },
+      { ...singleOn(2), name: "tank", guid: "1" },
     ]);
     expect(h.disks.listPools()).toEqual([]);
 
@@ -122,8 +156,8 @@ describe("adding a disk", () => {
     const diskId = h.disks.getAddition(additionId)?.diskId ?? "";
     const pools = h.disks.get(diskId)?.pools ?? [];
     expect(pools.map((pool) => [pool.name, pool.members])).toEqual([
-      ["archive", [{ diskId, diskLabel: "Photos", partitionUuid: "part-3", partitionNumber: 3, wholeDisk: false }]],
-      ["tank", [{ diskId, diskLabel: "Photos", partitionUuid: "part-2", partitionNumber: 2, wholeDisk: false }]],
+      ["archive", [{ ...memberView(diskId, "Photos", partition("sdb", 3)) }]],
+      ["tank", [{ ...memberView(diskId, "Photos", partition("sdb", 2)) }]],
     ]);
     expect(h.disks.list()).toHaveLength(1);
   });
@@ -157,21 +191,108 @@ describe("adding a disk", () => {
     expect(await h.usb.status(device.busId)).toBe("unbound");
   });
 
-  it("refuses a two-way mirror with unsupported-layout for now", async () => {
-    const device = plug({
-      poolName: "mirrored",
-      blockDevices: ["sdb"],
-      hostMembers: [partition("sdb", 1), partition("sdz", 1)],
-    });
+  it("refuses a mirror with both sides on the disk, or a wider mirror, with unsupported-layout", async () => {
+    const device = plug({ poolName: "twice", blockDevices: ["sdb"], hostMembers: [partition("sdb", 2), partition("sdb", 3)] });
     const { additionId } = await startAndFollow(device.busId);
 
     await tick(0);
 
     expect(h.disks.getAddition(additionId)).toMatchObject({
       status: "refused",
-      refusal: { code: "unsupported-layout", message: expect.stringMatching(/^Pool mirrored /) },
+      refusal: { code: "unsupported-layout", message: expect.stringMatching(/^Pool twice /) },
     });
     expect(h.disks.listPools()).toEqual([]);
+  });
+
+  describe("a two-way Mirror Pool", () => {
+    const sideA = mirrorSide("sdb", "8101");
+    const sideB = mirrorSide("sdc", "8102");
+    const seedMirror = (): void => {
+      h.zfsHost.addPool({ name: "mirrored", guid: "5150", devices: ["sdb", "sdc"], members: [sideA, sideB] });
+    };
+
+    it("saves its other side on no Disk, known by its vdev GUID, with pool-incomplete", async () => {
+      seedMirror();
+      const device = plug({ poolPresent: false, blockDevices: ["sdb"] });
+      const { additionId } = await startAndFollow(device.busId);
+      await tick(0);
+
+      expect(h.disks.getAddition(additionId)?.pools).toEqual([
+        { ...wholeDiskPool, name: "mirrored", guid: "5150", layout: "mirror", mirroredWith: null, otherDiskNotAdded: true },
+      ]);
+
+      await h.disks.confirmAddition(additionId);
+
+      const diskId = h.disks.getAddition(additionId)?.diskId ?? "";
+      const [pool] = h.disks.listPools();
+      expect(pool).toMatchObject({ layout: "mirror", problem: { code: "pool-incomplete" } });
+      expect(h.members(pool?.id ?? "")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ diskId, vdevGuid: "8101" }),
+          expect.objectContaining({ diskId: null, vdevGuid: "8102", partitionUuid: null, wholeDisk: true }),
+        ]),
+      );
+    });
+
+    it("links the other side once its Disk is added, clearing pool-incomplete", async () => {
+      seedMirror();
+      const first = plug({ poolPresent: false, blockDevices: ["sdb"], serial: "A" });
+      const second = plug({ poolPresent: false, blockDevices: ["sdc"], serial: "B" });
+      const { additionId: firstId } = await startAndFollow(first.busId, "Left");
+      await tick(0);
+      await h.disks.confirmAddition(firstId);
+      const firstDiskId = h.disks.getAddition(firstId)?.diskId ?? "";
+
+      const additionId = await h.disks.startAddition({ busId: second.busId, label: "Right" });
+      await tick(0);
+
+      expect(h.disks.getAddition(additionId)?.pools).toEqual([
+        { ...wholeDiskPool, name: "mirrored", guid: "5150", layout: "mirror", mirroredWith: "Left", otherDiskNotAdded: false },
+      ]);
+
+      await h.disks.confirmAddition(additionId);
+
+      const diskId = h.disks.getAddition(additionId)?.diskId ?? "";
+      const pools = h.disks.listPools();
+      expect(pools).toHaveLength(1);
+      expect(pools[0]).toMatchObject({ layout: "mirror", problem: null });
+      expect(h.members(pools[0]?.id ?? "").map((member) => [member.diskId, member.vdevGuid])).toEqual(
+        expect.arrayContaining([
+          [firstDiskId, "8101"],
+          [diskId, "8102"],
+        ]),
+      );
+    });
+
+    it("saves an other side the host lists only by its vdev GUID", async () => {
+      h.zfsHost.addPool({ name: "mirrored", guid: "5150", devices: ["sdb"], members: [sideA], absentMembers: ["8102"] });
+      const device = plug({ poolPresent: false, blockDevices: ["sdb"] });
+      const { additionId } = await startAndFollow(device.busId);
+      await tick(0);
+
+      expect(h.disks.getAddition(additionId)?.pools).toMatchObject([{ layout: "mirror", otherDiskNotAdded: true }]);
+      await h.disks.confirmAddition(additionId);
+
+      const [pool] = h.disks.listPools();
+      expect(h.members(pool?.id ?? "")).toEqual(
+        expect.arrayContaining([expect.objectContaining({ diskId: null, vdevGuid: "8102", wholeDisk: null })]),
+      );
+      expect(pool?.problem).toMatchObject({ code: "pool-incomplete" });
+    });
+
+    it("refuses a stored Mirror's GUID when no side of it waits for this disk with pool-already-added", async () => {
+      seedMirror();
+      const first = plug({ poolPresent: false, blockDevices: ["sdb"], serial: "A" });
+      const { additionId: firstId } = await startAndFollow(first.busId, "Left");
+      await tick(0);
+      await h.disks.confirmAddition(firstId);
+      const again = plug({ poolPresent: false, blockDevices: ["sdb"], serial: "C" });
+
+      const additionId = await h.disks.startAddition({ busId: again.busId, label: "Copy" });
+      await tick(0);
+
+      expect(h.disks.getAddition(additionId)).toMatchObject({ status: "refused", refusal: { code: "pool-already-added" } });
+    });
   });
 
   it("refuses with pool-already-added, naming the Disk that holds the pool", async () => {

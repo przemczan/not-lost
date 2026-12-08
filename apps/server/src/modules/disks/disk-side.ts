@@ -1,7 +1,7 @@
 import type { DiskDetail, SleepStep, UpdateDiskBody, UsbDiskListing } from "@notlost/contracts";
 import { clearDiskProblem, getDisk, listDisks, setDiskPort, setDiskProblem, updateDiskSettings, type DiskRow } from "@notlost/core";
 import type { DevicesCore } from "./devices-core.ts";
-import { findInSnapshot } from "./disk-state.ts";
+import { findInSnapshot, isPoolImported } from "./disk-state.ts";
 import { toDiskError } from "./errors.ts";
 import { checkLabel } from "./labels.ts";
 import { disksOfPool, poolsOfDisk, requireDisk } from "./links.ts";
@@ -58,12 +58,16 @@ export class DiskSide {
     const step = (sleepStep: SleepStep): void => {
       core.setProgress([diskId], { kind: "going-to-sleep", step: sleepStep });
     };
+    // The Mirror Pools this sleep exports: their other Disks may sleep too (devices 0007).
+    const exportedMirrors: string[] = [];
     try {
       // Each export saves its own failure on its Pool.
       for (const pool of poolsOfDisk(core.db, diskId)) {
+        const shared = pool.layout === "mirror" && isPoolImported(pool, core.presence.snapshot);
         await this.#pools.exportNow(pool, [diskId], step).catch((error: unknown) => {
           throw new ExportStopped(error);
         });
+        if (shared) exportedMirrors.push(pool.id);
       }
       const { spinDownFailure } = await performPowerDown({ ...core.env, step }, disk);
       if (spinDownFailure === null) clearDiskProblem(core.db, diskId);
@@ -76,6 +80,8 @@ export class DiskSide {
     } finally {
       await core.finish([diskId]);
     }
+    // Queued behind the locks this sleep holds: each checks again at its turn.
+    for (const poolId of exportedMirrors) this.sleepIdleDisksOf(poolId, { exported: true });
   }
 
   /**

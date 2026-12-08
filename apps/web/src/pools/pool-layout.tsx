@@ -7,7 +7,7 @@ import { AskDialog, poolStatusQueryKey } from "../disks/index.ts";
 import { usePageBreadcrumbs } from "../frame/index.ts";
 import { diskPath } from "../sync/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
-import { poolPath, poolPlace } from "./pool-labels.ts";
+import { isPoolImported, poolPath, poolPlace } from "./pool-labels.ts";
 import { usePoolQuery } from "./pool-queries.ts";
 import { PoolStateBadge } from "./pool-state-badge.tsx";
 import { usePoolActions, type PoolActions } from "./use-pool-actions.ts";
@@ -56,7 +56,7 @@ function PoolPlaceLine({ pool }: { readonly pool: PoolDetail }) {
 /** Wake pool or Sleep pool, and the menu with Export pool and Start scrub. */
 function PoolHeaderActions({ pool, actions }: { readonly pool: PoolDetail; readonly actions: PoolActions }) {
   const reasonId = useId();
-  const imported = pool.state === "imported";
+  const imported = isPoolImported(pool.state);
   const items: MenuItem[] = [
     {
       label: "Export pool",

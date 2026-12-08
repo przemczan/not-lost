@@ -173,6 +173,19 @@ export async function fakeFileSystemHarness(): Promise<FileSystemHarness> {
       }));
       return Promise.resolve({ name, guid: host.addPool({ name, members }) });
     },
+    /** A mirror seeded with its first side's disk present and the second side's vdev GUID absent. */
+    createExportedMirrorPoolMissingSide: () => {
+      const name = `mirror${++mirrors}`;
+      const present = {
+        vdevGuid: String(8000 + mirrors * 2),
+        disk: `mirror${mirrors}a`,
+        partitionUuid: null,
+        partitionNumber: null,
+        wholeDisk: true,
+      };
+      const absentVdevGuid = String(8000 + mirrors * 2 + 1);
+      return Promise.resolve({ name, guid: host.addPool({ name, members: [present], absentMembers: [absentVdevGuid] }), absentVdevGuid });
+    },
     createPoolHeldElsewhere: () => Promise.resolve(createPool(true)),
     createSnapshot: (dataset, name) => Promise.resolve(host.addSnapshot({ dataset, name })),
     createClone: (snapshot, cloneName) => {

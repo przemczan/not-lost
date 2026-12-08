@@ -29,6 +29,10 @@ export const problemLabels: Record<DiskProblemCode, string> = {
   failed: "Failed",
   "may-be-spinning": "May still be spinning",
   "unsupported-layout": "Unsupported layout",
+  "pool-degraded": "Degraded",
+  "pool-incomplete": "Incomplete",
+  "stale-mirror-disk": "Stale disk",
+  "unknown-member": "Unknown disk",
 };
 
 export const wakeStepLabels: Record<WakeStep, string> = {
@@ -98,6 +102,10 @@ const problemTones: Record<DiskProblemCode, BadgeTone> = {
   failed: "danger",
   "may-be-spinning": "warning",
   "unsupported-layout": "danger",
+  "pool-degraded": "warning",
+  "pool-incomplete": "warning",
+  "stale-mirror-disk": "danger",
+  "unknown-member": "danger",
 };
 
 const powerTones: Record<PowerState, BadgeTone> = {

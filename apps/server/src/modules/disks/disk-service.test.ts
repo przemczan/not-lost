@@ -100,7 +100,7 @@ describe("recognising a disk", () => {
   it("finds a disk with a serial on a new port", async () => {
     const disk = h.add({ busId: "2-1", serial: "S1" });
     h.usb.removeDevice("2-1");
-    h.usb.addDevice({ busId: "3-4.2", vendor: "0781", product: "5583", serial: "S1" });
+    h.usb.addDevice({ busId: "3-4.2", vendor: "0781", product: "5583", serial: "S1", blockDevices: disk.blockDevices });
     await ready();
 
     expect(h.disks.state(disk.id).power).toBe("asleep");

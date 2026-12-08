@@ -17,6 +17,7 @@ import {
   renderApp,
   signedIn,
 } from "../../test/index.ts";
+import { formatTime } from "../ui/index.ts";
 
 type Answers = Parameters<typeof mockApi>[0];
 
@@ -96,12 +97,37 @@ describe("Pool › Overview", () => {
   });
 
   it("shows a member on a Partition by its number", async () => {
-    const members = [{ diskId: "d1", diskLabel: "Backup A", partitionUuid: "a1b2", partitionNumber: 2, wholeDisk: false }];
+    const members = [
+      {
+        diskId: "d1",
+        diskLabel: "Backup A",
+        partitionUuid: "a1b2",
+        partitionNumber: 2,
+        wholeDisk: false,
+        vdevGuid: null,
+        missingSince: null,
+      },
+    ];
     serve(makePoolDetail({ members }));
     renderApp("/pools/p1");
 
     const status = within(await screen.findByRole("region", { name: "Status" }));
     expect(status.getByText("Partition 2")).toBeTruthy();
+  });
+
+  it("says since when a stored Mirror disk is missing while the pool isn't imported", async () => {
+    const missingSince = "2026-12-05T08:00:00.000Z";
+    const [first] = makePoolDetail().members;
+    const members = [
+      { ...first!, vdevGuid: "1" },
+      { ...first!, diskId: "d2", diskLabel: "Backup B", vdevGuid: "2", missingSince },
+    ];
+    serve(makePoolDetail({ layout: "mirror", members }));
+    renderApp("/pools/p1");
+
+    const status = within(await screen.findByRole("region", { name: "Status" }));
+    const row = within(status.getByRole("row", { name: /Backup B/ }));
+    expect(row.getByText(`Missing since ${formatTime(missingSince)}`)).toBeTruthy();
   });
 
   it("says it is reading the status of a pool imported before its first status read", async () => {
@@ -127,6 +153,7 @@ describe("Pool › Overview", () => {
           readErrors: 0,
           writeErrors: 0,
           checksumErrors: 3,
+          missingSince: null,
         },
         {
           vdevGuid: "2",
@@ -137,6 +164,7 @@ describe("Pool › Overview", () => {
           readErrors: 0,
           writeErrors: 0,
           checksumErrors: 0,
+          missingSince: null,
         },
       ],
       dataErrors: 2,
@@ -296,6 +324,56 @@ describe("Pool › Overview", () => {
     expect(screen.getAllByText("Unsupported layout").length).toBeGreaterThan(0);
     expect(screen.getByText(/NotLost manages Single and two-way Mirror pools only, and won't import tank\./)).toBeTruthy();
     expect(button("Wake pool").disabled).toBe(true);
+  });
+
+  it.each([
+    ["pool-degraded", "Pool degraded", false],
+    ["pool-incomplete", "Pool incomplete", true],
+    ["stale-mirror-disk", "Stale disk", false],
+    ["unknown-member", "Changed outside NotLost", true],
+  ] as const)("shows a Mirror's %s problem as an alert with its message", async (code, title, wakeBlocked) => {
+    serve(makePoolDetail({ layout: "mirror", problem: { code, message: `The ${code} message.`, at: "2026-12-07T10:00:00.000Z" } }));
+    renderApp("/pools/p1");
+    await header();
+    expect(screen.getAllByText(title).length).toBeGreaterThan(0);
+    expect(screen.getByText(`The ${code} message.`)).toBeTruthy();
+    expect(button("Wake pool").disabled).toBe(wakeBlocked);
+  });
+
+  it("offers Add disk on a Mirror whose other disk isn't added", async () => {
+    serve(makePoolDetail({ layout: "mirror", problem: { code: "pool-incomplete", message: "Add it.", at: "2026-12-07T10:00:00.000Z" } }));
+    const router = renderApp("/pools/p1");
+    await header();
+    fireEvent.click(button("Add disk"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/new"));
+  });
+
+  it("says since when a Mirror disk is missing, and reads a degraded pool as imported", async () => {
+    const missingSince = "2026-12-05T08:00:00.000Z";
+    const status = makePoolStatus({
+      state: "degraded",
+      members: [
+        { ...makePoolStatus().members[0]!, vdevGuid: "1" },
+        {
+          vdevGuid: "2",
+          diskId: "d2",
+          diskLabel: "Backup B",
+          device: null,
+          state: "unavailable",
+          readErrors: 0,
+          writeErrors: 0,
+          checksumErrors: 0,
+          missingSince,
+        },
+      ],
+    });
+    serve(makePoolDetail({ state: "degraded", layout: "mirror" }), status);
+    renderApp("/pools/p1");
+
+    const card = within(await screen.findByRole("region", { name: "Status" }));
+    const row = within(await card.findByRole("row", { name: /Backup B/ }));
+    expect(row.getByText(`Missing since ${formatTime(missingSince)}`)).toBeTruthy();
+    expect(button("Sleep pool")).toBeTruthy();
   });
 
   it("shows this pool's queue and recent runs, and its details", async () => {

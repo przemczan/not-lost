@@ -5,11 +5,13 @@ import {
   IN_MEMORY,
   insertPool,
   listPoolMembers,
+  markMemberMissing,
   migrate,
   openDatabase,
   type Database,
   type Db,
   type DiskRow,
+  type NewPoolMember,
   type PoolMemberRow,
   type PoolRow,
 } from "@notlost/core";
@@ -119,6 +121,44 @@ export interface ExtraPoolSeed {
   readonly partitionNumber?: number;
 }
 
+export interface MirrorSeed {
+  /** Default `mirror<n>`. */
+  readonly poolName?: string;
+  /** Default `5<n>`. */
+  readonly guid?: string;
+  /** Each side's Disk is plugged in. Default both. */
+  readonly plugged?: readonly [boolean, boolean];
+  /** The host lists each side present; a side not listed is in its `absentMembers`. Default: as plugged in. */
+  readonly listed?: readonly [boolean, boolean];
+  /** The second side's Disk is added; else its member is stored on no Disk. Default true. */
+  readonly secondAdded?: boolean;
+  /** Each stored member's `missing_since`. Default none. */
+  readonly missingSince?: readonly [string | null, string | null];
+  readonly imported?: boolean;
+  readonly datasets?: readonly FakeDatasetSeed[];
+}
+
+export interface MirrorSide {
+  readonly id: string;
+  readonly label: string;
+  readonly busId: string;
+  /** Its member on the host, the whole disk. */
+  readonly member: PoolMember;
+}
+
+export interface MirrorPool {
+  readonly poolId: string;
+  readonly poolName: string;
+  readonly guid: string;
+  readonly sides: readonly [MirrorSide, MirrorSide];
+}
+
+/** A Mirror side's stored member: its host member's facts, on its Disk when that is added. */
+function storedMemberOf({ id, member }: MirrorSide, added: boolean): NewPoolMember {
+  const { disk: _disk, ...facts } = member;
+  return { diskId: added ? id : null, ...facts };
+}
+
 /** A disk service on the fake host, an in-memory database and a recording audit log. Fake timers drive it. */
 export class DiskHarness {
   readonly database: Database = openDatabase(IN_MEMORY);
@@ -209,6 +249,74 @@ export class DiskHarness {
       new Date().toISOString(),
     );
     return poolId;
+  }
+
+  /**
+   * A two-way Mirror Pool across two Disks, each side the whole disk (devices 0006): on the fake host and in the
+   * database with its members' facts known, the first side's Disk always added.
+   */
+  addMirror(seed: MirrorSeed = {}): MirrorPool {
+    const n = ++this.#count;
+    const poolName = seed.poolName ?? `mirror${n}`;
+    const guid = seed.guid ?? `5${n}`;
+    const plugged = seed.plugged ?? [true, true];
+    const listed = seed.listed ?? plugged;
+    const sideOf = (index: 0 | 1): MirrorSide => {
+      const id = `disk-${n}${"ab"[index]}`;
+      const busId = `3-${n}.${index + 1}`;
+      const device = `sdm${n}${"ab"[index]}`;
+      if (plugged[index]) {
+        const serial = `M${n}-${index}`;
+        this.usb.addDevice({ busId, vendor: "0781", product: "5583", serial, bound: seed.imported ?? false, blockDevices: [device] });
+      }
+      const member = { vdevGuid: `8${n}${index}`, disk: device, partitionUuid: null, partitionNumber: null, wholeDisk: true };
+      return { id, label: `Disk ${id}`, busId, member };
+    };
+    const sides = [sideOf(0), sideOf(1)] as const;
+    const present = sides.filter((_, index) => listed[index]);
+    this.zfsHost.addPool({
+      name: poolName,
+      guid,
+      imported: seed.imported ?? false,
+      devices: present.map((side) => side.member.disk),
+      members: present.map((side) => side.member),
+      absentMembers: sides.filter((_, index) => !listed[index]).map((side) => side.member.vdevGuid),
+      layout: "mirror",
+      datasets: seed.datasets ?? [],
+    });
+    const poolId = `pool-${poolName}`;
+    const secondAdded = seed.secondAdded ?? true;
+    const now = new Date().toISOString();
+    const diskOf = ({ id, label, busId }: MirrorSide, index: number) => ({
+      id,
+      label,
+      usbVendor: "0781",
+      usbProduct: "5583",
+      usbSerial: `M${n}-${index}`,
+      usbPort: busId,
+      usbModel: "Fake Disk",
+      sizeBytes: 1_000_000_000_000,
+    });
+    const [first, second] = sides;
+    if (secondAdded) addDisk(this.database.db, { disk: diskOf(second, 1), pools: [] }, now);
+    addDisk(
+      this.database.db,
+      {
+        disk: diskOf(first, 0),
+        pools: [
+          {
+            pool: { id: poolId, name: poolName, guid, layout: "mirror" },
+            members: [storedMemberOf(first, true), storedMemberOf(second, secondAdded)],
+          },
+        ],
+      },
+      now,
+    );
+    sides.forEach((side, index) => {
+      const since = seed.missingSince?.[index] ?? null;
+      if (since !== null) markMemberMissing(this.database.db, poolId, side.member.vdevGuid, since);
+    });
+    return { poolId, poolName, guid, sides };
   }
 
   /** The Disk's row as saved. */

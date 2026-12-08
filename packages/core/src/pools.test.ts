@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   addDisk,
+  addPoolMember,
+  clearMembersMissing,
   clearPoolProblem,
   deleteDatasetRetention,
   disks,
@@ -10,11 +12,13 @@ import {
   getPoolByGuid,
   getPoolRetention,
   IN_MEMORY,
+  linkPoolMember,
   listAllPoolMembers,
   listDatasetRetention,
   listPoolMembers,
   listPools,
   listPoolsOnDisk,
+  markMemberMissing,
   migrate,
   moveDatasetRetention,
   openDatabase,
@@ -24,6 +28,7 @@ import {
   recordPoolSpace,
   saveDatasetRetention,
   savePoolRetention,
+  setPoolLayout,
   setPoolProblem,
   type Database,
   type NewDisk,
@@ -200,6 +205,49 @@ describe("addDisk", () => {
     ).toThrow(/unique/i);
     expect(getDisk(database.db, "d3")).toBeUndefined();
   });
+
+  describe("a Mirror's side on no Disk", () => {
+    const incomplete = { code: "pool-incomplete", message: "Add its other disk.", at: NOW };
+    const onPartition2 = { partitionUuid: "part-2", partitionNumber: 2, wholeDisk: false };
+
+    beforeEach(() => {
+      addDisk(
+        database.db,
+        {
+          disk: disk("d1", "Photos"),
+          pools: [
+            { pool: pool("m", "mirror", { layout: "mirror" }), members: [member("d1", "v1"), member(null, "v2")], problem: incomplete },
+          ],
+        },
+        NOW,
+      );
+    });
+
+    it("saves a new Pool with its problem", () => {
+      expect(getPool(database.db, "m")).toMatchObject({ problemCode: "pool-incomplete", problemMessage: "Add its other disk." });
+    });
+
+    it("links it to the Disk that holds it, with its device facts, and clears pool-incomplete", () => {
+      addDisk(
+        database.db,
+        { disk: disk("d2", "Archive"), pools: [], links: [{ poolId: "m", vdevGuid: "v2", device: onPartition2 }] },
+        LATER,
+      );
+
+      expect(listPoolMembers(database.db, "m")).toEqual(
+        expect.arrayContaining([expect.objectContaining({ diskId: "d2", vdevGuid: "v2", partitionUuid: "part-2", partitionNumber: 2 })]),
+      );
+      expect(getPool(database.db, "m")).toMatchObject({ problemCode: null, problemMessage: null });
+    });
+
+    it("saves nothing when the side to link is on a Disk already", () => {
+      const link = { poolId: "m", vdevGuid: "v1", device: onPartition2 };
+
+      expect(() => addDisk(database.db, { disk: disk("d2", "Archive"), pools: [], links: [link] }, LATER)).toThrow(/no member v1/);
+      expect(getDisk(database.db, "d2")).toBeUndefined();
+      expect(getPool(database.db, "m")?.problemCode).toBe("pool-incomplete");
+    });
+  });
 });
 
 describe("pool queries", () => {
@@ -321,6 +369,60 @@ describe("fillPoolMember", () => {
       partitionNumber: null,
       wholeDisk: null,
     });
+  });
+});
+
+describe("mirror members", () => {
+  /** Disk d1 with Mirror p1, whose other side v2 is on no added Disk, and Disk d2 added with no Pool. */
+  beforeEach(() => {
+    addDisk(
+      database.db,
+      {
+        disk: disk("d1", "Photos"),
+        pools: [{ pool: pool("p1", "tank", { layout: "mirror" }), members: [member("d1", "v1"), member(null, "v2", { wholeDisk: null })] }],
+      },
+      NOW,
+    );
+    addDisk(database.db, { disk: disk("d2", "Archive"), pools: [] }, NOW);
+  });
+
+  it("links the member on no Disk by its vdev GUID, with its device facts, once", () => {
+    const device = { partitionUuid: "part-2", partitionNumber: 2, wholeDisk: false };
+    expect(linkPoolMember(database.db, "p1", "v2", "d2", device)).toBe(true);
+    expect(listPoolMembers(database.db, "p1")).toEqual([
+      { poolId: "p1", diskId: "d1", vdevGuid: "v1", partitionUuid: null, partitionNumber: null, wholeDisk: true, missingSince: null },
+      { poolId: "p1", diskId: "d2", vdevGuid: "v2", ...device, missingSince: null },
+    ]);
+    expect(listPoolsOnDisk(database.db, "d2").map((row) => row.id)).toEqual(["p1"]);
+
+    expect(linkPoolMember(database.db, "p1", "v2", "d1", device)).toBe(false);
+    expect(linkPoolMember(database.db, "p1", "v1", "d2", device)).toBe(false);
+    expect(linkPoolMember(database.db, "p1", "v9", "d2", device)).toBe(false);
+  });
+
+  it("adds a member to a stored Pool and changes its layout", () => {
+    addDisk(database.db, { disk: disk("d3", "Spare"), pools: [{ pool: pool("p3", "solo"), members: [member("d3", "v3")] }] }, NOW);
+
+    addPoolMember(database.db, "p3", member(null, "v4", { wholeDisk: null }));
+    setPoolLayout(database.db, "p3", "mirror", LATER);
+
+    expect(getPool(database.db, "p3")).toMatchObject({ layout: "mirror", updatedAt: LATER });
+    expect(listPoolMembers(database.db, "p3").map((row) => [row.diskId, row.vdevGuid])).toEqual([
+      ["d3", "v3"],
+      [null, "v4"],
+    ]);
+    expect(() => addPoolMember(database.db, "p3", member(null, "v4"))).toThrow(/unique/i);
+  });
+
+  it("marks a member missing once, keeping when it was first missed, and clears every member", () => {
+    expect(markMemberMissing(database.db, "p1", "v2", NOW)).toBe(true);
+    expect(markMemberMissing(database.db, "p1", "v2", LATER)).toBe(false);
+    expect(markMemberMissing(database.db, "p1", "v9", LATER)).toBe(false);
+    expect(listPoolMembers(database.db, "p1").map((row) => row.missingSince)).toEqual([null, NOW]);
+
+    expect(clearMembersMissing(database.db, "p1")).toBe(true);
+    expect(clearMembersMissing(database.db, "p1")).toBe(false);
+    expect(listPoolMembers(database.db, "p1").map((row) => row.missingSince)).toEqual([null, null]);
   });
 });
 

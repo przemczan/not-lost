@@ -1,6 +1,8 @@
-import type { RunPage, RunSummary } from "@notlost/contracts";
+import type { PoolSummary, RunPage, RunSummary } from "@notlost/contracts";
+import { Alert } from "@notlost/design-system";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
+import { poolPath } from "../pools/index.ts";
 import {
   diskPath,
   dropNotice,
@@ -80,6 +82,45 @@ function OverviewNotice({ run }: { readonly run: RunSummary }) {
         {markSeen.isError && <span>Couldn't mark the run seen: {errorMessage(markSeen.error)}</span>}
       </span>
     </NoticeAlert>
+  );
+}
+
+const mirrorTitles = { "pool-degraded": "is degraded", "pool-incomplete": "is missing its other disk" } as const;
+
+export interface MirrorTrouble {
+  pool: PoolSummary;
+  title: string;
+  message: string;
+}
+
+/** The Pools with a Mirror member missing or not added (devices 0007), once each though a Mirror is on two Disks. */
+export function mirrorTroubles(disks: readonly { pools: readonly PoolSummary[] }[]): MirrorTrouble[] {
+  const troubles = new Map<string, MirrorTrouble>();
+  for (const pool of disks.flatMap((disk) => disk.pools)) {
+    const problem = pool.problem;
+    if (problem === null || troubles.has(pool.id)) continue;
+    if (problem.code === "pool-degraded" || problem.code === "pool-incomplete") {
+      troubles.set(pool.id, { pool, title: `Pool ${pool.name} ${mirrorTitles[problem.code]}`, message: problem.message });
+    }
+  }
+  return [...troubles.values()];
+}
+
+/** One warning per troubled Mirror, with its message and a link to its Pool page. */
+export function MirrorNotices({ troubles }: { readonly troubles: readonly MirrorTrouble[] }) {
+  return (
+    <section aria-label="Pool notices" className="flex flex-col gap-3">
+      {troubles.map(({ pool, title, message }) => (
+        <Alert key={pool.id} tone="warning" title={title}>
+          <span className="flex flex-col gap-1.5">
+            <span>{message}</span>
+            <Link to={poolPath(pool.id)} className={linkClass}>
+              Open {pool.name}
+            </Link>
+          </span>
+        </Alert>
+      ))}
+    </section>
   );
 }
 
