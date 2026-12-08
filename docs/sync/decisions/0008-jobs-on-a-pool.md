@@ -20,7 +20,7 @@ A job has had a disk and a destination folder "in the disk's pool" ([0001](0001-
 - The **Pool** field: a Pool NotLost knows. Destinations can't overlap on one **Pool** (`destination-overlaps`), with the same rule as [0001](0001-sync-job-and-terms.md). Jobs on different Pools of one Disk never overlap, as their files are in different pools.
 - Runs of one Pool go through the Pool's queue one at a time, in queued order; the Pool wakes when its queue gets its first run, and its Disks sleep as [devices 0007](../../devices/decisions/0007-waking-leases-and-degraded-pools.md) says. Runs of different Pools may run at the same time, on one Disk too. The queue is the `sync_runs` rows of the Pool (`pool_id`).
 - A run copies the Pool's name and its Disks' labels when it is queued, so History still names where a run went after the Pool is gone.
-- The schedule view's `diskId` filter becomes `poolId`; filtering by a Disk lists the jobs of each of its Pools.
+- The job list and the schedule view gain a `poolId` filter. Their `diskId` filter stays, for the Disk's page, and lists the jobs of each Pool on that Disk, so a Mirror Pool's job shows under both of its Disks. How the timeline draws its lanes, per Disk or per Pool, is for the "Design the storage management screens" Task.
 - **Moving nas-sync config over** ([0007](0007-nas-sync-import.md)): each imported device becomes a Disk with one Pool, and its jobs land on that Pool.
 - **Migration**: each job and run moves from its disk to the one Pool the migration gives that disk ([devices 0006](../../devices/decisions/0006-disks-pools-and-partitions.md)). Names, folders, schedules, the catch-up baseline, queued runs and History are unchanged.
 

@@ -29,7 +29,7 @@ A pool or USB device may be changed only if it is **known**:
 
 The helper reads `disks`, `pools` and `smb_shares` through `listKnownDisks(db)` and `readSmbShare(db, id)` from `@notlost/core`. They select **identity columns only**: no job, run or settings data. The database is opened read-only for each check, so the helper never holds a stale cache.
 
-**System pools are never touched**: the pool holding `/` and every pool in `NOTLOST_PROTECTED_POOLS`. This check runs **before** the table lookup, so it holds even when a `disks` row names one.
+**System pools are never touched**: the pool holding `/` and every pool in `NOTLOST_PROTECTED_POOLS`. This check runs **before** the table lookup, so it holds even when a stored row names one.
 
 ### Known datasets
 
