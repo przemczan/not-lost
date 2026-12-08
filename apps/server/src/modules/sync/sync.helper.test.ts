@@ -31,7 +31,7 @@ beforeEach(async () => {
   helper.fakes.rsync.setTree(join(poolRoot, "tank", "backups/photos"), { "keep.jpg": 4, "old/a.jpg": 1, "old/b.jpg": 1 });
 
   helper.fakes.usb.addDevice({ busId: "2-1", vendor: "0781", product: "5583", serial: "S1", blockDevices: ["sdb"] });
-  const poolGuid = helper.fakes.zfs.addPool({ name: "tank", devices: ["sdb"] });
+  const poolGuid = helper.fakes.zfsHost.addPool({ name: "tank", devices: ["sdb"] });
   server = await startTestServer({
     databasePath: helper.host.databasePath,
     helper: createHelperClient({ socketPath: helper.socketPath, callTimeoutMs: 5000 }),

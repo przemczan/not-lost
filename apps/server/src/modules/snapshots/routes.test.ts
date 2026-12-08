@@ -8,7 +8,7 @@ import {
   snapshotSummarySchema,
 } from "@notlost/contracts";
 import { insertDisk } from "@notlost/core";
-import { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
+import { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HelperError, HelperUnavailable } from "../../helper/index.ts";
 import { startTestServer, type TestServer } from "../../test-support.ts";
@@ -16,13 +16,13 @@ import { createFakeHelperClient, type FakeHelperClient } from "../disks/testing.
 
 let server: TestServer;
 let usb: FakeUsbPort;
-let zfs: FakeZfsPort;
+let zfsHost: FakeZfsHost;
 let helper: FakeHelperClient;
 
 beforeEach(async () => {
   usb = new FakeUsbPort();
-  zfs = new FakeZfsPort();
-  helper = createFakeHelperClient({ usb, zfs });
+  zfsHost = new FakeZfsHost();
+  helper = createFakeHelperClient({ usb, zfsHost });
   server = await startTestServer({ helper, diskTimings: { presenceIntervalMs: 20, wakePollMs: 5 } });
 });
 
@@ -34,7 +34,7 @@ afterEach(async () => {
 async function disk(id: string, options: { readonly awake?: boolean } = {}): Promise<void> {
   const awake = options.awake !== false;
   usb.addDevice({ busId: `2-${id}`, vendor: "0781", product: "5583", serial: `S-${id}`, bound: awake, blockDevices: [`sd-${id}`] });
-  const poolGuid = zfs.addPool({ name: `pool-${id}`, imported: awake, devices: [`sd-${id}`], datasets: [{ name: "data" }] });
+  const poolGuid = zfsHost.addPool({ name: `pool-${id}`, imported: awake, devices: [`sd-${id}`], datasets: [{ name: "data" }] });
   insertDisk(
     server.app.database.db,
     {
@@ -128,7 +128,7 @@ describe("the snapshot routes", () => {
 
     it("answer 409 confirmation-required for an Other snapshot without confirmOther", async () => {
       await disk("d1");
-      zfs.addSnapshot({ dataset: "pool-d1/data", name: "autosnap_2026-03-01_daily" });
+      zfsHost.addSnapshot({ dataset: "pool-d1/data", name: "autosnap_2026-03-01_daily" });
       const names = { names: ["autosnap_2026-03-01_daily"] };
 
       const refused = await post("/api/disks/d1/snapshots/remove", names);

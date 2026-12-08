@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resolveParentDisks } from "../../src/real/blockDevices.ts";
-import { RealZfsPort } from "../../src/real/zfs.ts";
+import { ZfsFileSystem } from "../../src/real/zfsFileSystem.ts";
 import { RecordingRunner } from "../support/recordingRunner.ts";
 
 describe("resolveParentDisks", () => {
@@ -34,7 +34,7 @@ describe("resolveParentDisks", () => {
     expect(await resolveParentDisks(["/var/pools/file.img", "missing"], locations)).toEqual([]);
   });
 
-  it("gives the ZFS adapter's pools the parent disks of their leaf vdevs", async () => {
+  it("gives the ZFS file system's pools the parent disks of their leaf vdevs", async () => {
     const blockDevices = { devRoot: path.join(root, "dev"), sysfsRoot: path.join(root, "sys") };
     const importable = [
       "   pool: vault",
@@ -62,7 +62,7 @@ describe("resolveParentDisks", () => {
       .reply({ stdout: importable })
       .reply({ stdout: "tank\t7\t100\t10\t90\tONLINE\n" })
       .reply({ stdout: status });
-    const port = new RealZfsPort({ runner, blockDevices });
+    const port = new ZfsFileSystem({ runner, blockDevices });
 
     expect((await port.listImportablePools()).map((pool) => pool.devices)).toEqual([["sdb", "sdc"]]);
     expect((await port.listImportedPools()).map((pool) => pool.devices)).toEqual([["sdb"]]);

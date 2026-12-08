@@ -1,0 +1,44 @@
+# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE /dev/sdb, a 1 TB USB disk with a GPT: partition 1 a ZFS member of pool vault, partition 2 ext4 labelled photos, a dm-crypt holder below the disk
+# Hand-written from util-linux's documented output format (lsblk(8)/wipefs(8) --json); the Acceptance Task re-records it on the NAS.
+{
+   "blockdevices": [
+      {
+         "name": "sdb",
+         "partuuid": null,
+         "parttype": null,
+         "size": 1000204886016,
+         "fstype": null,
+         "label": null,
+         "pttype": "gpt",
+         "children": [
+            {
+               "name": "sdb2",
+               "partuuid": "0b5e1a7c-24d3-4f6e-9a81-5c7d3e2f1a90",
+               "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4",
+               "size": 200000000000,
+               "fstype": "ext4",
+               "label": "photos",
+               "pttype": "gpt"
+            },
+            {
+               "name": "sdb1",
+               "partuuid": "7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917",
+               "parttype": "6a898cc3-1dd2-11b2-99a6-080020736631",
+               "size": 800000000000,
+               "fstype": "zfs_member",
+               "label": "vault",
+               "pttype": "gpt"
+            },
+            {
+               "name": "luks-3c9e",
+               "partuuid": null,
+               "parttype": null,
+               "size": 1048576,
+               "fstype": null,
+               "label": null,
+               "pttype": null
+            }
+         ]
+      }
+   ]
+}

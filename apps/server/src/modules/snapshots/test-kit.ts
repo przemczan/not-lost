@@ -57,7 +57,7 @@ export class SnapshotHarness {
   seedOn(datasets: readonly string[], ...seeds: SnapshotSeed[]): void {
     for (const seed of seeds) {
       for (const dataset of datasets) {
-        this.h.zfs.addSnapshot({
+        this.h.zfsHost.addSnapshot({
           dataset,
           name: seed.name,
           createdAtEpochSeconds: Date.parse(seed.createdAt) / 1000,
@@ -70,13 +70,15 @@ export class SnapshotHarness {
   }
 
   async names(pool: string): Promise<string[]> {
-    return [...new Set((await this.h.zfs.listSnapshots(pool)).map((snapshot) => snapshot.name))];
+    return [...new Set((await this.h.zfsHost.zfs.listSnapshots(pool)).map((snapshot) => snapshot.name))];
   }
 
   /** The names of one dataset's own snapshots, oldest first. */
   async namesOn(dataset: string): Promise<string[]> {
     const pool = dataset.split("/")[0] ?? dataset;
-    return (await this.h.zfs.listSnapshots(pool)).filter((snapshot) => snapshot.dataset === dataset).map((snapshot) => snapshot.name);
+    return (await this.h.zfsHost.zfs.listSnapshots(pool))
+      .filter((snapshot) => snapshot.dataset === dataset)
+      .map((snapshot) => snapshot.name);
   }
 
   /** Each `destroySnapshots` call's arguments, in order. */

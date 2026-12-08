@@ -1,0 +1,2 @@
+# source: wipefs --no-act --json /dev/sdb, a new disk with no signature: wipefs prints nothing at all
+# Hand-written from util-linux's documented output format (lsblk(8)/wipefs(8) --json); the Acceptance Task re-records it on the NAS.

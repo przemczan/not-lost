@@ -1,6 +1,6 @@
 import { jobDetailSchema, scheduleTimelineRoute, upcomingRunsRoute, type Schedule } from "@notlost/contracts";
 import { eq, insertDisk, insertSyncJob, insertSyncRun, syncRuns, type NewSyncRun } from "@notlost/core";
-import { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
+import { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeClock, startTestServer, type TestServer } from "../../../test-support.ts";
 import { createFakeHelperClient } from "../../disks/testing.ts";
@@ -24,7 +24,7 @@ async function start(options: { signedIn?: boolean } = {}): Promise<TestServer> 
     clock: fakeClock(NOW).clock,
     timeZone: WARSAW,
     timers,
-    helper: createFakeHelperClient({ usb: new FakeUsbPort(), zfs: new FakeZfsPort() }),
+    helper: createFakeHelperClient({ usb: new FakeUsbPort(), zfsHost: new FakeZfsHost() }),
   });
   if (options.signedIn !== false) await server.signIn();
   await server.app.services.sync.ready;

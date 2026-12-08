@@ -1,12 +1,12 @@
 import { readFile } from "node:fs/promises";
 import type { KnownDisk } from "@notlost/core";
-import { usbFingerprint, type Dataset, type ImportedPool, type UsbDisk, type UsbPort, type ZfsPort } from "@notlost/host";
+import { usbFingerprint, type Dataset, type ImportedPool, type FileSystemPort, type UsbDisk, type UsbPort } from "@notlost/host";
 import { parseMountInfo } from "./mountinfo.ts";
 import { notAllowed, notFound } from "./failure.ts";
 
 export interface TargetGuardOptions {
   readonly usb: UsbPort;
-  readonly zfs: ZfsPort;
+  readonly fileSystem: FileSystemPort;
   /** Opens the database read-only, reads the identity of the known disks and closes it: no stale cache. */
   readonly readKnownDisks: () => KnownDisk[];
   /** `NOTLOST_PROTECTED_POOLS`. */
@@ -76,7 +76,7 @@ export class TargetGuard {
   /** A pool that is imported and known, and not a system pool. `NotAllowed` or `NotFound` otherwise. */
   async knownImportedPool(name: string): Promise<ImportedPool> {
     await this.refuseSystemPool(name);
-    const pool = (await this.options.zfs.listImportedPools()).find((candidate) => candidate.name === name);
+    const pool = (await this.options.fileSystem.listImportedPools()).find((candidate) => candidate.name === name);
     if (pool === undefined) throw notFound(`Pool ${name} is not imported.`);
     if (!this.isKnownPoolGuid(pool.guid)) throw notAllowed(`Pool ${name} is not a known disk's.`);
     return pool;
@@ -88,7 +88,7 @@ export class TargetGuard {
    */
   async knownDataset(name: string): Promise<KnownDataset> {
     const pool = await this.knownImportedPool(poolOfDataset(name));
-    const datasets = await this.options.zfs.listDatasets(pool.name);
+    const datasets = await this.options.fileSystem.listDatasets(pool.name);
     const dataset = datasets.find((candidate) => candidate.name === name);
     if (dataset === undefined) throw notFound(`Dataset ${name} does not exist.`);
     return { pool, dataset, datasets };

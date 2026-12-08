@@ -78,7 +78,7 @@ describe("adding a disk", () => {
 
   it("refuses a disk with more than one pool", async () => {
     const device = plug({ poolName: "one", guid: "1", blockDevices: ["sdb"] });
-    h.zfs.addPool({ name: "two", guid: "2", devices: ["sdb"] });
+    h.zfsHost.addPool({ name: "two", guid: "2", devices: ["sdb"] });
     const { additionId } = await startAndFollow(device.busId);
 
     await tick(0);

@@ -106,7 +106,7 @@ describe("usb.unbind", () => {
   it("refuses with Busy a device that holds an imported pool, leaving it bound", async () => {
     host.fakes.usb.addDevice({ busId: "2-4", vendor: "1111", product: "2222", serial: "", bound: true, blockDevices: ["sdx"] });
     host.seedDisk({ vendor: "1111", product: "2222", serial: "" });
-    host.fakes.zfs.addPool({ name: "twin", guid: "444", imported: true, devices: ["sdx"] });
+    host.fakes.zfsHost.addPool({ name: "twin", guid: "444", imported: true, devices: ["sdx"] });
     expect(await codeOf(handlers()["usb.unbind"]({ busId: "2-4" }, call))).toBe("Busy");
     expect(await host.fakes.usb.status("2-4")).toBe("bound");
   });
@@ -114,7 +114,7 @@ describe("usb.unbind", () => {
   it("unbinds a device whose pool was exported", async () => {
     host.fakes.usb.addDevice({ busId: "2-4", vendor: "1111", product: "2222", serial: "S", bound: true, blockDevices: ["sdx"] });
     host.seedDisk({ vendor: "1111", product: "2222", serial: "S" });
-    host.fakes.zfs.addPool({ name: "exported", guid: "555", devices: ["sdx"] });
+    host.fakes.zfsHost.addPool({ name: "exported", guid: "555", devices: ["sdx"] });
     await handlers()["usb.unbind"]({ busId: "2-4" }, call);
     expect(await host.fakes.usb.status("2-4")).toBe("unbound");
   });
@@ -157,7 +157,7 @@ describe("usb.spinDown", () => {
 
   it("refuses with Busy while a pool on the device is still imported", async () => {
     host.seedDisk({ vendor: "1111", product: "2222", serial: "S" });
-    host.fakes.zfs.addPool({ name: "tank", guid: "444", imported: true, devices: ["sdx"] });
+    host.fakes.zfsHost.addPool({ name: "tank", guid: "444", imported: true, devices: ["sdx"] });
     expect(await codeOf(handlers()["usb.spinDown"]({ busId: "2-4" }, call))).toBe("Busy");
     expect(host.fakes.usb.spunDown).toEqual([]);
   });

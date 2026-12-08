@@ -1,0 +1,25 @@
+# source: wipefs --no-act --json /dev/sdb, a 1 TB USB disk with a GPT: the primary header, the backup header and the protective MBR
+# Hand-written from util-linux's documented output format (lsblk(8)/wipefs(8) --json); the Acceptance Task re-records it on the NAS.
+{
+   "signatures": [
+      {
+         "device": "sdb",
+         "offset": "0x200",
+         "type": "gpt",
+         "uuid": null,
+         "label": null
+      },{
+         "device": "sdb",
+         "offset": "0xe8e0db5e00",
+         "type": "gpt",
+         "uuid": null,
+         "label": null
+      },{
+         "device": "sdb",
+         "offset": "0x1fe",
+         "type": "PMBR",
+         "uuid": null,
+         "label": null
+      }
+   ]
+}

@@ -13,45 +13,6 @@ export function isSupportedZfsVersion(version: ZfsVersion): boolean {
   return version.major > 2 || (version.major === 2 && version.minor >= 1);
 }
 
-export interface ImportablePool {
-  readonly name: string;
-  /** Decimal text: a GUID does not fit a JavaScript number. */
-  readonly guid: string;
-  readonly state: string;
-  /** Another system holds the pool: importing needs force. */
-  readonly heldElsewhere: boolean;
-  /** Kernel names of the disks holding the pool's leaf vdevs, such as `sdb`. Empty for file-backed vdevs. */
-  readonly devices: readonly string[];
-}
-
-export interface ImportedPool {
-  readonly name: string;
-  readonly guid: string;
-  readonly sizeBytes: number;
-  readonly allocatedBytes: number;
-  readonly freeBytes: number;
-  readonly health: string;
-  /** Kernel names of the disks holding the pool's leaf vdevs, such as `sdb`. Empty for file-backed vdevs. */
-  readonly devices: readonly string[];
-}
-
-export type CanMount = "on" | "off" | "noauto";
-
-export type DatasetType = "filesystem" | "volume";
-
-export interface Dataset {
-  readonly name: string;
-  /** Volumes are listed so their snapshots can be chosen by dataset; they are never mounted (snapshots 0005). */
-  readonly type: DatasetType;
-  readonly mounted: boolean;
-  /** `null` for `none`, `legacy` and `-`, and for a volume. */
-  readonly mountpoint: string | null;
-  /** `null` for a volume. */
-  readonly canMount: CanMount | null;
-  /** `encryption` is anything but `off`. */
-  readonly encrypted: boolean;
-}
-
 export interface Snapshot {
   /** `pool/dataset@name` */
   readonly fullName: string;
@@ -110,16 +71,12 @@ export interface DestroySnapshotsOutcome {
 
 export const HOLD_TAG = "notlost";
 
+/** The GPT type `zpool create` gives its own partitions, and so ZFS's `FileSystemPort.partitionType` (platform 0015). */
+export const ZFS_PARTITION_TYPE = "6A898CC3-1DD2-11B2-99A6-080020736631";
+
+/** What only ZFS has (platform 0015): pools, datasets and mounting are on `FileSystemPort`. */
 export interface ZfsPort {
   version(): Promise<ZfsVersion>;
-  listImportablePools(): Promise<ImportablePool[]>;
-  listImportedPools(): Promise<ImportedPool[]>;
-  /** Never forced unless asked. Throws `PoolInUseElsewhere` when another system holds the pool. */
-  importPool(guid: string, options?: { readonly force?: boolean }): Promise<void>;
-  exportPool(pool: string): Promise<void>;
-  listDatasets(pool: string): Promise<Dataset[]>;
-  mountDataset(name: string): Promise<void>;
-  unmountDataset(name: string): Promise<void>;
   listSnapshots(pool: string): Promise<Snapshot[]>;
   /** Recursive below `dataset`: one same-named snapshot on it and every dataset below it, in one atomic command. */
   createSnapshot(dataset: string, name: string, options?: { readonly label?: string }): Promise<void>;

@@ -1,4 +1,5 @@
-import type { CanMount, Dataset, DatasetType, Snapshot, SnapshotHold, ZfsVersion } from "../../ports/zfs.ts";
+import type { CanMount, Dataset, DatasetType } from "../../ports/fileSystem.ts";
+import type { Snapshot, SnapshotHold, ZfsVersion } from "../../ports/zfs.ts";
 import { parseCount, required, tabRows } from "./text.ts";
 
 export const DATASET_TYPES = "filesystem,volume";

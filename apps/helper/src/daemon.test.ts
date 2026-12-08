@@ -63,7 +63,7 @@ describe("shutdown through the daemon", () => {
     const poolRoot = join(helper.host.mountRoot, "..", "pools");
     mkdirSync(join(poolRoot, "tank", "data"), { recursive: true });
     relocateMountpoints(helper.fakes, poolRoot);
-    const guid = helper.fakes.zfs.addPool({ name: "tank", imported: true, datasets: [{ name: "data" }] });
+    const guid = helper.fakes.zfsHost.addPool({ name: "tank", imported: true, datasets: [{ name: "data" }] });
     helper.host.seedDisk({ poolName: "tank", poolGuid: guid });
     const control = controllableRun();
     helper.fakes.rsync.start = () => control.run;
@@ -115,8 +115,8 @@ describe("disk identity fields through the daemon", () => {
       sizeBytes: 1024,
     });
     helper.fakes.usb.addDevice({ busId: "2-2", vendor: "0781", product: "5584" });
-    helper.fakes.zfs.addPool({ name: "other", guid: "222", devices: ["sdc"] });
-    helper.fakes.zfs.addPool({ name: "live", guid: "333", imported: true, devices: ["sdb", "sdd"] });
+    helper.fakes.zfsHost.addPool({ name: "other", guid: "222", devices: ["sdc"] });
+    helper.fakes.zfsHost.addPool({ name: "live", guid: "333", imported: true, devices: ["sdb", "sdd"] });
 
     const result = async (operation: string) => (await request(helper.socketPath, operation))[0]?.["result"];
     expect(await result("usb.list")).toMatchObject({

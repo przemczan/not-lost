@@ -239,3 +239,5 @@ Checked by the helper at every request, under the target's lock, just before the
 ## Testing
 
 `@notlost/helper/testing` exports `startTestHelper({ tmpDir })`: the real daemon on a temp socket with the fake host ports, a temp SQLite and a temp key file with the root check off. Every rule above has a refusal test next to its handler. The snapshot operations also have argv tests: `zfs.destroySnapshots`, `zfs.hold` and `zfs.release` never pass `-r` or `-R`, and a dataset of an unknown or system pool, or one not listed on its pool, is refused before any command runs.
+
+Two opt-in suites run the real commands. `pnpm test:zfs` in `packages/host` runs the ZFS commands. `pnpm test:disk` runs `lsblk`, `wipefs`, `sgdisk` and `udevadm settle` on loop devices made with `losetup` on a sparse file. It needs root and is never part of `pnpm test`.

@@ -10,7 +10,9 @@ How to install, upgrade and roll back NotLost on the NAS host, and how a maintai
 - Node 24.11 or newer at `/usr/bin/node`, or none at all: the installer installs Node 24 from NodeSource. It refuses to replace another major version.
 - ZFS 2.1 or newer if you want to use pools. The installer only checks for it and warns; it never installs or upgrades ZFS.
 
-The installer installs `rsync`, `cifs-utils`, `hdparm`, `smartmontools`, `openssl`, `curl` and `ca-certificates` with `apt`.
+The installer installs `rsync`, `cifs-utils`, `hdparm`, `smartmontools`, `gdisk`, `openssl`, `curl` and `ca-certificates` with `apt`.
+
+Disk preparation runs `sgdisk` (from `gdisk`), `wipefs` and `lsblk` (from `util-linux`) and `udevadm` (from `udev`). Only `gdisk` is new to most hosts; the others come with Debian.
 
 NotLost uses only `smartctl` from `smartmontools`. The Debian package also enables its own `smartd` service. Its default `-n standby` keeps it from spinning up a sleeping disk, and NotLost doesn't depend on it, so you can disable it with `systemctl disable --now smartmontools` if you don't want it.
 
@@ -90,19 +92,19 @@ It switches to the release the last upgrade replaced and restores the newest pre
 
 `sudo notlost <subcommand>` manages the install. It runs as root only; why, and how it keeps root away from the database and the key, is in [0005](decisions/0005-management-command.md).
 
-| Subcommand                                          | What it does                                                                                                                              |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `status`                                            | Version, services, helper, backup timer, health, master key, newest backup and host tools. Exits 1 on a problem.                          |
-| `setup`                                             | Installs a missing `rsync`, `cifs-utils`, `hdparm` or `smartmontools`, puts owners and modes back, enables the units, then runs `doctor`. |
-| `doctor`                                            | The same checks, reported only. Exits 1 on a problem.                                                                                     |
-| `backup`                                            | Backs up the database and `config.env` now.                                                                                               |
-| `restore <file>`                                    | Puts a backup back as the database.                                                                                                       |
-| `upgrade [--version <v>]`                           | Installs the latest or the given release.                                                                                                 |
-| `rollback`                                          | Returns to the previous release and the pre-migration database.                                                                           |
-| `reset-admin`                                       | Sets a new admin password.                                                                                                                |
-| `migrate-nas-sync <config.json> [--crontab <file>]` | Imports a `nas-sync` config and its schedules.                                                                                            |
-| `uninstall [--purge]`                               | Removes the app. Keeps config, key and data unless `--purge`.                                                                             |
-| `logs [journalctl options]`                         | Wraps `journalctl` for the NotLost units.                                                                                                 |
+| Subcommand                                          | What it does                                                                                                                                       |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`                                            | Version, services, helper, backup timer, health, master key, newest backup and host tools. Exits 1 on a problem.                                   |
+| `setup`                                             | Installs a missing `rsync`, `cifs-utils`, `hdparm`, `smartmontools` or `gdisk`, puts owners and modes back, enables the units, then runs `doctor`. |
+| `doctor`                                            | The same checks, reported only. Exits 1 on a problem.                                                                                              |
+| `backup`                                            | Backs up the database and `config.env` now.                                                                                                        |
+| `restore <file>`                                    | Puts a backup back as the database.                                                                                                                |
+| `upgrade [--version <v>]`                           | Installs the latest or the given release.                                                                                                          |
+| `rollback`                                          | Returns to the previous release and the pre-migration database.                                                                                    |
+| `reset-admin`                                       | Sets a new admin password.                                                                                                                         |
+| `migrate-nas-sync <config.json> [--crontab <file>]` | Imports a `nas-sync` config and its schedules.                                                                                                     |
+| `uninstall [--purge]`                               | Removes the app. Keeps config, key and data unless `--purge`.                                                                                      |
+| `logs [journalctl options]`                         | Wraps `journalctl` for the NotLost units.                                                                                                          |
 
 What `setup` and `doctor` check, and what `uninstall` removes, is in the [deployment spec](deployment-spec.md#notlost-setup-doctor-and-uninstall).
 

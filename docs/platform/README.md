@@ -34,7 +34,7 @@ How the app runs on the NAS host, root access, users, secrets and stack. Read it
 
 Each question names the Task expected to settle it, or says it is deferred.
 
-1. "Add the file-system port and the disk-preparation port to the host package and helper": check on a real host that the helper unit's sandbox lets `wipefs`, `sgdisk` and `udevadm settle` run, and update the [deployment spec](deployment-spec.md) and the [install guide](install.md) with the new host tools ([0016](decisions/0016-guards-for-destructive-operations.md)).
+1. "Record disk management acceptance on the NAS host": check on the real host that the helper unit's sandbox lets `lsblk`, `wipefs`, `sgdisk`, `udevadm settle` and `zpool labelclear` run. The host tools are in the [deployment spec](deployment-spec.md) and the [install guide](install.md), and a read of the unit settings found nothing that blocks them ([0016](decisions/0016-guards-for-destructive-operations.md)).
 2. Deferred: writing a partition into free space on a Disk NotLost already manages; v1 partitions only a disk being prepared ([0016](decisions/0016-guards-for-destructive-operations.md)).
 3. Deferred: a secure erase of a disk; a wipe removes signatures and the partition table only ([0015](decisions/0015-file-system-port.md)).
 

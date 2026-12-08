@@ -1,16 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { PoolInUseElsewhere, ZfsOperationFailed } from "../errors.ts";
 import { isSupportedZfsVersion, type ZfsPort } from "../ports/zfs.ts";
 
 export interface ZfsHarness {
   readonly port: ZfsPort;
   /**
-   * A new pool, exported, with the root dataset, the filesystems `data`, `data/child` and `other`, and the volume
-   * `vol`. Names are unique per call.
+   * A new imported pool with the root dataset, the filesystems `data`, `data/child` and `other`, and the volume `vol`,
+   * and no snapshot. Names are unique per call.
    */
-  createExportedPool(): Promise<{ name: string; guid: string }>;
-  /** A new exported pool that another system holds. Absent when the host cannot simulate it. */
-  createPoolHeldElsewhere?(): Promise<{ name: string; guid: string }>;
+  createImportedPool(): Promise<string>;
   /** Clones `dataset@snapshot` to a new dataset in the same pool. Absent when the host cannot. */
   createClone?(snapshot: string, cloneName: string): Promise<void>;
   cleanup(): Promise<void>;
@@ -28,78 +25,10 @@ export function describeZfsContract(name: string, makeHarness: () => Promise<Zfs
       await harness.cleanup();
     });
 
-    async function importedPool(): Promise<string> {
-      const pool = await harness.createExportedPool();
-      await port.importPool(pool.guid);
-      return pool.name;
-    }
+    const importedPool = () => harness.createImportedPool();
 
     it("reports a supported OpenZFS version", async () => {
       expect(isSupportedZfsVersion(await port.version())).toBe(true);
-    });
-
-    it("lists an exported pool as importable, and an imported one as imported", async () => {
-      const pool = await harness.createExportedPool();
-      expect(await port.listImportablePools()).toContainEqual(
-        expect.objectContaining({ name: pool.name, guid: pool.guid, heldElsewhere: false, devices: expect.any(Array) }),
-      );
-      expect((await port.listImportedPools()).map((imported) => imported.name)).not.toContain(pool.name);
-
-      await port.importPool(pool.guid);
-      expect((await port.listImportablePools()).map((importable) => importable.name)).not.toContain(pool.name);
-      expect(await port.listImportedPools()).toContainEqual(
-        expect.objectContaining({
-          name: pool.name,
-          guid: pool.guid,
-          health: "ONLINE",
-          sizeBytes: expect.any(Number),
-          devices: expect.any(Array),
-        }),
-      );
-
-      await port.exportPool(pool.name);
-      expect((await port.listImportablePools()).map((importable) => importable.name)).toContain(pool.name);
-    });
-
-    it("fails to import a pool that does not exist", async () => {
-      await expect(port.importPool("1")).rejects.toBeInstanceOf(ZfsOperationFailed);
-    });
-
-    it("refuses a pool held by another system unless forced", async ({ skip }) => {
-      const createPoolHeldElsewhere = harness.createPoolHeldElsewhere?.bind(harness);
-      skip(createPoolHeldElsewhere === undefined);
-      const pool = await createPoolHeldElsewhere!();
-      expect(await port.listImportablePools()).toContainEqual(expect.objectContaining({ name: pool.name, heldElsewhere: true }));
-      await expect(port.importPool(pool.guid)).rejects.toBeInstanceOf(PoolInUseElsewhere);
-      await port.importPool(pool.guid, { force: true });
-      expect((await port.listImportedPools()).map((imported) => imported.name)).toContain(pool.name);
-    });
-
-    it("lists filesystems and volumes, and mounts and unmounts one", async () => {
-      const pool = await importedPool();
-      const mountedState = async () => (await port.listDatasets(pool)).find((dataset) => dataset.name === `${pool}/data`)?.mounted;
-      const datasets = await port.listDatasets(pool);
-      expect(datasets.map((dataset) => dataset.name).toSorted()).toEqual(
-        [pool, `${pool}/data`, `${pool}/data/child`, `${pool}/other`, `${pool}/vol`].toSorted(),
-      );
-      const filesystems = datasets.filter((dataset) => dataset.type === "filesystem");
-      expect(filesystems).toHaveLength(4);
-      expect(filesystems.every((dataset) => dataset.mounted && dataset.canMount === "on" && !dataset.encrypted)).toBe(true);
-      expect(filesystems.every((dataset) => dataset.mountpoint !== null)).toBe(true);
-      expect(datasets.find((dataset) => dataset.name === `${pool}/vol`)).toEqual({
-        name: `${pool}/vol`,
-        type: "volume",
-        mounted: false,
-        mountpoint: null,
-        canMount: null,
-        encrypted: false,
-      });
-
-      await port.unmountDataset(`${pool}/data/child`);
-      await port.unmountDataset(`${pool}/data`);
-      expect(await mountedState()).toBe(false);
-      await port.mountDataset(`${pool}/data`);
-      expect(await mountedState()).toBe(true);
     });
 
     it("takes a recursive snapshot of the pool with a label and lists it", async () => {

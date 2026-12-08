@@ -281,7 +281,7 @@ describe("a manual snapshot", () => {
     await expect(s.snapshots.create(asleep.id, { dataset: asleep.poolName })).rejects.toMatchObject({ code: "asleep" });
 
     // Exported behind the server's back: the next presence pass hasn't seen it yet.
-    await s.h.zfs.exportPool(disk.poolName);
+    await s.h.zfsHost.fileSystem.exportPool(disk.poolName);
     expect(s.h.disks.state(disk.id).poolImported).toBe(true);
     await expect(s.snapshots.create(disk.id, { dataset: disk.poolName })).rejects.toMatchObject({ code: "asleep" });
     s.h.client.failNext("zfs.listSnapshots", new HelperError("NotFound", `Pool ${disk.poolName} is not imported.`));
@@ -322,7 +322,7 @@ async function seeded() {
     { name: "notlost-auto-20260306T000000Z", createdAt: "2026-03-06T00:00:00Z" },
     { name: "autosnap_2026-03-07_daily", createdAt: "2026-03-07T00:00:00Z", usedBytes: 7 },
   );
-  s.h.zfs.addClone(`${disk.poolName}/data@notlost-auto-20260306T000000Z`, `${disk.poolName}/restore`);
+  s.h.zfsHost.addClone(`${disk.poolName}/data@notlost-auto-20260306T000000Z`, `${disk.poolName}/restore`);
   s.snapshots.registerViewedProvider(() => new Set([`${disk.poolName}/data@notlost-auto-20260305T000000Z`]));
   return disk;
 }
@@ -879,8 +879,8 @@ describe("retention", () => {
     expect(await retentionOf(`${pool}/data`)).toEqual({ source: "disk", from: null, policy: DEFAULT_RETENTION });
     expect(s.snapshots.retention.get(disk.id).datasets.map((dataset) => dataset.path)).toEqual(["dat", "data/gone"]);
 
-    s.h.zfs.addDataset(pool, { name: "data/gone" });
-    s.h.zfs.addDataset(pool, { name: "data/gone/below" });
+    s.h.zfsHost.addDataset(pool, { name: "data/gone" });
+    s.h.zfsHost.addDataset(pool, { name: "data/gone/below" });
     expect(await retentionOf(`${pool}/data/gone`)).toEqual({ source: "own", from: `${pool}/data/gone`, policy: policy(30) });
     expect(await retentionOf(`${pool}/data/gone/below`)).toEqual({ source: "parent", from: `${pool}/data/gone`, policy: policy(30) });
   });

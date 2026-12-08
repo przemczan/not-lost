@@ -7,6 +7,12 @@ export const SMART_TIMEOUT_MS = 60_000;
 export const ZFS_QUICK_TIMEOUT_MS = 30_000;
 /** Import and export wait for the pool's disks and can take minutes. */
 export const ZFS_POOL_TIMEOUT_MS = 300_000;
+/** `lsblk` and `wipefs --no-act` read a few sectors of one disk. */
+export const DISK_READ_TIMEOUT_MS = 30_000;
+/** `wipefs --all` and `sgdisk` write a few sectors at each end of a disk, then wait for the kernel to re-read it. */
+export const DISK_WRITE_TIMEOUT_MS = 120_000;
+/** `udevadm settle` waits for the events a new or wiped partition table makes. */
+export const UDEV_SETTLE_TIMEOUT_MS = 180_000;
 export const SMB_MOUNT_TIMEOUT_MS = 60_000;
 export const SMB_UNMOUNT_TIMEOUT_MS = 30_000;
 /** A runaway guard only: a first sync of a large share takes hours. */

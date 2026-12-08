@@ -1,4 +1,4 @@
-import type { ImportablePool, ImportedPool } from "../../ports/zfs.ts";
+import type { ImportablePool, ImportedPool } from "../../ports/fileSystem.ts";
 import { parseCount, required, tabRows } from "./text.ts";
 
 const VDEV_LINE = /^\t(\s*)(\S.*?)\s+(?:ONLINE|DEGRADED|FAULTED|OFFLINE|UNAVAIL|REMOVED|AVAIL|INUSE)\b/;

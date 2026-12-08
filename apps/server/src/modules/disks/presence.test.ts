@@ -1,4 +1,4 @@
-import { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
+import { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HelperClient } from "../../helper/index.ts";
 import { PresenceTracker } from "./presence.ts";
@@ -7,15 +7,15 @@ import { createFakeHelperClient } from "./testing.ts";
 const INTERVAL_MS = 5000;
 const LATENCY_MS = 100;
 
-let zfs: FakeZfsPort;
+let zfsHost: FakeZfsHost;
 let helper: HelperClient;
 let tracker: PresenceTracker;
 
 beforeEach(() => {
   vi.useFakeTimers();
-  zfs = new FakeZfsPort();
-  zfs.addPool({ name: "tank", guid: "1001", imported: true, heldElsewhere: false, devices: ["sdb"], datasets: [] });
-  const client = createFakeHelperClient({ usb: new FakeUsbPort(), zfs });
+  zfsHost = new FakeZfsHost();
+  zfsHost.addPool({ name: "tank", guid: "1001", imported: true, heldElsewhere: false, devices: ["sdb"], datasets: [] });
+  const client = createFakeHelperClient({ usb: new FakeUsbPort(), zfsHost });
   // The host is read when the call is made and answered a little later, as the real helper does.
   helper = {
     ...client,
@@ -44,7 +44,7 @@ describe("the presence tracker", () => {
 
     // A background pass reads the host, then an operation exports the pool before that pass answers.
     await vi.advanceTimersByTimeAsync(INTERVAL_MS - LATENCY_MS + 1);
-    await zfs.exportPool("tank");
+    await zfsHost.fileSystem.exportPool("tank");
     const refreshed = tracker.refresh();
     await vi.advanceTimersByTimeAsync(LATENCY_MS * 2);
     await refreshed;

@@ -75,7 +75,7 @@ describe("the presence poll", () => {
     await tick(15_000);
     expect(changes.length).toBe(before);
 
-    await h.zfs.exportPool(disk.poolName);
+    await h.zfsHost.fileSystem.exportPool(disk.poolName);
     await tick(5000);
     expect(changes.length).toBe(before + 1);
     expect(h.disks.state(disk.id).poolImported).toBe(false);
@@ -196,7 +196,7 @@ describe("waking", () => {
   it("goes straight to mounting when the pool is already imported", async () => {
     const disk = h.add({ imported: true, datasets: [{ name: "data" }] });
     await ready();
-    await h.zfs.unmountDataset(`${disk.poolName}/data`);
+    await h.zfsHost.fileSystem.unmountDataset(`${disk.poolName}/data`);
 
     await h.disks.wake(disk.id);
 
@@ -234,9 +234,9 @@ describe("waking", () => {
     });
     const other = h.add({ imported: true, datasets: [{ name: "plain" }] });
     await ready();
-    await h.zfs.unmountDataset(`${disk.poolName}/plain`);
-    await h.zfs.unmountDataset(`${disk.poolName}/secret`);
-    await h.zfs.unmountDataset(`${other.poolName}/plain`);
+    await h.zfsHost.fileSystem.unmountDataset(`${disk.poolName}/plain`);
+    await h.zfsHost.fileSystem.unmountDataset(`${disk.poolName}/secret`);
+    await h.zfsHost.fileSystem.unmountDataset(`${other.poolName}/plain`);
 
     await h.disks.wake(disk.id);
 
@@ -258,7 +258,7 @@ describe("waking", () => {
   it("wraps an unexpected error into the problem failed", async () => {
     const disk = h.add({ imported: true, datasets: [{ name: "data" }] });
     await ready();
-    await h.zfs.unmountDataset(`${disk.poolName}/data`);
+    await h.zfsHost.fileSystem.unmountDataset(`${disk.poolName}/data`);
     h.client.failNext("zfs.mount", new Error("kaboom"));
 
     await h.disks.wake(disk.id);

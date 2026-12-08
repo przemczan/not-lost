@@ -1,0 +1,26 @@
+# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE /dev/loop0, a 64 MiB sparse file attached with losetup --partscan, a GPT with one partition from sgdisk --new=1:0:0
+# Hand-written from util-linux's documented output format (lsblk(8)/wipefs(8) --json); the Acceptance Task re-records it on the NAS.
+{
+   "blockdevices": [
+      {
+         "name": "loop0",
+         "partuuid": null,
+         "parttype": null,
+         "size": 67108864,
+         "fstype": null,
+         "label": null,
+         "pttype": "gpt",
+         "children": [
+            {
+               "name": "loop0p1",
+               "partuuid": "c2e4a6b8-1d3f-4a5b-8c7d-9e0f1a2b3c4d",
+               "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4",
+               "size": 65011712,
+               "fstype": null,
+               "label": null,
+               "pttype": "gpt"
+            }
+         ]
+      }
+   ]
+}

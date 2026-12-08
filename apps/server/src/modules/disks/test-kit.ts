@@ -1,5 +1,5 @@
 import { getDisk, IN_MEMORY, insertDisk, migrate, openDatabase, type Database, type DiskRow } from "@notlost/core";
-import { FakeSmartPort, FakeUsbPort, FakeZfsPort, type FakeDatasetSeed } from "@notlost/host/fakes";
+import { FakeSmartPort, FakeUsbPort, FakeZfsHost, type FakeDatasetSeed } from "@notlost/host/fakes";
 import type { AuditRecord } from "../audit/audit-log.ts";
 import { createDiskDevices } from "./disk-service.ts";
 import { createFakeHelperClient, type FakeHelperClient } from "./testing.ts";
@@ -40,9 +40,9 @@ export interface KnownDisk {
 export class DiskHarness {
   readonly database: Database = openDatabase(IN_MEMORY);
   readonly usb = new FakeUsbPort();
-  readonly zfs = new FakeZfsPort();
+  readonly zfsHost = new FakeZfsHost();
   readonly smart = new FakeSmartPort();
-  readonly client: FakeHelperClient = createFakeHelperClient({ usb: this.usb, zfs: this.zfs, smart: this.smart });
+  readonly client: FakeHelperClient = createFakeHelperClient({ usb: this.usb, zfsHost: this.zfsHost, smart: this.smart });
   readonly audit: AuditRecord[] = [];
   #disks: DiskDevices | undefined;
   #count = 0;
@@ -87,7 +87,7 @@ export class DiskHarness {
       this.usb.addDevice({ busId, vendor, product, serial, bound: seed.bound ?? seed.imported ?? false, blockDevices });
     }
     const addPool = (): void => {
-      this.zfs.addPool({
+      this.zfsHost.addPool({
         name: poolName,
         guid,
         imported: seed.imported ?? false,

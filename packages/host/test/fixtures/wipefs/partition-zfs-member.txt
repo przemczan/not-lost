@@ -1,0 +1,19 @@
+# source: wipefs --no-act --json /dev/sdb1, a partition that is a ZFS member of pool vault (ZFS keeps several labels; wipefs lists the ones it finds)
+# Hand-written from util-linux's documented output format (lsblk(8)/wipefs(8) --json); the Acceptance Task re-records it on the NAS.
+{
+   "signatures": [
+      {
+         "device": "sdb1",
+         "offset": "0x3f000",
+         "type": "zfs_member",
+         "uuid": "5836271923084472102",
+         "label": "vault"
+      },{
+         "device": "sdb1",
+         "offset": "0x3e000",
+         "type": "zfs_member",
+         "uuid": "5836271923084472102",
+         "label": "vault"
+      }
+   ]
+}

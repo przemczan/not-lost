@@ -121,7 +121,7 @@ Commands:
   status                         Version in use, service, helper, timer and health state, master key,
                                  newest backup, host tools and the server's own report. Exits 1 on a
                                  problem.
-  setup                          Installs the missing rsync, cifs-utils, hdparm and smartmontools, puts
+  setup                          Installs the missing rsync, cifs-utils, hdparm, smartmontools and gdisk, puts
                                  owners and modes back, creates the service user, enables the units,
                                  then runs doctor.
                                  Never installs ZFS and never touches the master key.
@@ -338,6 +338,7 @@ missing_packages() {
   check_mount_cifs >/dev/null || printf 'cifs-utils\n'
   check_hdparm >/dev/null || printf 'hdparm\n'
   check_smartctl >/dev/null || printf 'smartmontools\n'
+  check_sgdisk >/dev/null || printf 'gdisk\n'
   return 0
 }
 

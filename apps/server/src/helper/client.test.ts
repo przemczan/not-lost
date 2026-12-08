@@ -25,7 +25,7 @@ beforeEach(async () => {
   mkdirSync(join(poolRoot, "tank"), { recursive: true });
   helper = await startTestHelper({ tmpDir });
   relocateMountpoints(helper.fakes, poolRoot);
-  const guid = helper.fakes.zfs.addPool({ name: "tank", imported: true, datasets: [] });
+  const guid = helper.fakes.zfsHost.addPool({ name: "tank", imported: true, datasets: [] });
   helper.host.seedDisk({ poolName: "tank", poolGuid: guid });
   client = createHelperClient({ socketPath: helper.socketPath, callTimeoutMs: 5000 });
 });

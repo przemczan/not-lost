@@ -30,7 +30,7 @@ afterEach(async () => {
 describe("the disks service on a real helper", () => {
   it("wakes and sleeps a disk through the socket, with the helper's own checks", async () => {
     helper.fakes.usb.addDevice({ busId: "2-1", vendor: "0781", product: "5583", serial: "S1", blockDevices: ["sdb"] });
-    const guid = helper.fakes.zfs.addPool({ name: "tank", devices: ["sdb"], datasets: [{ name: "data" }] });
+    const guid = helper.fakes.zfsHost.addPool({ name: "tank", devices: ["sdb"], datasets: [{ name: "data" }] });
     insertDisk(
       server.app.database.db,
       {
@@ -47,7 +47,7 @@ describe("the disks service on a real helper", () => {
       },
       new Date().toISOString(),
     );
-    const listImportable = vi.spyOn(helper.fakes.zfs, "listImportablePools");
+    const listImportable = vi.spyOn(helper.fakes.fileSystem, "listImportablePools");
     const { disks } = server.app.services;
     // The first pass ran before the disk was added; the next one sees it.
     await vi.waitFor(() => {

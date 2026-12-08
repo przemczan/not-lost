@@ -116,7 +116,7 @@ async function refuseLinkEscape(datasetMountpoint: string, target: string): Prom
 }
 
 async function destinationDirectory(context: HelperContext, pool: string, destinationPath: string): Promise<string> {
-  const { target, datasetMountpoint } = placeDestination(await context.ports.zfs.listDatasets(pool), pool, destinationPath);
+  const { target, datasetMountpoint } = placeDestination(await context.ports.fileSystem.listDatasets(pool), pool, destinationPath);
   await refuseLinkEscape(datasetMountpoint, target);
   return target;
 }

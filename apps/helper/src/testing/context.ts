@@ -1,21 +1,43 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { disks, generateSecretKey, migrate, openDatabase, smbShares, encryptSecret, loadSecretKey, type SecretKey } from "@notlost/core";
-import type { ZfsPort } from "@notlost/host";
-import { FakeRsyncPort, FakeSmartPort, FakeSmbPort, FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
+import type { FileSystemPort, ZfsPort } from "@notlost/host";
+import {
+  FakeDiskPreparation,
+  FakeRsyncPort,
+  FakeSmartPort,
+  FakeSmbPort,
+  FakeUsbPort,
+  FakeZfsHost,
+  type FakeFileSystem,
+  type FakeZfsPort,
+} from "@notlost/host/fakes";
 import { createHelperContext, type HelperContext } from "../context.ts";
 import type { HelperLogger } from "../types.ts";
 
 export interface HelperFakes {
   readonly usb: FakeUsbPort;
+  readonly zfsHost: FakeZfsHost;
+  readonly fileSystem: FakeFileSystem;
   readonly zfs: FakeZfsPort;
+  readonly diskPreparation: FakeDiskPreparation;
   readonly smb: FakeSmbPort;
   readonly rsync: FakeRsyncPort;
   readonly smart: FakeSmartPort;
 }
 
 export function createFakes(): HelperFakes {
-  return { usb: new FakeUsbPort(), zfs: new FakeZfsPort(), smb: new FakeSmbPort(), rsync: new FakeRsyncPort(), smart: new FakeSmartPort() };
+  const zfsHost = new FakeZfsHost();
+  return {
+    usb: new FakeUsbPort(),
+    zfsHost,
+    fileSystem: zfsHost.fileSystem,
+    zfs: zfsHost.zfs,
+    diskPreparation: new FakeDiskPreparation(),
+    smb: new FakeSmbPort(),
+    rsync: new FakeRsyncPort(),
+    smart: new FakeSmartPort(),
+  };
 }
 
 export interface LoggedLine {
@@ -69,6 +91,8 @@ export interface TestHostOptions {
   readonly fakes?: HelperFakes;
   /** Replaces the fake ZFS port in the context, such as a real one on a recording runner for argv tests. */
   readonly zfsPort?: ZfsPort;
+  /** Replaces the fake file-system port in the context the same way. */
+  readonly fileSystemPort?: FileSystemPort;
   readonly protectedPools?: readonly string[];
   readonly rootPool?: string | null;
   /** Leaves the key file out, to test `SecretKeyUnavailable`. */
@@ -90,7 +114,7 @@ export function createTestHost(options: TestHostOptions): TestHost {
   const logger = createCapturingLogger();
   const context = createHelperContext({
     version: "0.0.0-test",
-    ports: options.zfsPort === undefined ? fakes : { ...fakes, zfs: options.zfsPort },
+    ports: { ...fakes, zfs: options.zfsPort ?? fakes.zfs, fileSystem: options.fileSystemPort ?? fakes.fileSystem },
     openDb: () => openDatabase(databasePath, { readonly: true }),
     keyPath,
     requireRootOwnedKey: false,
@@ -133,11 +157,11 @@ export function createTestHost(options: TestHostOptions): TestHost {
 }
 
 /**
- * The fake ZFS port reports `/<dataset>` as mount point; this points each dataset that has one at `<root>/<dataset>`
+ * The fake file system reports `/<dataset>` as mount point; this points each dataset that has one at `<root>/<dataset>`
  * instead. A volume, or a filesystem without a mountpoint, keeps none.
  */
 export function relocateMountpoints(fakes: HelperFakes, root: string): void {
-  const original = fakes.zfs.listDatasets.bind(fakes.zfs);
-  fakes.zfs.listDatasets = async (pool) =>
+  const original = fakes.fileSystem.listDatasets.bind(fakes.fileSystem);
+  fakes.fileSystem.listDatasets = async (pool) =>
     (await original(pool)).map((dataset) => ({ ...dataset, mountpoint: dataset.mountpoint === null ? null : join(root, dataset.name) }));
 }

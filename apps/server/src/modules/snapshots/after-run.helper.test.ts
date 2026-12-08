@@ -77,7 +77,7 @@ function seedOld(datasets: readonly string[], ...dates: string[]): string[] {
     const name = `notlost-auto-${date}T000000Z`;
     const iso = `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T00:00:00Z`;
     return datasets.map((dataset) => {
-      harness.helper.fakes.zfs.addSnapshot({ dataset, name, createdAtEpochSeconds: Date.parse(iso) / 1000, usedBytes: 10 });
+      harness.helper.fakes.zfsHost.addSnapshot({ dataset, name, createdAtEpochSeconds: Date.parse(iso) / 1000, usedBytes: 10 });
       return `${dataset}@${name}`;
     });
   });

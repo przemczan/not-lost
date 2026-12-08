@@ -25,7 +25,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "test:zfs": "vitest run --config vitest.zfs.config.ts"
+    "test:zfs": "vitest run --config vitest.zfs.config.ts",
+    "test:disk": "vitest run --config vitest.disk.config.ts"
   },
   "devDependencies": {
     "@notlost/tsconfig": "workspace:*"

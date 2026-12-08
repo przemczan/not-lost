@@ -13,7 +13,7 @@ import {
   type Database,
 } from "@notlost/core";
 import { beforeEach, describe, expect, it } from "vitest";
-import { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
+import { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import { HelperError, HelperUnavailable } from "../../helper/index.ts";
 import { createFakeHelperClient } from "../disks/testing.ts";
 import { createJobService, type JobServiceDeps } from "./jobs.ts";
@@ -210,7 +210,7 @@ describe("create", () => {
   });
 
   it("goes through the helper's secrets.encrypt by default", async () => {
-    const helper = createFakeHelperClient({ usb: new FakeUsbPort(), zfs: new FakeZfsPort() });
+    const helper = createFakeHelperClient({ usb: new FakeUsbPort(), zfsHost: new FakeZfsHost() });
     const jobs = createJobService({
       database,
       clock: () => new Date(NOW),

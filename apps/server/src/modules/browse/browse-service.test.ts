@@ -320,7 +320,7 @@ describe("listing", () => {
 
   it("marks a folder of a dataset without that snapshot", async () => {
     const disk = await b.awakeDisk();
-    b.s.h.zfs.addSnapshot({ dataset: disk.poolName, name: SNAPSHOT });
+    b.s.h.zfsHost.addSnapshot({ dataset: disk.poolName, name: SNAPSHOT });
     b.folder("data", { entries: [], notInSnapshot: true }, SNAPSHOT);
 
     const page = await b.browse.listFiles(disk.id, inSnapshot("data"));
@@ -387,7 +387,7 @@ describe("the dataset scope", () => {
 
   it("browses a dataset in its own Other snapshot, and records only the dataset read", async () => {
     const { disk, backups, vm } = await sanoidDisk();
-    b.s.h.zfs.addSnapshot({ dataset: backups, name: AUTOSNAP });
+    b.s.h.zfsHost.addSnapshot({ dataset: backups, name: AUTOSNAP });
     b.folder("", { entries: [fileEntry("old.txt")] }, AUTOSNAP, backups);
     b.folder("vm", { entries: [], notInSnapshot: true }, AUTOSNAP, backups);
 
@@ -403,7 +403,7 @@ describe("the dataset scope", () => {
 
   it("points a whole-disk root without the snapshot to the datasets below that hold it", async () => {
     const { disk, backups, vm } = await sanoidDisk();
-    for (const dataset of [backups, vm]) b.s.h.zfs.addSnapshot({ dataset, name: AUTOSNAP });
+    for (const dataset of [backups, vm]) b.s.h.zfsHost.addSnapshot({ dataset, name: AUTOSNAP });
     b.folder("", { entries: [], notInSnapshot: true }, AUTOSNAP);
     b.folder("backups/vm", { entries: [fileEntry("disk.img")] }, AUTOSNAP);
 
@@ -422,8 +422,8 @@ describe("the dataset scope", () => {
 
   it("refuses a dataset the pool doesn't have, a volume, an unmounted one, and a snapshot no dataset in the scope has", async () => {
     const { disk, backups } = await sanoidDisk();
-    b.s.h.zfs.addSnapshot({ dataset: disk.poolName, name: SNAPSHOT });
-    b.s.h.zfs.addSnapshot({ dataset: `${disk.poolName}/backups2`, name: AUTOSNAP });
+    b.s.h.zfsHost.addSnapshot({ dataset: disk.poolName, name: SNAPSHOT });
+    b.s.h.zfsHost.addSnapshot({ dataset: `${disk.poolName}/backups2`, name: AUTOSNAP });
     const listIn = (dataset: string, snapshot?: string) => failure(b.browse.listFiles(disk.id, { dataset, snapshot, path: "", page: 1 }));
 
     expect((await listIn(`${disk.poolName}/nope`)).code).toBe("dataset-not-found");

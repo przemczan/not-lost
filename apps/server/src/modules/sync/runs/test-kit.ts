@@ -255,7 +255,7 @@ export class RunHarness {
   }
 
   addDisk(diskId = "d1", poolName = "tank"): void {
-    const poolGuid = this.helper.fakes.zfs.addPool({ name: poolName, imported: true });
+    const poolGuid = this.helper.fakes.zfsHost.addPool({ name: poolName, imported: true });
     mkdirSync(join(this.#poolRoot, poolName));
     insertDisk(
       this.database.db,
@@ -278,7 +278,7 @@ export class RunHarness {
 
   /** A child dataset of an added pool, such as `backups`, mounted in a folder of its own below the pool's. */
   addDataset(poolName: string, name: string): void {
-    this.helper.fakes.zfs.addDataset(poolName, { name });
+    this.helper.fakes.zfsHost.addDataset(poolName, { name });
     mkdirSync(join(this.#poolRoot, poolName, name), { recursive: true });
   }
 

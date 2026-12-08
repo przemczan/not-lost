@@ -98,13 +98,13 @@ const frame = (json: unknown, lines: readonly string[] = cron): string =>
 
 /** Disk A asleep at a new port, disk B with another pool than config.json says, disk D already added; C isn't plugged in. */
 function seedHost(test: TestHelper): void {
-  const { usb, zfs } = test.fakes;
+  const { usb, zfsHost } = test.fakes;
   usb.addDevice({ busId: "2-1", vendor: "0781", product: "5583", serial: "S1", blockDevices: ["sdb"] });
-  zfs.addPool({ name: "tank", devices: ["sdb"] });
+  zfsHost.addPool({ name: "tank", devices: ["sdb"] });
   usb.addDevice({ busId: "2-2", vendor: "0781", product: "5583", serial: "S2", blockDevices: ["sdc"] });
-  zfs.addPool({ name: "other", devices: ["sdc"] });
+  zfsHost.addPool({ name: "other", devices: ["sdc"] });
   usb.addDevice({ busId: "2-4", vendor: "0781", product: "5583", serial: "S4", blockDevices: ["sdd"] });
-  const knownGuid = zfs.addPool({ name: "known", devices: ["sdd"] });
+  const knownGuid = zfsHost.addPool({ name: "known", devices: ["sdd"] });
   const database = openDatabase(test.host.databasePath);
   try {
     insertDisk(

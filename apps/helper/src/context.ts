@@ -1,5 +1,5 @@
 import { listKnownDisks, loadSecretKey, readSmbShare, type Database, type SecretKey, type SmbShareCredentials } from "@notlost/core";
-import type { RsyncPort, SmartPort, SmbPort, UsbPort, ZfsPort } from "@notlost/host";
+import type { DiskPreparationPort, FileSystemPort, RsyncPort, SmartPort, SmbPort, UsbPort, ZfsPort } from "@notlost/host";
 import { LockTable } from "./locks.ts";
 import { PoolUse } from "./poolUse.ts";
 import { RunRegistry } from "./runs/registry.ts";
@@ -9,6 +9,8 @@ import type { HelperLogger } from "./types.ts";
 export interface HostPorts {
   readonly usb: UsbPort;
   readonly zfs: ZfsPort;
+  readonly fileSystem: FileSystemPort;
+  readonly diskPreparation: DiskPreparationPort;
   readonly smb: SmbPort;
   readonly rsync: RsyncPort;
   readonly smart: SmartPort;
@@ -64,7 +66,7 @@ export function createHelperContext(options: HelperContextOptions): HelperContex
     ports: options.ports,
     guard: new TargetGuard({
       usb: options.ports.usb,
-      zfs: options.ports.zfs,
+      fileSystem: options.ports.fileSystem,
       readKnownDisks: () => withDatabase(options.openDb, ({ db }) => listKnownDisks(db)),
       protectedPools: options.protectedPools,
       detectRootPool: options.detectRootPool ?? (() => detectRootPool()),

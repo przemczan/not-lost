@@ -7,17 +7,23 @@ import type { SmartHarness } from "../../src/contract/smart.contract.ts";
 import type { SmbHarness } from "../../src/contract/smb.contract.ts";
 import type { UsbHarness } from "../../src/contract/usb.contract.ts";
 import type { ZfsHarness } from "../../src/contract/zfs.contract.ts";
+import type { FileSystemHarness } from "../../src/contract/fileSystem.contract.ts";
+import type { DiskPreparationHarness } from "../../src/contract/diskPreparation.contract.ts";
 import { FakeRsyncPort } from "../../src/fakes/rsync.ts";
 import { FakeSmartPort } from "../../src/fakes/smart.ts";
 import { FakeSmbPort } from "../../src/fakes/smb.ts";
 import { FakeUsbPort } from "../../src/fakes/usb.ts";
-import { FakeZfsPort } from "../../src/fakes/zfs.ts";
+import { FakeZfsHost } from "../../src/fakes/zfsHost.ts";
+import { FakeDiskPreparation } from "../../src/fakes/diskPreparation.ts";
+import { MIB } from "../../src/ports/diskPreparation.ts";
+import { RealDiskPreparationPort } from "../../src/real/diskPreparation.ts";
 import { RealRsyncPort } from "../../src/real/rsync.ts";
 import { RealSmartPort } from "../../src/real/smart.ts";
 import { RealSmbPort } from "../../src/real/smb.ts";
 import { RealUsbPort } from "../../src/real/usb.ts";
 import { createCommandRunner, type CommandResult } from "../../src/real/runner.ts";
 import { readFixture } from "./fixture.ts";
+import { DiskSimulator } from "./diskSimulator.ts";
 import { RecordingRunner } from "./recordingRunner.ts";
 
 export const hasRsync = spawnSync("rsync", ["--version"], { stdio: "ignore" }).status === 0;
@@ -120,19 +126,92 @@ export async function mountInfoSmbHarness(): Promise<SmbHarness> {
   };
 }
 
-export async function fakeZfsHarness(): Promise<ZfsHarness> {
-  const port = new FakeZfsPort();
+const LINUX_DATA_TYPE = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
+
+/** Pools seeded on one `FakeZfsHost`, each with the datasets the ZFS and file-system contracts expect. */
+function seedPools(host: FakeZfsHost) {
   let counter = 0;
-  const createPool = (heldElsewhere: boolean) => {
+  return (heldElsewhere: boolean) => {
     const name = `pool${++counter}`;
     const datasets = [{ name: "data" }, { name: "data/child" }, { name: "other" }, { name: "vol", type: "volume" as const }];
-    return { name, guid: port.addPool({ name, heldElsewhere, datasets }) };
+    return { name, guid: host.addPool({ name, heldElsewhere, datasets }) };
+  };
+}
+
+export async function fakeFileSystemHarness(): Promise<FileSystemHarness> {
+  const host = new FakeZfsHost();
+  const createPool = seedPools(host);
+  return {
+    port: host.fileSystem,
+    createExportedPool: () => Promise.resolve(createPool(false)),
+    createPoolHeldElsewhere: () => Promise.resolve(createPool(true)),
+    labelledDevice: () => Promise.resolve("/dev/disk/by-partuuid/3f2a5c1e-9b7d-4e0a-8c6f-1d2e3f4a5b6c"),
+    cleanup: () => Promise.resolve(),
+  };
+}
+
+export async function fakeZfsHarness(): Promise<ZfsHarness> {
+  const host = new FakeZfsHost();
+  const createPool = seedPools(host);
+  return {
+    port: host.zfs,
+    async createImportedPool() {
+      const { name, guid } = createPool(false);
+      await host.fileSystem.importPool(guid);
+      return name;
+    },
+    createClone: (snapshot, cloneName) => Promise.resolve(host.addClone(snapshot, cloneName)),
+    cleanup: () => Promise.resolve(),
+  };
+}
+
+/** Two partitions of a used disk: a quarter, then the rest but the alignment gap and the backup GPT's MiB. */
+function usedDiskPartitions(sizeBytes: number) {
+  const first = Math.floor(sizeBytes / 4 / MIB) * MIB;
+  return [
+    { sizeBytes: first, typeGuid: LINUX_DATA_TYPE },
+    { sizeBytes: sizeBytes - first - 2 * MIB, typeGuid: LINUX_DATA_TYPE },
+  ];
+}
+
+/** `sdb`, `sdc`, …: a contract case adds a disk or two, far from `sdz`. */
+function diskNames() {
+  let next = "b".codePointAt(0) ?? 0;
+  return () => `sd${String.fromCodePoint(next++)}`;
+}
+
+export async function fakeDiskPreparationHarness(): Promise<DiskPreparationHarness> {
+  const port = new FakeDiskPreparation();
+  const nextName = diskNames();
+  const add = (sizeBytes: number, partitions: { sizeBytes: number; typeGuid: string }[]) => {
+    const name = nextName();
+    port.addDisk({ name, sizeBytes, partitions });
+    return Promise.resolve(name);
   };
   return {
     port,
-    createExportedPool: () => Promise.resolve(createPool(false)),
-    createPoolHeldElsewhere: () => Promise.resolve(createPool(true)),
-    createClone: (snapshot, cloneName) => Promise.resolve(port.addClone(snapshot, cloneName)),
+    acceptsLoopDevices: false,
+    addBlankDisk: (sizeBytes) => add(sizeBytes, []),
+    addUsedDisk: (sizeBytes) => add(sizeBytes, usedDiskPartitions(sizeBytes)),
+    cleanup: () => Promise.resolve(),
+  };
+}
+
+/** The real adapter on a runner that answers lsblk, wipefs, sgdisk and udevadm from simulated disks. */
+export async function simulatedDiskPreparationHarness(): Promise<DiskPreparationHarness & { readonly simulator: DiskSimulator }> {
+  const simulator = new DiskSimulator();
+  const nextName = diskNames();
+  const add = (sizeBytes: number, partitions?: { sizeBytes: number; typeGuid: string }[]) => {
+    const name = nextName();
+    simulator.addDisk(name, sizeBytes, partitions);
+    return Promise.resolve(name);
+  };
+  return {
+    simulator,
+    port: new RealDiskPreparationPort({ runner: simulator.runner }),
+    acceptsLoopDevices: false,
+    addBlankDisk: (sizeBytes) => add(sizeBytes),
+    addUsedDisk: (sizeBytes) => add(sizeBytes, usedDiskPartitions(sizeBytes)),
     cleanup: () => Promise.resolve(),
   };
 }

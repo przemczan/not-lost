@@ -32,7 +32,7 @@ const baseArguments = {
 };
 
 function addPool(name: string, datasets: { name: string; encrypted?: boolean }[] = [{ name: "data" }]): string {
-  const guid = host.fakes.zfs.addPool({ name, imported: true, datasets });
+  const guid = host.fakes.zfsHost.addPool({ name, imported: true, datasets });
   host.seedDisk({ poolName: name, poolGuid: guid });
   const root = join(poolRoot, name);
   mkdirSync(root, { recursive: true });
@@ -42,8 +42,8 @@ function addPool(name: string, datasets: { name: string; encrypted?: boolean }[]
 
 /** The fake ZFS port reports `/pool/dataset`; point the mount points at the temp directory instead. */
 function relocateMountpoints(): void {
-  const original = host.fakes.zfs.listDatasets.bind(host.fakes.zfs);
-  host.fakes.zfs.listDatasets = async (pool) =>
+  const original = host.fakes.fileSystem.listDatasets.bind(host.fakes.fileSystem);
+  host.fakes.fileSystem.listDatasets = async (pool) =>
     (await original(pool)).map((dataset) => ({ ...dataset, mountpoint: join(poolRoot, dataset.name) }));
 }
 
@@ -173,25 +173,25 @@ describe("rsync.start", () => {
   });
 
   it("refuses a system pool, an unknown pool and a pool that is not a known disk's", async () => {
-    host.fakes.zfs.addPool({ name: "rpool", imported: true });
-    host.fakes.zfs.addPool({ name: "stranger", imported: true });
+    host.fakes.zfsHost.addPool({ name: "rpool", imported: true });
+    host.fakes.zfsHost.addPool({ name: "stranger", imported: true });
     await expectFailure(handlers["rsync.start"]({ ...baseArguments, pool: "rpool" }, call()), "NotAllowed", /system pool/);
     await expectFailure(handlers["rsync.start"]({ ...baseArguments, pool: "stranger" }, call()), "NotAllowed");
     await expectFailure(handlers["rsync.start"]({ ...baseArguments, pool: "nothing" }, call()), "NotFound");
   });
 
   it("refuses a destination outside any mounted dataset", async () => {
-    host.fakes.zfs.addPool({ name: "off", imported: true, datasets: [{ name: "data", canMount: "off" }] });
+    host.fakes.zfsHost.addPool({ name: "off", imported: true, datasets: [{ name: "data", canMount: "off" }] });
     host.seedDisk({ poolName: "off", poolGuid: "off-guid" });
-    const original = host.fakes.zfs.listDatasets.bind(host.fakes.zfs);
-    host.fakes.zfs.listDatasets = async (pool) =>
+    const original = host.fakes.fileSystem.listDatasets.bind(host.fakes.fileSystem);
+    host.fakes.fileSystem.listDatasets = async (pool) =>
       pool === "tank" ? (await original(pool)).map((dataset) => ({ ...dataset, mountpoint: null })) : original(pool);
     await expectFailure(handlers["rsync.start"](baseArguments, call()), "NotAllowed", /not inside a mounted dataset/);
   });
 
   it("refuses a destination in a dataset that is not mounted", async () => {
-    const original = host.fakes.zfs.listDatasets.bind(host.fakes.zfs);
-    host.fakes.zfs.listDatasets = async (pool) =>
+    const original = host.fakes.fileSystem.listDatasets.bind(host.fakes.fileSystem);
+    host.fakes.fileSystem.listDatasets = async (pool) =>
       (await original(pool)).map((dataset) => (dataset.name === "tank/data" ? { ...dataset, mounted: false } : dataset));
     await expectFailure(handlers["rsync.start"](baseArguments, call()), "NotAllowed", /not inside a mounted dataset/);
   });
@@ -261,7 +261,7 @@ describe("rsync.start", () => {
     };
     await expect(handlers["rsync.start"](baseArguments, call())).rejects.toThrow("boom");
     expect(host.context.poolUse.isUsed("tank")).toBe(false);
-    expect(host.context.locks.isHeld(`pool:${(await host.fakes.zfs.listImportedPools())[0]?.guid}`)).toBe(false);
+    expect(host.context.locks.isHeld(`pool:${(await host.fakes.fileSystem.listImportedPools())[0]?.guid}`)).toBe(false);
   });
 
   it("records a missing rsync as a finished run with a failure and frees the pool", async () => {

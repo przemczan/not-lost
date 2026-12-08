@@ -26,7 +26,7 @@ beforeEach(async () => {
   helper = await startTestHelper({ tmpDir });
   relocateMountpoints(helper.fakes, poolRoot);
   helper.fakes.usb.addDevice({ busId: "2-1", vendor: "0781", product: "5583", serial: "S1", bound: true, blockDevices: ["sdb"] });
-  const guid = helper.fakes.zfs.addPool({ name: "tank", imported: true, devices: ["sdb"], datasets: [{ name: "data" }] });
+  const guid = helper.fakes.zfsHost.addPool({ name: "tank", imported: true, devices: ["sdb"], datasets: [{ name: "data" }] });
   server = await startTestServer({
     databasePath: helper.host.databasePath,
     helper: createHelperClient({ socketPath: helper.socketPath, callTimeoutMs: 5000 }),
@@ -200,7 +200,7 @@ describe("the browse routes", () => {
     });
 
     it("shows a snapshot, a dataset without it, an unknown snapshot and a disabled snapshot directory", async () => {
-      helper.fakes.zfs.addSnapshot({ dataset: "tank", name: SNAPSHOT });
+      helper.fakes.zfsHost.addSnapshot({ dataset: "tank", name: SNAPSHOT });
       mkdirSync(join(root, ".zfs", "snapshot", SNAPSHOT, "data"), { recursive: true });
       writeFileSync(join(root, ".zfs", "snapshot", SNAPSHOT, "old.txt"), "old");
       writeFileSync(join(root, "new.txt"), "new");
@@ -222,13 +222,13 @@ describe("the browse routes", () => {
       expect([downloaded.statusCode, downloaded.body]).toEqual([200, "old"]);
 
       expect(await errorOf(filesUrl({ snapshot: "notlost-nope" }))).toMatchObject({ status: 404, code: "snapshot-not-found" });
-      helper.fakes.zfs.addSnapshot({ dataset: "tank", name: "notlost-hidden" });
+      helper.fakes.zfsHost.addSnapshot({ dataset: "tank", name: "notlost-hidden" });
       const disabled = await errorOf(filesUrl({ snapshot: "notlost-hidden" }));
       expect(disabled).toMatchObject({ status: 502, code: "host-error", message: expect.stringContaining("snapdir") });
     });
 
     it("browses a child dataset live and in its own Other snapshot, and downloads from it", async () => {
-      helper.fakes.zfs.addDataset("tank", { name: "data/vm" });
+      helper.fakes.zfsHost.addDataset("tank", { name: "data/vm" });
       mkdirSync(join(root, "data", "vm"));
       writeFileSync(join(root, "data", "live.txt"), "live");
 
@@ -239,7 +239,7 @@ describe("the browse routes", () => {
         ["live.txt", "file"],
       ]);
 
-      helper.fakes.zfs.addSnapshot({ dataset: "tank/data", name: AUTOSNAP });
+      helper.fakes.zfsHost.addSnapshot({ dataset: "tank/data", name: AUTOSNAP });
       const snapshotRoot = join(root, "data", ".zfs", "snapshot", AUTOSNAP);
       mkdirSync(join(snapshotRoot, "vm"), { recursive: true });
       writeFileSync(join(snapshotRoot, "old.txt"), "old");
@@ -260,8 +260,8 @@ describe("the browse routes", () => {
     });
 
     it("leads from a whole-disk root without the snapshot to the child datasets that hold it", async () => {
-      helper.fakes.zfs.addDataset("tank", { name: "data/vm" });
-      for (const dataset of ["tank/data", "tank/data/vm"]) helper.fakes.zfs.addSnapshot({ dataset, name: AUTOSNAP });
+      helper.fakes.zfsHost.addDataset("tank", { name: "data/vm" });
+      for (const dataset of ["tank/data", "tank/data/vm"]) helper.fakes.zfsHost.addSnapshot({ dataset, name: AUTOSNAP });
       mkdirSync(join(root, "data", "vm", ".zfs", "snapshot", AUTOSNAP), { recursive: true });
       writeFileSync(join(root, "data", "vm", ".zfs", "snapshot", AUTOSNAP, "disk.img"), "img");
 
@@ -278,8 +278,8 @@ describe("the browse routes", () => {
     });
 
     it("refuses an unknown dataset, a volume, and a snapshot no dataset in the scope has", async () => {
-      helper.fakes.zfs.addDataset("tank", { name: "vol", type: "volume" });
-      helper.fakes.zfs.addSnapshot({ dataset: "tank", name: SNAPSHOT });
+      helper.fakes.zfsHost.addDataset("tank", { name: "vol", type: "volume" });
+      helper.fakes.zfsHost.addSnapshot({ dataset: "tank", name: SNAPSHOT });
       expect(await errorOf(filesUrl({ dataset: "tank/nope" }))).toMatchObject({ status: 404, code: "dataset-not-found" });
       expect(await errorOf(downloadUrl("f", undefined, "tank/nope"))).toMatchObject({ status: 404, code: "dataset-not-found" });
       expect(await errorOf(filesUrl({ dataset: "tank/vol" }))).toMatchObject({ status: 409, code: "not-browsable" });
@@ -434,7 +434,7 @@ describe("the browse routes", () => {
         await vi.waitFor(() => {
           expect(poolInUse()).toBe(false);
         });
-        expect(await helper.fakes.zfs.listImportedPools()).toHaveLength(1);
+        expect(await helper.fakes.fileSystem.listImportedPools()).toHaveLength(1);
         await expect(createHelperClient({ socketPath: helper.socketPath }).call("zpool.export", { pool: "tank" })).resolves.toEqual({});
       });
     });

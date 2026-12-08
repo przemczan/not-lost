@@ -6,5 +6,5 @@
     "emitDeclarationOnly": true,
     "tsBuildInfoFile": ".tsbuild/tsconfig.tsbuildinfo"
   },
-  "include": ["src", "test", "vitest.config.ts", "vitest.zfs.config.ts"]
+  "include": ["src", "test", "vitest.config.ts", "vitest.zfs.config.ts", "vitest.disk.config.ts"]
 }

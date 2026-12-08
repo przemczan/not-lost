@@ -10,7 +10,7 @@ import {
   type RunDetail,
 } from "@notlost/contracts";
 import { appendRunBatch, insertDisk, insertSyncJob, insertSyncRun, type NewSyncRun } from "@notlost/core";
-import { FakeUsbPort, FakeZfsPort } from "@notlost/host/fakes";
+import { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import Fastify from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { afterEach, describe, expect, it } from "vitest";
@@ -42,7 +42,7 @@ async function start(options: { signedIn?: boolean; helper?: HelperClient; heart
 
 /** A fake helper on empty fake ports; it also seals passwords. */
 function fakeHelper(): FakeHelperClient {
-  return createFakeHelperClient({ usb: new FakeUsbPort(), zfs: new FakeZfsPort() });
+  return createFakeHelperClient({ usb: new FakeUsbPort(), zfsHost: new FakeZfsHost() });
 }
 
 function seedDisk(id = "d1"): void {

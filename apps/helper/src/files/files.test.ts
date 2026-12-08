@@ -53,9 +53,9 @@ function fixture(
     { name: "data", mountpoint: data, encrypted: overrides.encrypted ?? false },
     ...(overrides.datasets?.(root) ?? []),
   ];
-  const guid = host.fakes.zfs.addPool({ name: POOL, imported: true, datasets });
+  const guid = host.fakes.zfsHost.addPool({ name: POOL, imported: true, datasets });
   host.seedDisk({ poolName: POOL, poolGuid: guid });
-  host.fakes.zfs.addSnapshot({ dataset: POOL, name: SNAPSHOT });
+  host.fakes.zfsHost.addSnapshot({ dataset: POOL, name: SNAPSHOT });
   return { host, context: host.context, root, data, outside, handlers: (options) => createFilesHandlers(host.context, options) };
 }
 
@@ -124,10 +124,10 @@ describe("path rules", () => {
 describe("pool and dataset rules", () => {
   it("refuses a dataset of an unknown pool, a pool not imported and system pools", async () => {
     const { host, handlers } = fixture({ protectedPools: ["boot"], rootPool: "rpool" });
-    host.fakes.zfs.addPool({ name: "other", imported: true });
-    host.fakes.zfs.addPool({ name: "off", imported: false });
-    host.fakes.zfs.addPool({ name: "boot", imported: true });
-    host.fakes.zfs.addPool({ name: "rpool", imported: true });
+    host.fakes.zfsHost.addPool({ name: "other", imported: true });
+    host.fakes.zfsHost.addPool({ name: "off", imported: false });
+    host.fakes.zfsHost.addPool({ name: "boot", imported: true });
+    host.fakes.zfsHost.addPool({ name: "rpool", imported: true });
     const list = (dataset: string) => handlers()["files.list"](live("", dataset), { signal });
     expect((await failureOf(list("other"))).code).toBe("NotAllowed");
     expect((await failureOf(list("off"))).code).toBe("NotFound");
@@ -573,7 +573,7 @@ describe("views", () => {
 
   it("reads each dataset's own snapshot directory", async () => {
     const { host, root, data, handlers } = fixture();
-    host.fakes.zfs.addSnapshot({ dataset: `${POOL}/data`, name: SNAPSHOT });
+    host.fakes.zfsHost.addSnapshot({ dataset: `${POOL}/data`, name: SNAPSHOT });
     mkdirSync(join(root, ".zfs", "snapshot", SNAPSHOT), { recursive: true });
     mkdirSync(join(data, ".zfs", "snapshot", SNAPSHOT), { recursive: true });
     writeFileSync(join(data, ".zfs", "snapshot", SNAPSHOT, "child.txt"), "child");
@@ -606,7 +606,7 @@ describe("dataset scope", () => {
     const { host, data, handlers } = fixture({
       datasets: (poolRoot) => [{ name: "data/child", mountpoint: join(poolRoot, "data", "child") }],
     });
-    host.fakes.zfs.addSnapshot({ dataset: `${POOL}/data`, name: OTHER });
+    host.fakes.zfsHost.addSnapshot({ dataset: `${POOL}/data`, name: OTHER });
     mkdirSync(join(data, "child"));
     mkdirSync(join(data, ".zfs", "snapshot", OTHER, "child"), { recursive: true });
     writeFileSync(join(data, ".zfs", "snapshot", OTHER, "old.txt"), "old");

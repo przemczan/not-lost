@@ -1,0 +1,11 @@
+# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE /dev/sdc on util-linux 2.32, which prints every value as a string, a 500 GB disk with an MBR and one ext4 partition
+# Hand-written from util-linux's documented output format (lsblk(8)/wipefs(8) --json); the Acceptance Task re-records it on the NAS.
+{
+   "blockdevices": [
+      {"name": "sdc", "partuuid": null, "parttype": null, "size": "500107862016", "fstype": null, "label": null, "pttype": "dos",
+         "children": [
+            {"name": "sdc1", "partuuid": "5e2a1c3b-01", "parttype": "0x83", "size": "500106813440", "fstype": "ext4", "label": "backup", "pttype": "dos"}
+         ]
+      }
+   ]
+}

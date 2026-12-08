@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { SmbOperationFailed, ZfsOperationFailed } from "../src/errors.ts";
+import { DiskPreparationFailed, InvalidBlockDevice, SmbOperationFailed, ZfsOperationFailed } from "../src/errors.ts";
+import { INVALID_DEVICE_REFS } from "../src/contract/fileSystem.contract.ts";
+import { MIB } from "../src/ports/diskPreparation.ts";
+import { RealDiskPreparationPort } from "../src/real/diskPreparation.ts";
+import { DISK_READ_TIMEOUT_MS, DISK_WRITE_TIMEOUT_MS, UDEV_SETTLE_TIMEOUT_MS } from "../src/real/timeouts.ts";
 import { RealSmbPort, mountArgv } from "../src/real/smb.ts";
 import { RealRsyncPort, rsyncArgv } from "../src/real/rsync.ts";
 import { RealZfsPort } from "../src/real/zfs.ts";
+import { ZfsFileSystem } from "../src/real/zfsFileSystem.ts";
 import { fixtureAsTempFile, readFixture } from "./support/fixture.ts";
+import { DiskSimulator } from "./support/diskSimulator.ts";
 import { RecordingRunner } from "./support/recordingRunner.ts";
 
 const PASSWORD = "p4ss w0rd; $(rm -rf /)";
@@ -105,11 +111,11 @@ describe("SMB mount", () => {
   });
 });
 
-describe("ZFS argv", () => {
-  it("lists pools and datasets", async () => {
-    const { runner, port } = setup(readFixture("zpool/import-none.txt"));
+describe("ZFS file system argv", () => {
+  it("lists importable pools, searching the given directories", async () => {
+    const { runner, port } = fileSystemSetup(readFixture("zpool/import-none.txt"));
     await port.listImportablePools();
-    await new RealZfsPort({ runner, deviceDirectories: ["/tmp/pools"] }).listImportablePools();
+    await new ZfsFileSystem({ runner, deviceDirectories: ["/tmp/pools"] }).listImportablePools();
     expect(runner.argvs).toEqual([
       ["zpool", "import"],
       ["zpool", "import", "-d", "/tmp/pools"],
@@ -120,7 +126,7 @@ describe("ZFS argv", () => {
     const list = readFixture("zpool/list-hp.txt");
     const runner = new RecordingRunner().reply({ stdout: list }).reply({ stdout: "" });
     // A pool missing from the status, such as one exported in between, gets no devices.
-    expect((await new RealZfsPort({ runner }).listImportedPools()).map((pool) => pool.devices)).toEqual([[], []]);
+    expect((await new ZfsFileSystem({ runner }).listImportedPools()).map((pool) => pool.devices)).toEqual([[], []]);
     expect(runner.argvs).toEqual([
       ["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health"],
       ["zpool", "status", "-P", "-L"],
@@ -129,12 +135,12 @@ describe("ZFS argv", () => {
 
   it("runs no zpool status when no pool is imported", async () => {
     const runner = new RecordingRunner().reply({ stdout: "" });
-    expect(await new RealZfsPort({ runner }).listImportedPools()).toEqual([]);
+    expect(await new ZfsFileSystem({ runner }).listImportedPools()).toEqual([]);
     expect(runner.argvs).toEqual([["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health"]]);
   });
 
   it("imports by GUID and forces only when asked", async () => {
-    const { runner, port } = setup();
+    const { runner, port } = fileSystemSetup();
     await port.importPool("123");
     await port.importPool("123", { force: true });
     expect(runner.argvs).toEqual([
@@ -145,11 +151,51 @@ describe("ZFS argv", () => {
 
   it("raises PoolInUseElsewhere with ZFS's message", async () => {
     const runner = new RecordingRunner().reply({ exitCode: 1, stderr: readFixture("zfs/stderr-in-use-elsewhere.txt") });
-    const failure = await new RealZfsPort({ runner }).importPool("123").catch((error: unknown) => error);
+    const failure = await new ZfsFileSystem({ runner }).importPool("123").catch((error: unknown) => error);
     expect(failure).toMatchObject({ name: "PoolInUseElsewhere", reason: "in-use-elsewhere" });
     expect((failure instanceof Error ? failure : new Error("not an Error")).message).toContain("previously in use from another system");
   });
 
+  it("lists datasets, mounts, unmounts and exports by name", async () => {
+    const { runner, port } = fileSystemSetup(readFixture("zfs/list-datasets.txt"));
+    await port.listDatasets("tank");
+    await port.mountDataset("tank/data");
+    await port.unmountDataset("tank/data");
+    await port.exportPool("tank");
+    expect(runner.argvs).toEqual([
+      ["zfs", "list", "-Hp", "-r", "-t", "filesystem,volume", "-o", "name,type,mounted,mountpoint,canmount,encryption", "tank"],
+      ["zfs", "mount", "tank/data"],
+      ["zfs", "unmount", "tank/data"],
+      ["zpool", "export", "tank"],
+    ]);
+  });
+
+  it("turns other failures into ZfsOperationFailed with a reason", async () => {
+    const runner = new RecordingRunner().reply({ exitCode: 1, stderr: readFixture("zfs/stderr-busy.txt") });
+    await expect(new ZfsFileSystem({ runner }).exportPool("tank")).rejects.toMatchObject({ reason: "busy" });
+    await expect(
+      new ZfsFileSystem({ runner: new RecordingRunner().reply({ exitCode: 1, stderr: "x" }) }).exportPool("tank"),
+    ).rejects.toBeInstanceOf(ZfsOperationFailed);
+  });
+
+  it("clears a device's labels with zpool labelclear -f on its stable path", async () => {
+    const { runner, port } = fileSystemSetup();
+    await port.clearLabels("/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917");
+    await port.clearLabels("/dev/disk/by-id/usb-WD_Elements_1234-0:0-part1");
+    expect(runner.argvs).toEqual([
+      ["zpool", "labelclear", "-f", "/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917"],
+      ["zpool", "labelclear", "-f", "/dev/disk/by-id/usb-WD_Elements_1234-0:0-part1"],
+    ]);
+  });
+
+  it.each(INVALID_DEVICE_REFS)("runs nothing to clear the labels of %j", async (device) => {
+    const { runner, port } = fileSystemSetup();
+    await expect(port.clearLabels(device)).rejects.toBeInstanceOf(InvalidBlockDevice);
+    expect(runner.argvs).toEqual([]);
+  });
+});
+
+describe("ZFS argv", () => {
   it("snapshots recursively below the dataset with the label as a user property", async () => {
     const { runner, port } = setup();
     await port.createSnapshot("tank", "notlost-manual-1", { label: "a=b c" });
@@ -279,29 +325,197 @@ describe("ZFS argv", () => {
     expect(runner.argvs.flat()).not.toContain("-R");
     expect(holds.map((hold) => hold.tag)).toContain("someone-else");
   });
+});
 
-  it("lists datasets, mounts and exports by name", async () => {
-    const { runner, port } = setup(readFixture("zfs/list-datasets.txt"));
-    await port.listDatasets("tank");
-    await port.mountDataset("tank/data");
-    await port.unmountDataset("tank/data");
-    await port.exportPool("tank");
-    expect(runner.argvs).toEqual([
-      ["zfs", "list", "-Hp", "-r", "-t", "filesystem,volume", "-o", "name,type,mounted,mountpoint,canmount,encryption", "tank"],
-      ["zfs", "mount", "tank/data"],
-      ["zfs", "unmount", "tank/data"],
-      ["zpool", "export", "tank"],
+const ZFS_TYPE = "6A898CC3-1DD2-11B2-99A6-080020736631";
+const LINUX_DATA_TYPE = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
+const GIB = 1024 * MIB;
+const lsblkArgv = (device: string) => [
+  "lsblk",
+  "--json",
+  "--bytes",
+  "-o",
+  "NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE",
+  `/dev/${device}`,
+];
+const readSignaturesArgv = (device: string) => ["wipefs", "--no-act", "--json", `/dev/${device}`];
+const usedDisk = (simulator: DiskSimulator, name: string) =>
+  simulator.addDisk(name, 4 * GIB, [
+    { sizeBytes: GIB, typeGuid: ZFS_TYPE, fileSystem: "zfs_member", label: "vault" },
+    { sizeBytes: 2 * GIB, typeGuid: LINUX_DATA_TYPE, fileSystem: "ext4" },
+  ]);
+
+describe("disk preparation argv", () => {
+  it("reads the table with lsblk, then the signatures of the disk and each partition with wipefs", async () => {
+    const ext4 = JSON.stringify({ signatures: [{ device: "sdb2", offset: "0x438", type: "ext4", uuid: null, label: "photos" }] });
+    const runner = new RecordingRunner()
+      .reply({ stdout: readFixture("lsblk/gpt-zfs-ext4.txt") })
+      .reply({ stdout: readFixture("wipefs/disk-gpt.txt") })
+      .reply({ stdout: readFixture("wipefs/partition-zfs-member.txt") })
+      .reply({ stdout: ext4 });
+    const layout = await new RealDiskPreparationPort({ runner }).readLayout("sdb");
+    expect(runner.argvs).toEqual([lsblkArgv("sdb"), readSignaturesArgv("sdb"), readSignaturesArgv("sdb1"), readSignaturesArgv("sdb2")]);
+    expect(runner.calls.map((call) => call.options.timeoutMs)).toEqual([
+      DISK_READ_TIMEOUT_MS,
+      DISK_READ_TIMEOUT_MS,
+      DISK_READ_TIMEOUT_MS,
+      DISK_READ_TIMEOUT_MS,
+    ]);
+    expect(layout.tableType).toBe("gpt");
+    expect(layout.partitions.map(({ number, typeGuid, fileSystem }) => ({ number, typeGuid, fileSystem }))).toEqual([
+      { number: 1, typeGuid: ZFS_TYPE, fileSystem: "zfs_member" },
+      { number: 2, typeGuid: LINUX_DATA_TYPE, fileSystem: "ext4" },
+    ]);
+    expect(layout.signatures.map(({ device, type }) => `${type} on ${device}`)).toEqual([
+      "gpt on sdb",
+      "gpt on sdb",
+      "PMBR on sdb",
+      "zfs_member on sdb1",
+      "zfs_member on sdb1",
+      "ext4 on sdb2",
     ]);
   });
 
-  it("turns other failures into ZfsOperationFailed with a reason", async () => {
-    const runner = new RecordingRunner().reply({ exitCode: 1, stderr: readFixture("zfs/stderr-busy.txt") });
-    await expect(new RealZfsPort({ runner }).exportPool("tank")).rejects.toMatchObject({ reason: "busy" });
-    await expect(
-      new RealZfsPort({ runner: new RecordingRunner().reply({ exitCode: 1, stderr: "x" }) }).exportPool("tank"),
-    ).rejects.toBeInstanceOf(ZfsOperationFailed);
+  it("wipes each partition, then the disk, zaps both GPTs, waits for udev and reads the disk back", async () => {
+    const simulator = new DiskSimulator();
+    usedDisk(simulator, "sdb");
+    await new RealDiskPreparationPort({ runner: simulator.runner }).wipe("sdb");
+    expect(simulator.runner.argvs).toEqual([
+      lsblkArgv("sdb"),
+      ["wipefs", "--all", "/dev/sdb1"],
+      ["wipefs", "--all", "/dev/sdb2"],
+      ["wipefs", "--all", "/dev/sdb"],
+      ["sgdisk", "--zap-all", "/dev/sdb"],
+      ["udevadm", "settle"],
+      lsblkArgv("sdb"),
+      readSignaturesArgv("sdb"),
+    ]);
+  });
+
+  it("fails a wipe that leaves a signature", async () => {
+    const runner = new RecordingRunner().replyAlways((argv) => {
+      if (argv[0] === "lsblk") return { stdout: readFixture("lsblk/blank.txt") };
+      if (argv.includes("--no-act")) return { stdout: readFixture("wipefs/disk-gpt.txt") };
+      return {};
+    });
+    const failure = await new RealDiskPreparationPort({ runner }).wipe("sdb").catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(DiskPreparationFailed);
+    expect(failure).toMatchObject({ disk: "sdb", reason: "wipe-incomplete", message: expect.stringContaining("PMBR on sdb") });
+  });
+
+  it("writes the whole table in one sgdisk run, types upper case, then waits for udev and reads the partitions back", async () => {
+    const simulator = new DiskSimulator();
+    simulator.addDisk("sdb", 4 * GIB);
+    const written = await new RealDiskPreparationPort({ runner: simulator.runner }).writePartitionTable("sdb", [
+      { sizeBytes: GIB, typeGuid: ZFS_TYPE },
+      { sizeBytes: "rest", typeGuid: LINUX_DATA_TYPE.toLowerCase() },
+    ]);
+    expect(simulator.runner.argvs).toEqual([
+      lsblkArgv("sdb"),
+      readSignaturesArgv("sdb"),
+      ["sgdisk", "--clear", "--new=1:0:+1024M", `--typecode=1:${ZFS_TYPE}`, "--new=2:0:0", `--typecode=2:${LINUX_DATA_TYPE}`, "/dev/sdb"],
+      ["udevadm", "settle"],
+      lsblkArgv("sdb"),
+    ]);
+    expect(simulator.runner.calls.map((call) => call.options.timeoutMs).slice(2, 4)).toEqual([
+      DISK_WRITE_TIMEOUT_MS,
+      UDEV_SETTLE_TIMEOUT_MS,
+    ]);
+    expect(written.map(({ number, typeGuid }) => ({ number, typeGuid }))).toEqual([
+      { number: 1, typeGuid: ZFS_TYPE },
+      { number: 2, typeGuid: LINUX_DATA_TYPE },
+    ]);
+  });
+
+  it("refuses partitions of the wrong shape, and a bad disk name, before running anything", async () => {
+    const runner = new RecordingRunner();
+    const port = new RealDiskPreparationPort({ runner });
+    await expect(port.writePartitionTable("sdb", [])).rejects.toMatchObject({ reason: "invalid-partitions" });
+    await expect(port.writePartitionTable("sdb", [{ sizeBytes: 1000, typeGuid: ZFS_TYPE }])).rejects.toMatchObject({
+      reason: "invalid-partitions",
+    });
+    for (const disk of ["sdb1", "/dev/sdb", "../sda", "nvme0n1", "loop0"]) {
+      await expect(port.readLayout(disk)).rejects.toBeInstanceOf(InvalidBlockDevice);
+      await expect(port.wipe(disk)).rejects.toBeInstanceOf(InvalidBlockDevice);
+      await expect(port.writePartitionTable(disk, [{ sizeBytes: "rest", typeGuid: ZFS_TYPE }])).rejects.toBeInstanceOf(InvalidBlockDevice);
+    }
+    expect(runner.argvs).toEqual([]);
+  });
+
+  it("only reads a used disk, or one too small for the partitions, before refusing to write", async () => {
+    const simulator = new DiskSimulator();
+    usedDisk(simulator, "sdb");
+    simulator.addDisk("sdc", 64 * MIB);
+    const port = new RealDiskPreparationPort({ runner: simulator.runner });
+    await expect(port.writePartitionTable("sdb", [{ sizeBytes: "rest", typeGuid: ZFS_TYPE }])).rejects.toMatchObject({
+      reason: "not-empty",
+    });
+    await expect(port.writePartitionTable("sdc", [{ sizeBytes: GIB, typeGuid: ZFS_TYPE }])).rejects.toMatchObject({
+      reason: "invalid-partitions",
+    });
+    expect(simulator.runner.argvs.map((argv) => argv[0])).toEqual(["lsblk", "wipefs", "wipefs", "wipefs", "lsblk", "wipefs"]);
+    expect(simulator.runner.argvs.flat()).not.toContain("--all");
+  });
+
+  it("answers not-found for a device lsblk does not know", async () => {
+    const runner = new RecordingRunner().reply({ exitCode: 32, stderr: "lsblk: /dev/sdz: not a block device\n" });
+    await expect(new RealDiskPreparationPort({ runner }).readLayout("sdz")).rejects.toMatchObject({
+      name: "DiskPreparationFailed",
+      reason: "not-found",
+      message: "lsblk: /dev/sdz: not a block device",
+    });
+  });
+
+  it.each([
+    ["lsblk", [{ stdout: "not json" }]],
+    ["wipefs", [{ stdout: readFixture("lsblk/blank.txt") }, { stdout: '{"signatures":[{"offset":"0x200"}]}' }]],
+  ])("answers command-failed for %s output it cannot read", async (_, replies) => {
+    const runner = new RecordingRunner();
+    for (const reply of replies) runner.reply(reply);
+    await expect(new RealDiskPreparationPort({ runner }).readLayout("sdb")).rejects.toMatchObject({
+      name: "DiskPreparationFailed",
+      disk: "sdb",
+      reason: "command-failed",
+    });
+  });
+
+  it("takes a loop device's name only when built for the loop-device tests", async () => {
+    const simulator = new DiskSimulator();
+    simulator.addDisk("loop0", 64 * MIB, [{ sizeBytes: 32 * MIB, typeGuid: LINUX_DATA_TYPE, fileSystem: "ext4" }]);
+    await expect(new RealDiskPreparationPort({ runner: simulator.runner }).readLayout("loop0")).rejects.toBeInstanceOf(InvalidBlockDevice);
+    expect(simulator.runner.argvs).toEqual([]);
+    const layout = await new RealDiskPreparationPort({ runner: simulator.runner, allowLoopDevicesForTests: true }).readLayout("loop0");
+    expect(layout.partitions.map((partition) => partition.number)).toEqual([1]);
+    expect(simulator.runner.argvs).toEqual([lsblkArgv("loop0"), readSignaturesArgv("loop0"), readSignaturesArgv("loop0p1")]);
+  });
+
+  it("runs every command as a plain argv of a known tool, never forced and never recursive", async () => {
+    const simulator = new DiskSimulator();
+    usedDisk(simulator, "sdb");
+    simulator.addDisk("sdc", 4 * GIB);
+    const disks = new RealDiskPreparationPort({ runner: simulator.runner });
+    await disks.readLayout("sdb");
+    await disks.wipe("sdb");
+    await disks.writePartitionTable("sdb", [{ sizeBytes: GIB, typeGuid: ZFS_TYPE }]);
+    await disks.writePartitionTable("sdc", [{ sizeBytes: "rest", typeGuid: ZFS_TYPE }]);
+    const labels = new RecordingRunner();
+    await new ZfsFileSystem({ runner: labels }).clearLabels("/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917");
+
+    const calls = [...simulator.runner.calls, ...labels.calls];
+    expect(new Set(calls.map((call) => call.argv[0]))).toEqual(new Set(["lsblk", "wipefs", "sgdisk", "udevadm", "zpool"]));
+    for (const { argv, options } of calls) {
+      expect(argv.every((element) => typeof element === "string")).toBe(true);
+      expect(argv).not.toContain("--force");
+      expect(argv).not.toContain("-R");
+      expect(options.env).toBeUndefined();
+    }
   });
 });
+
+function fileSystemSetup(stdout = "") {
+  const runner = new RecordingRunner().reply({ stdout });
+  return { runner, port: new ZfsFileSystem({ runner }) };
+}
 
 function setup(stdout = "") {
   const runner = new RecordingRunner().reply({ stdout });

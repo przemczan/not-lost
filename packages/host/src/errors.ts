@@ -61,13 +61,16 @@ export class UsbDeviceAbsent extends HostError {
   }
 }
 
-/** A spin-down was asked for a name that is not a whole disk's kernel name, such as a path. */
+/**
+ * A block device was named in a form the operation does not take, such as a path where a whole disk's kernel name is
+ * expected, or a kernel name where a stable `/dev/disk/by-…` path is. Thrown before anything is run.
+ */
 export class InvalidBlockDevice extends HostError {
   override name = "InvalidBlockDevice";
   readonly blockDevice: string;
 
-  constructor(blockDevice: string) {
-    super(`${JSON.stringify(blockDevice)} is not a disk's kernel name`);
+  constructor(blockDevice: string, expected = "a disk's kernel name") {
+    super(`${JSON.stringify(blockDevice)} is not ${expected}`);
     this.blockDevice = blockDevice;
   }
 }
@@ -116,6 +119,31 @@ export class SmbOperationFailed extends HostError {
 
   constructor(reason: SmbFailureReason, message: string, options?: ErrorOptions) {
     super(message, options);
+    this.reason = reason;
+  }
+}
+
+export type DiskPreparationFailureReason =
+  /** The disk has a partition table, a partition or a signature, so a new table is not written over it. */
+  | "not-empty"
+  /** The partitions asked for are not 1 to 16 whole-MiB sizes with only the last `"rest"`, or do not fit the disk. */
+  | "invalid-partitions"
+  /** A wipe ran, but the disk still shows a partition or a signature. */
+  | "wipe-incomplete"
+  /** No such block device. */
+  | "not-found"
+  /** A command failed, or answered something the adapter cannot read. */
+  | "command-failed";
+
+/** Reading, wiping or partitioning a disk failed (platform 0015). */
+export class DiskPreparationFailed extends HostError {
+  override name = "DiskPreparationFailed";
+  readonly disk: string;
+  readonly reason: DiskPreparationFailureReason;
+
+  constructor(disk: string, reason: DiskPreparationFailureReason, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.disk = disk;
     this.reason = reason;
   }
 }

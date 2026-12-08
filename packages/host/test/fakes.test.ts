@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { CommandFailed, UsbDeviceAbsent } from "../src/errors.ts";
+import { CommandFailed, DiskPreparationFailed, InvalidBlockDevice, UsbDeviceAbsent } from "../src/errors.ts";
 import { FakeRsyncPort } from "../src/fakes/rsync.ts";
 import { FakeSmartPort, healthySmartReport } from "../src/fakes/smart.ts";
 import { FakeSmbPort } from "../src/fakes/smb.ts";
 import { FakeUsbPort } from "../src/fakes/usb.ts";
-import { FakeZfsPort } from "../src/fakes/zfs.ts";
+import { FakeDiskPreparation } from "../src/fakes/diskPreparation.ts";
+import { FakeZfsHost } from "../src/fakes/zfsHost.ts";
 import type { RsyncEvent } from "../src/ports/rsync.ts";
 
 describe("FakeRsyncPort", () => {
@@ -54,7 +55,7 @@ describe("failure injection", () => {
   });
 
   it("works on the other fakes", async () => {
-    const zfs = new FakeZfsPort();
+    const { zfs } = new FakeZfsHost();
     zfs.failures.failNext("version", new Error("zfs is missing"));
     await expect(zfs.version()).rejects.toThrow("zfs is missing");
     const smb = new FakeSmbPort();
@@ -63,7 +64,7 @@ describe("failure injection", () => {
   });
 });
 
-describe("FakeUsbPort and FakeZfsPort block devices", () => {
+describe("FakeUsbPort and FakeFileSystem block devices", () => {
   it("shows block devices, model and size only while a USB disk is bound", async () => {
     const usb = new FakeUsbPort();
     usb.addDevice({ busId: "2-1", vendor: "a", product: "b", bound: true, model: "M", sizeBytes: 512 });
@@ -85,22 +86,23 @@ describe("FakeUsbPort and FakeZfsPort block devices", () => {
   });
 
   it("lists the devices a pool was seeded with, imported or not", async () => {
-    const zfs = new FakeZfsPort();
-    zfs.addPool({ name: "a", devices: ["sdb"] });
-    zfs.addPool({ name: "b", imported: true, devices: ["sdc", "sdd"] });
-    expect(await zfs.listImportablePools()).toEqual([expect.objectContaining({ name: "a", devices: ["sdb"] })]);
-    expect(await zfs.listImportedPools()).toEqual([expect.objectContaining({ name: "b", devices: ["sdc", "sdd"] })]);
+    const host = new FakeZfsHost();
+    host.addPool({ name: "a", devices: ["sdb"] });
+    host.addPool({ name: "b", imported: true, devices: ["sdc", "sdd"] });
+    expect(await host.fileSystem.listImportablePools()).toEqual([expect.objectContaining({ name: "a", devices: ["sdb"] })]);
+    expect(await host.fileSystem.listImportedPools()).toEqual([expect.objectContaining({ name: "b", devices: ["sdc", "sdd"] })]);
   });
 });
 
-describe("FakeZfsPort", () => {
+describe("FakeZfsHost", () => {
   it("mirrors ZFS: a held snapshot is busy, and clones are named in the failure", async () => {
-    const zfs = new FakeZfsPort();
-    const guid = zfs.addPool({ name: "tank", datasets: [{ name: "data" }] });
-    await zfs.importPool(guid);
-    zfs.addSnapshot({ dataset: "tank/data", name: "someone", holds: ["theirs"], usedBytes: 5 });
-    zfs.addSnapshot({ dataset: "tank/data", name: "origin" });
-    zfs.addClone("tank/data@origin", "tank/copy");
+    const host = new FakeZfsHost();
+    const { fileSystem, zfs } = host;
+    const guid = host.addPool({ name: "tank", datasets: [{ name: "data" }] });
+    await fileSystem.importPool(guid);
+    host.addSnapshot({ dataset: "tank/data", name: "someone", holds: ["theirs"], usedBytes: 5 });
+    host.addSnapshot({ dataset: "tank/data", name: "origin" });
+    host.addClone("tank/data@origin", "tank/copy");
     const targets = [
       { dataset: "tank/data", name: "someone" },
       { dataset: "tank/data", name: "origin" },
@@ -112,11 +114,12 @@ describe("FakeZfsPort", () => {
   });
 
   it("totals a dry run as the used bytes of the targets that passed", async () => {
-    const zfs = new FakeZfsPort();
-    await zfs.importPool(zfs.addPool({ name: "tank", datasets: [{ name: "data" }] }));
-    zfs.addSnapshot({ dataset: "tank", name: "a", usedBytes: 1 });
-    zfs.addSnapshot({ dataset: "tank/data", name: "a", usedBytes: 10 });
-    zfs.addSnapshot({ dataset: "tank/data", name: "b", usedBytes: 100 });
+    const host = new FakeZfsHost();
+    const { fileSystem, zfs } = host;
+    await fileSystem.importPool(host.addPool({ name: "tank", datasets: [{ name: "data" }] }));
+    host.addSnapshot({ dataset: "tank", name: "a", usedBytes: 1 });
+    host.addSnapshot({ dataset: "tank/data", name: "a", usedBytes: 10 });
+    host.addSnapshot({ dataset: "tank/data", name: "b", usedBytes: 100 });
     const targets = [
       { dataset: "tank", name: "a" },
       { dataset: "tank", name: "b" },
@@ -131,33 +134,36 @@ describe("FakeZfsPort", () => {
   });
 
   it("keeps a pool listed as held elsewhere until a forced import", async () => {
-    const zfs = new FakeZfsPort();
-    const guid = zfs.addPool({ name: "tank", heldElsewhere: true });
-    await expect(zfs.importPool(guid)).rejects.toMatchObject({ name: "PoolInUseElsewhere" });
-    expect(await zfs.listImportablePools()).toEqual([expect.objectContaining({ heldElsewhere: true })]);
-    await zfs.importPool(guid, { force: true });
-    expect(await zfs.listImportedPools()).toHaveLength(1);
+    const host = new FakeZfsHost();
+    const { fileSystem } = host;
+    const guid = host.addPool({ name: "tank", heldElsewhere: true });
+    await expect(fileSystem.importPool(guid)).rejects.toMatchObject({ name: "PoolInUseElsewhere" });
+    expect(await fileSystem.listImportablePools()).toEqual([expect.objectContaining({ heldElsewhere: true })]);
+    await fileSystem.importPool(guid, { force: true });
+    expect(await fileSystem.listImportedPools()).toHaveLength(1);
   });
 
   it("does not mount a canmount=noauto dataset on import", async () => {
-    const zfs = new FakeZfsPort();
-    await zfs.importPool(zfs.addPool({ name: "tank", datasets: [{ name: "cold", canMount: "noauto" }] }));
-    expect((await zfs.listDatasets("tank")).map((dataset) => [dataset.name, dataset.mounted])).toEqual([
+    const host = new FakeZfsHost();
+    const { fileSystem } = host;
+    await fileSystem.importPool(host.addPool({ name: "tank", datasets: [{ name: "cold", canMount: "noauto" }] }));
+    expect((await fileSystem.listDatasets("tank")).map((dataset) => [dataset.name, dataset.mounted])).toEqual([
       ["tank", true],
       ["tank/cold", false],
     ]);
   });
 
   it("seeds nested filesystems with their own mountpoints, volumes and an Other snapshot on one dataset", async () => {
-    const zfs = new FakeZfsPort();
-    zfs.addPool({
+    const host = new FakeZfsHost();
+    const { fileSystem, zfs } = host;
+    host.addPool({
       name: "tank",
       imported: true,
       datasets: [{ name: "data", mountpoint: "/srv/data" }, { name: "data/child" }, { name: "vm", type: "volume" }],
     });
-    zfs.addDataset("tank", { name: "legacy", mountpoint: null });
-    zfs.addSnapshot({ dataset: "tank/data/child", name: "autosnap_2026-01-01_00:00:00_daily", createdAtEpochSeconds: 1767225600 });
-    expect(await zfs.listDatasets("tank")).toEqual([
+    host.addDataset("tank", { name: "legacy", mountpoint: null });
+    host.addSnapshot({ dataset: "tank/data/child", name: "autosnap_2026-01-01_00:00:00_daily", createdAtEpochSeconds: 1767225600 });
+    expect(await fileSystem.listDatasets("tank")).toEqual([
       { name: "tank", type: "filesystem", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false },
       { name: "tank/data", type: "filesystem", mounted: true, mountpoint: "/srv/data", canMount: "on", encrypted: false },
       { name: "tank/data/child", type: "filesystem", mounted: true, mountpoint: "/tank/data/child", canMount: "on", encrypted: false },
@@ -171,6 +177,73 @@ describe("FakeZfsPort", () => {
         createdAtEpochSeconds: 1767225600,
       }),
     ]);
+  });
+});
+
+describe("FakeZfsHost views", () => {
+  it("shares one state: a pool exported through the file system loses its snapshots until imported again", async () => {
+    const host = new FakeZfsHost();
+    const guid = host.addPool({ name: "tank", imported: true, datasets: [{ name: "data" }] });
+    await host.zfs.createSnapshot("tank", "before");
+    await host.fileSystem.exportPool("tank");
+    await expect(host.zfs.listSnapshots("tank")).rejects.toMatchObject({ reason: "not-found" });
+    await expect(host.zfs.hold("tank/data", "before")).rejects.toMatchObject({ reason: "not-found" });
+    await host.fileSystem.importPool(guid);
+    expect((await host.zfs.listSnapshots("tank")).map((snapshot) => snapshot.fullName)).toEqual(["tank@before", "tank/data@before"]);
+  });
+
+  it("injects failures into each view on its own", async () => {
+    const host = new FakeZfsHost();
+    host.addPool({ name: "tank", imported: true });
+    host.fileSystem.failures.failNext("listImportedPools", new Error("file system down"));
+    host.zfs.failures.failNext("version", new Error("zfs down"));
+    await expect(host.fileSystem.listImportedPools()).rejects.toThrow("file system down");
+    await expect(host.fileSystem.listImportedPools()).resolves.toHaveLength(1);
+    await expect(host.zfs.version()).rejects.toThrow("zfs down");
+    await expect(host.zfs.listSnapshots("tank")).resolves.toEqual([]);
+    expect(host.fileSystem.failures).not.toBe(host.zfs.failures);
+  });
+
+  it("records each device whose labels were cleared, and refuses a kernel name", async () => {
+    const { fileSystem } = new FakeZfsHost();
+    await fileSystem.clearLabels("/dev/disk/by-id/usb-WD_Elements_1234-0:0-part1");
+    await expect(fileSystem.clearLabels("/dev/sdb1")).rejects.toBeInstanceOf(InvalidBlockDevice);
+    expect(fileSystem.clearedLabels).toEqual(["/dev/disk/by-id/usb-WD_Elements_1234-0:0-part1"]);
+  });
+});
+
+describe("FakeDiskPreparation", () => {
+  it("shows a seeded GPT's headers and protective MBR, and each partition's file system", async () => {
+    const disks = new FakeDiskPreparation();
+    disks.addDisk({ name: "sdb", sizeBytes: 1 << 30, partitions: [{ sizeBytes: 1 << 29, fileSystem: "zfs_member", label: "vault" }] });
+    const layout = await disks.readLayout("sdb");
+    expect(layout).toMatchObject({ sizeBytes: 1 << 30, tableType: "gpt" });
+    expect(layout.partitions).toEqual([
+      expect.objectContaining({ number: 1, sizeBytes: 1 << 29, fileSystem: "zfs_member", label: "vault" }),
+    ]);
+    expect(layout.signatures).toEqual([
+      { device: "sdb", type: "gpt" },
+      { device: "sdb", type: "gpt" },
+      { device: "sdb", type: "PMBR" },
+      { device: "sdb1", type: "zfs_member" },
+    ]);
+  });
+
+  it("records each wipe and leaves the disk empty", async () => {
+    const disks = new FakeDiskPreparation();
+    disks.addDisk({ name: "sdb", partitions: [{ sizeBytes: 1 << 20 }], fileSystem: "zfs_member" });
+    await disks.wipe("sdb");
+    expect(disks.wiped).toEqual(["sdb"]);
+    expect(await disks.readLayout("sdb")).toMatchObject({ tableType: null, partitions: [], signatures: [] });
+  });
+
+  it("fails one call when told to, and answers not-found for a disk it was not given", async () => {
+    const disks = new FakeDiskPreparation();
+    disks.addDisk({ name: "sdb" });
+    disks.failures.failNext("wipe", new DiskPreparationFailed("sdb", "command-failed", "wipefs: error"));
+    await expect(disks.wipe("sdb")).rejects.toMatchObject({ reason: "command-failed" });
+    expect(disks.wiped).toEqual([]);
+    await expect(disks.readLayout("sdc")).rejects.toMatchObject({ reason: "not-found" });
   });
 });
 

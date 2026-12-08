@@ -10,7 +10,7 @@ export function usbHandlers(context: HelperContext): Handlers<"usb.list" | "usb.
   // Pulling or stopping a disk whose pool is still imported suspends the pool and loses its writes in flight; the server
   // exports first, so this only refuses a call sent out of order or to the wrong device, such as a twin without a serial.
   async function refuseWhilePoolImported(device: UsbDisk): Promise<void> {
-    const pools = await ports.zfs.listImportedPools();
+    const pools = await ports.fileSystem.listImportedPools();
     const held = pools.find((pool) => pool.devices.some((name) => device.blockDevices.includes(name)));
     if (held !== undefined) throw busy(`USB device ${device.busId} holds pool ${held.name}, which is still imported.`);
   }
