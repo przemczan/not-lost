@@ -241,6 +241,33 @@ describe("diskForRead", () => {
     );
   });
 
+  it("reads a stored Disk whose Pool is imported", async () => {
+    fakes.zfsHost.addPool({ name: "media", imported: true, devices: ["sdx"] });
+    const host = hostWith();
+    host.seedDisk(STORED);
+    expect(await refusalOf(host.context.diskTargets.diskForRead(BUS_ID))).toBe("none");
+  });
+
+  it("reads a stored Disk with a partition mounted, in swap or held", async () => {
+    const trees: Partial<BlockTreeSeed>[] = [
+      { mounts: [{ majorMinor: "8:17", mountPoint: "/media/x", source: "/dev/sdx1" }] },
+      { swaps: ["/dev/sdx2"] },
+      { disks: [{ ...SDX, partitions: [{ name: "sdx1", majorMinor: "8:17", holders: ["dm-0"] }] }] },
+    ];
+    hostWith().seedDisk(STORED);
+    for (const tree of trees) {
+      const host = hostWith({ tree });
+      expect(await refusalOf(host.context.diskTargets.diskForRead(BUS_ID))).toBe("none");
+    }
+  });
+
+  it("still refuses a stored Disk in a system pool, imported", async () => {
+    fakes.zfsHost.addPool({ name: "rpool", imported: true, devices: ["sdx"] });
+    const host = hostWith({ rootPool: "rpool" });
+    host.seedDisk(STORED);
+    expect(await refusalOf(host.context.diskTargets.diskForRead(BUS_ID))).toBe("NotAllowed/target-system");
+  });
+
   it("refuses a disk in use, and one holding an imported pool its preparation didn't create", async () => {
     expect(await refusalOf(hostWith({ tree: { swaps: ["/dev/sdx1"] } }).context.diskTargets.diskForRead(BUS_ID))).toBe(
       "NotAllowed/target-in-use",

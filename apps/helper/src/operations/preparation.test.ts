@@ -135,6 +135,14 @@ describe("disk.readLayout", () => {
     fakes.zfsHost.addPool({ name: "other", imported: true, devices: ["sdx"] });
     expect(await refusalOf(readLayout())).toBe("NotAllowed/target-in-use");
   });
+
+  it("reads a stored Disk whose Pool is imported", async () => {
+    const guid = fakes.zfsHost.addPool({ name: "tank", imported: true, devices: ["sdx"] });
+    host.seedDisk({ ...USB, poolName: "tank", poolGuid: guid });
+    const read = await readLayout();
+    expect(read).toMatchObject({ beingPrepared: false, createdPools: [] });
+    expect(read.layout.partitions).toHaveLength(2);
+  });
 });
 
 describe("disk.wipe", () => {

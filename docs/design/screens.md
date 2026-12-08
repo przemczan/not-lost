@@ -336,7 +336,8 @@ badge, and its model and size. Its Pools have their own page, [Pool](#pool).
     Pool (its name as a link, or "No pool"), Layout (Single, or "Mirror with Backup B"), State
     (Not imported, Imported, Degraded, or the Pool's problem) and Space (`QuotaMeter`). Partitions
     are read from the host while the Disk is awake; asleep, the card shows the Pools from what is
-    stored, with their Partition, and says the sizes are read when it wakes. A Disk with one
+    stored, with their Partition, and says the sizes are read when it wakes; when an awake Disk's
+    partitions couldn't be read, it says so with the helper's reason when one is known. A Disk with one
     Whole-disk Pool has one row and **Open pool**. **Add a pool** sits at the card's head, and opens
     [Add a pool](#add-a-pool);
   - **Queue:** the runs in progress and queued on each of its Pools, in order, with the Pool named

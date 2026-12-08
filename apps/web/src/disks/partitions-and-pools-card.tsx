@@ -39,6 +39,12 @@ const unreadCaptions: Readonly<Record<DiskLayoutUnreadReason, string>> = {
   unreadable: "The disk's partitions couldn't be read.",
 };
 
+/** The unreadable caption with the helper's reason, ended with a full stop whether or not the reason has one. */
+function unreadableWithReason(message: string): string {
+  const reason = message.trim();
+  return `The disk's partitions couldn't be read: ${reason}${reason.endsWith(".") ? "" : "."}`;
+}
+
 const placeName = (row: PlaceRow): string => (row.partitionNumber === null ? "Whole disk" : `Partition ${row.partitionNumber}`);
 
 const colourOf = (row: PlaceRow): DiskLayoutSegmentColour => categoryOfPartition(row.partitionNumber ?? 1);
@@ -148,7 +154,7 @@ const columns: DataTableColumn<PlaceRow>[] = [
 
 /** The caption under the table while the layout isn't read; null once it is, or while it is being read. */
 function unreadCaption(disk: DiskDetail, layout: DiskLayout | undefined, failed: boolean): string | null {
-  if (layout?.read === false) return unreadCaptions[layout.reason];
+  if (layout?.read === false) return layout.message === null ? unreadCaptions[layout.reason] : unreadableWithReason(layout.message);
   if (failed) return unreadCaptions.unreadable;
   if (disk.state.power === "not-found") return unreadCaptions["not-found"];
   if (disk.state.power !== "awake") return unreadCaptions.asleep;

@@ -315,13 +315,25 @@ describe("Disk › Overview", () => {
   it("says why an awake disk's layout wasn't read", async () => {
     mockApi({
       ...serve(makeDisk({ state: awake })),
-      "GET /api/disks/d1/layout": () => Response.json({ read: false, reason: "unreadable" } satisfies DiskLayout),
+      "GET /api/disks/d1/layout": () => Response.json({ read: false, reason: "unreadable", message: null } satisfies DiskLayout),
     });
     renderApp("/disks/d1");
 
     const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
     expect(await card.findByText("The disk's partitions couldn't be read.")).toBeTruthy();
     expect(card.getByRole("link", { name: "Open pool tank" })).toBeTruthy();
+  });
+
+  it("gives the helper's reason when an awake disk's layout couldn't be read", async () => {
+    mockApi({
+      ...serve(makeDisk({ state: awake })),
+      "GET /api/disks/d1/layout": () =>
+        Response.json({ read: false, reason: "unreadable", message: "wipefs: I/O error" } satisfies DiskLayout),
+    });
+    renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
+    expect(await card.findByText("The disk's partitions couldn't be read: wipefs: I/O error.")).toBeTruthy();
   });
 
   it("lists the disk's Pools, each with Open pool", async () => {

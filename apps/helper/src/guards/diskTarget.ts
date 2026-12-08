@@ -68,8 +68,10 @@ export class DiskTargetGuard {
   }
 
   /**
-   * A disk `disk.readLayout` may read: a listed USB disk in no system pool and not in use, the pools its preparation
-   * created aside. A stored Disk may be read too: whether it is one is for the caller to show.
+   * A disk `disk.readLayout` may read: a listed USB disk in no system pool. A stored Disk is read whatever holds it, as
+   * reading runs only `lsblk` and `wipefs --no-act` and its own Pool is imported while it is in use. Any other disk
+   * must not be in use, the pools its preparation created aside: Pick a disk shows that refusal as why it can't be
+   * picked.
    */
   async diskForRead(busId: string): Promise<DiskTarget> {
     const { preparingDisks } = this.options;
@@ -78,6 +80,7 @@ export class DiskTargetGuard {
     const target = diskOf(listed, busId);
     await this.refuseSystemPoolDisk(target);
     preparingDisks.dropStored((fingerprint) => this.isStoredDisk(fingerprint));
+    if (this.isStoredDisk(target.device.fingerprint)) return target;
     await this.refuseInUse(target, this.createdGuids(target));
     return target;
   }

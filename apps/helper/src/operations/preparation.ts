@@ -91,7 +91,8 @@ export function preparationHandlers(context: HelperContext): Handlers<Preparatio
   }
 
   return {
-    // Reads only, so no lock. A pool the disk's preparation created doesn't make it in use.
+    // Reads only, so no lock. A stored Disk is read whatever holds it; for any other disk, a pool its preparation
+    // created doesn't make it in use.
     "disk.readLayout": async ({ busId }) => {
       const { device, disk } = await diskTargets.diskForRead(busId);
       const layout = await diskPreparation.readLayout(disk);

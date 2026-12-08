@@ -158,7 +158,7 @@ describe("GET /api/disks/:diskId/layout", () => {
     const response = await getLayout("d1");
 
     expect(response.statusCode).toBe(200);
-    expect(response.json<DiskLayout>()).toEqual({ read: false, reason: "asleep" });
+    expect(response.json<DiskLayout>()).toEqual({ read: false, reason: "asleep", message: null });
     expect(helper.callsTo("disk.readPoolSpaces")).toEqual([]);
   });
 
@@ -169,7 +169,7 @@ describe("GET /api/disks/:diskId/layout", () => {
     const response = await getLayout("d1");
 
     expect(response.statusCode).toBe(200);
-    expect(response.json<DiskLayout>()).toEqual({ read: false, reason: "not-found" });
+    expect(response.json<DiskLayout>()).toEqual({ read: false, reason: "not-found", message: null });
     expect(helper.callsTo("disk.readPoolSpaces")).toEqual([]);
   });
 
@@ -180,7 +180,16 @@ describe("GET /api/disks/:diskId/layout", () => {
     const response = await getLayout("d1");
 
     expect(response.statusCode).toBe(200);
-    expect(response.json<DiskLayout>()).toEqual({ read: false, reason: "unreadable" });
+    expect(response.json<DiskLayout>()).toEqual({ read: false, reason: "unreadable", message: "wipefs: I/O error" });
+  });
+
+  it("answers unreadable with no message when the call fails without the helper's reason", async () => {
+    await wholeDiskPool();
+    helper.failNext("disk.readPoolSpaces", new Error("socket closed"));
+
+    const response = await getLayout("d1");
+
+    expect(response.json<DiskLayout>()).toEqual({ read: false, reason: "unreadable", message: null });
   });
 
   it("answers 404 for an unknown Disk", async () => {
