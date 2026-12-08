@@ -27,9 +27,15 @@ How the app runs on the NAS host, root access, users, secrets and stack. Read it
 - [0012 Scheduling](decisions/0012-scheduling.md): scheduler in the web server, missed runs start on the next start.
 - [0013 Helper protocol](decisions/0013-helper-protocol.md): newline-delimited JSON on the Unix socket, allow-listed operations, helper-owned long runs.
 - [0014 Host adapters and testing](decisions/0014-host-adapters-and-testing.md): ports with real adapters and fakes; layered tests, real ZFS tests opt-in.
+- [0015 File-system port](decisions/0015-file-system-port.md): a file-system-neutral `FileSystemPort` for pools, datasets, zvols, properties, status and scrub, ZFS its only implementation; a `DiskPreparationPort` for wipe and partition table; snapshots stay on `ZfsPort`; callers move in three steps.
+- [0016 Guards for destructive operations](decisions/0016-guards-for-destructive-operations.md): the helper re-checks every destructive target (managed USB disk or one being prepared, never internal, system pool or mounted); helper-issued typed confirmations; audit entries by target identity; `gdisk` installed, `wipefs`, `lsblk`, `udevadm` checked.
 
 ## Open questions
 
-None.
+Each question names the Task expected to settle it, or says it is deferred.
+
+1. "Add the file-system port and the disk-preparation port to the host package and helper": check on a real host that the helper unit's sandbox lets `wipefs`, `sgdisk` and `udevadm settle` run, and update the [deployment spec](deployment-spec.md) and the [install guide](install.md) with the new host tools ([0016](decisions/0016-guards-for-destructive-operations.md)).
+2. Deferred: writing a partition into free space on a Disk NotLost already manages; v1 partitions only a disk being prepared ([0016](decisions/0016-guards-for-destructive-operations.md)).
+3. Deferred: a secure erase of a disk; a wipe removes signatures and the partition table only ([0015](decisions/0015-file-system-port.md)).
 
 What `notlost migrate-nas-sync` imports is decided in [sync 0007](../sync/decisions/0007-nas-sync-import.md), and catch-up of missed runs in [sync 0002](../sync/decisions/0002-schedules.md).

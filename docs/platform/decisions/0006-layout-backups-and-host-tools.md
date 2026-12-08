@@ -2,6 +2,8 @@
 
 Config and the key live under `/etc/notlost`, data under `/var/lib/notlost`, logs in journald. A daily timer backs up the database. The installer installs `rsync`, `cifs-utils`, `hdparm` and `smartmontools`; ZFS tools are only checked.
 
+> Superseded in part by [0016](0016-guards-for-destructive-operations.md): the installer also installs `gdisk` (for `sgdisk`), and `notlost doctor` also checks for `wipefs`, `lsblk` (util-linux) and `udevadm` (systemd).
+
 ## Context
 
 [0002](0002-secrets-and-audit-log.md) keeps the secrets key in a root-only file apart from the database. [0003](0003-runtime-and-root-access.md) splits the web process from a root helper. `nas-sync`'s `install-deps.sh` installs only `jq` and `dialog` and assumes the rest is present (see [research](../research/nas-sync.md)).
