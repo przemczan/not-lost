@@ -151,6 +151,32 @@ export function makePool(overrides: Partial<PoolSummary> = {}): PoolSummary {
   };
 }
 
+/** A Single Pool on Partition `partitionNumber` of the Disk "d1" ("Backup A"), not imported. */
+export function makePartitionPool(partitionNumber: number, overrides: Partial<PoolSummary> = {}): PoolSummary {
+  return makePool({
+    members: [
+      {
+        diskId: "d1",
+        diskLabel: "Backup A",
+        partitionUuid: `part-${partitionNumber}`,
+        partitionNumber,
+        wholeDisk: false,
+        vdevGuid: null,
+        missingSince: null,
+      },
+    ],
+    ...overrides,
+  });
+}
+
+/** Two Pools on Partitions 1 and 2 of the Disk "d1": "p1" `tank` and "p2" `media`, both not imported. */
+export function makeTwoPools(overrides: Partial<PoolSummary> = {}): [PoolSummary, PoolSummary] {
+  return [
+    makePartitionPool(1, { id: "p1", name: "tank", guid: "1111111111111111111", ...overrides }),
+    makePartitionPool(2, { id: "p2", name: "media", guid: "2222222222222222222", ...overrides }),
+  ];
+}
+
 /** A PoolDetail for tests: `makePool` with when it was stored. */
 export function makePoolDetail(overrides: Partial<PoolDetail> = {}): PoolDetail {
   return { ...makePool(), createdAt: "2026-11-01T09:00:00.000Z", ...overrides };

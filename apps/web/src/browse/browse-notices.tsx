@@ -1,20 +1,20 @@
-import type { DiskDetail, SnapshotSummary } from "@notlost/contracts";
+import type { PoolDetail, SnapshotSummary } from "@notlost/contracts";
 import { Alert, Button, Card, EmptyState } from "@notlost/design-system";
-import { diskPoolId, errorMessage } from "../disks/index.ts";
-import { runPath, useDiskQueue } from "../sync/index.ts";
+import { errorMessage } from "../disks/index.ts";
+import { runPath, useRuns } from "../sync/index.ts";
 import { formatClock, formatTime, RouterButtonLink } from "../ui/index.ts";
 import { useEndBrowsing } from "./browse-queries.ts";
 
-/** Until when the browse session keeps the disk awake: its browse lease's expiry (the latest, should there be more). */
-function browseUntil(disk: DiskDetail): string | null {
-  const ends = disk.state.leases.flatMap((lease) => (lease.kind === "browse" && lease.expiresAt !== null ? [lease.expiresAt] : []));
+/** Until when the browse session keeps the pool awake: its browse lease's expiry (the latest, should there be more). */
+function browseUntil(pool: PoolDetail): string | null {
+  const ends = pool.leases.flatMap((lease) => (lease.kind === "browse" && lease.expiresAt !== null ? [lease.expiresAt] : []));
   return ends.toSorted().at(-1) ?? null;
 }
 
 /** The browse session alert, with End browsing. */
-export function BrowseSessionAlert({ disk, onEnded }: { readonly disk: DiskDetail; readonly onEnded: () => void }) {
-  const end = useEndBrowsing(diskPoolId(disk) ?? "");
-  const until = browseUntil(disk);
+export function BrowseSessionAlert({ pool, onEnded }: { readonly pool: PoolDetail; readonly onEnded: () => void }) {
+  const end = useEndBrowsing(pool.id);
+  const until = browseUntil(pool);
   if (until === null && !end.isError) return null;
   return (
     <Alert
@@ -26,14 +26,14 @@ export function BrowseSessionAlert({ disk, onEnded }: { readonly disk: DiskDetai
         </Button>
       }
     >
-      {end.isError ? errorMessage(end.error) : `Keeps the disk awake until ${formatClock(until)}.`}
+      {end.isError ? errorMessage(end.error) : `Keeps the pool awake until ${formatClock(until)}.`}
     </Alert>
   );
 }
 
-/** A run copies to the disk while it is browsed: what is listed may change. */
-export function RunInProgressAlert({ diskId }: { readonly diskId: string }) {
-  const running = useDiskQueue(diskId).data?.running ?? null;
+/** A run copies to the pool while it is browsed: what is listed may change. */
+export function RunInProgressAlert({ pool }: { readonly pool: PoolDetail }) {
+  const running = useRuns({ poolId: pool.id, filter: "active" }).data?.runs.find((run) => run.status === "running") ?? null;
   if (running === null) return null;
   return (
     <Alert
@@ -45,7 +45,7 @@ export function RunInProgressAlert({ diskId }: { readonly diskId: string }) {
         </RouterButtonLink>
       }
     >
-      {`${running.jobName} copies to this disk: files may change while the run copies.`}
+      {`${running.jobName} copies to this pool: files may change while the run copies.`}
     </Alert>
   );
 }
@@ -77,23 +77,23 @@ export function SnapshotViewStrip({
   );
 }
 
-/** The dataset scope can't be browsed, gone or no longer a mounted filesystem (`datasetErrors`): Show the whole disk. */
+/** The dataset scope can't be browsed, gone or no longer a mounted filesystem (`datasetErrors`): Show the whole pool. */
 export function DatasetErrorAlert({
   title,
   message,
-  onWholeDisk,
+  onWholePool,
 }: {
   readonly title: string;
   readonly message: string;
-  readonly onWholeDisk: () => void;
+  readonly onWholePool: () => void;
 }) {
   return (
     <Alert
       tone="danger"
       title={title}
       action={
-        <Button variant="secondary" size="sm" onClick={onWholeDisk}>
-          Show the whole disk
+        <Button variant="secondary" size="sm" onClick={onWholePool}>
+          Show the whole pool
         </Button>
       }
     >
@@ -109,7 +109,7 @@ export function SessionEndedCard({ onBrowseAgain }: { readonly onBrowseAgain: ()
       <EmptyState
         icon="circle-off"
         title="Browsing ended"
-        description="The disk no longer stays awake for browsing: it sleeps as its sleep setting says."
+        description="The pool's disks no longer stay awake for browsing: they sleep as their sleep setting says."
         action={<Button onClick={onBrowseAgain}>Browse again</Button>}
       />
     </Card>
@@ -121,7 +121,7 @@ export function LockedCard() {
     <Card>
       <EmptyState
         icon="lock"
-        title="The disk is locked"
+        title="The pool is locked"
         description="It has encrypted datasets, which NotLost doesn't unlock: it is locked, not browsable."
       />
     </Card>

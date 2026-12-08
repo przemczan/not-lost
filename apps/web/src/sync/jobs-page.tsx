@@ -48,7 +48,7 @@ export function JobStatusCell({ job }: { readonly job: Pick<JobSummary, "enabled
   );
 }
 
-/** The columns of a jobs table; Disk › Sync jobs leaves out the Disk column. */
+/** The columns of a jobs table, Sync jobs' and Pool › Sync jobs'. */
 export const jobColumns: DataTableColumn<JobSummary>[] = [
   {
     key: "job",

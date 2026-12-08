@@ -17,6 +17,10 @@ export const POOL_TABS: readonly { value: string; label: string; path: string }[
   { value: "overview", label: "Overview", path: "" },
   { value: "datasets", label: "Datasets", path: "/datasets" },
   { value: "zvols", label: "Zvols", path: "/zvols" },
+  { value: "jobs", label: "Sync jobs", path: "/jobs" },
+  { value: "snapshots", label: "Snapshots", path: "/snapshots" },
+  { value: "files", label: "Files", path: "/files" },
+  { value: "settings", label: "Settings", path: "/settings" },
 ];
 
 function currentTab(pathname: string, base: string): string {

@@ -1,6 +1,5 @@
 // What other modules use of the sync module.
 export {
-  DiskJobs,
   DiskLastRunCell,
   DiskNextRun,
   DiskNextRunCell,
@@ -8,6 +7,7 @@ export {
   DiskQueueCell,
   DiskQueueSummary,
   DiskRecentRuns,
+  PoolJobs,
 } from "./disk-sync.tsx";
 export { jobPath } from "./job-actions.tsx";
 export { isCausedByDisk } from "./run-cause.ts";

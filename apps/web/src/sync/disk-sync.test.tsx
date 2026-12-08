@@ -1,7 +1,17 @@
 import type { DiskDetail, JobDetail, RunSummary } from "@notlost/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { installEventSource, makeDisk, mockApi, MockEventSource, noUnseen, renderApp, signedIn, summaryOf } from "../../test/index.ts";
+import {
+  installEventSource,
+  makeDisk,
+  makePoolDetail,
+  mockApi,
+  MockEventSource,
+  noUnseen,
+  renderApp,
+  signedIn,
+  summaryOf,
+} from "../../test/index.ts";
 import { formatTime } from "../ui/index.ts";
 import {
   makeEndedRun,
@@ -27,6 +37,8 @@ function api(extra: Answers = {}, disk: DiskDetail = awakeDisk) {
   return mockApi({
     "GET /api/session": signedIn,
     "GET /api/notices/summary": noUnseen,
+    "GET /api/pools/p1": () => Response.json(makePoolDetail()),
+    "GET /api/pools/p1/status": () => Response.json({ status: null }),
     "GET /api/disks": () => Response.json({ disks: [summaryOf(makeDisk({ id: "d0", label: "Archive" })), summaryOf(disk)] }),
     "GET /api/disks/d1": () => Response.json(disk),
     "GET /api/disks/d1/queue": () => Response.json(makeQueue()),
@@ -149,41 +161,38 @@ describe("Disk › Overview: Recent runs", () => {
   });
 });
 
-describe("Disk › Sync jobs", () => {
+describe("Pool › Sync jobs", () => {
   beforeEach(installEventSource);
 
-  it("lists the disk's jobs with their last run, status and actions", async () => {
+  it("lists the pool's jobs with their last run, status and actions", async () => {
     const failed = makeEndedRun({ status: "failed", notice: true, error: { code: "failed", message: "x" } });
     const calls = api({ "GET /api/jobs": jobs(makeJob({ lastRun: failed }), makeJob({ id: "j2", name: "Music", activeRun: makeRun() })) });
-    renderApp("/disks/d1/jobs");
+    renderApp("/pools/p1/jobs");
 
-    const table = await screen.findByRole("table", { name: "Sync jobs to this disk" });
-    expect(calls.some((call) => call.url === "/api/jobs?diskId=d1")).toBe(true);
+    const table = await screen.findByRole("table", { name: "Sync jobs to this pool" });
+    expect(calls.some((call) => call.url === "/api/jobs?poolId=p1")).toBe(true);
     expect(within(table).getByRole("link", { name: "Photos" }).getAttribute("href")).toBe("/jobs/j1");
-    expect(within(table).queryByRole("columnheader", { name: "Disk" })).toBeNull();
     expect(within(table).getByText("Failed")).toBeTruthy();
     expect(within(table).getByText("New")).toBeTruthy();
     expect(within(table).getByText("Running")).toBeTruthy();
     expect(within(table).getByRole("button", { name: "Run Music now" })).toBeTruthy();
   });
 
-  it("shows the disk's Schedule above its jobs: one lane in the disk's colour, without lane labels, on Week", async () => {
+  it("shows the pool's Schedule above its jobs: one lane, without lane labels, on Week", async () => {
     const calls = api({ "GET /api/jobs": jobs(makeJob()) });
-    renderApp("/disks/d1/jobs");
+    renderApp("/pools/p1/jobs");
 
     const card = await screen.findByRole("region", { name: "Schedule" });
     const chart = await within(card).findByRole("figure", { name: "Schedule" });
     expect(within(card).getByRole("radio", { name: "Week" }).getAttribute("aria-checked")).toBe("true");
-    expect(calls.find((call) => call.url.startsWith("/api/schedules/timeline?"))?.url).toContain("diskId=d1");
+    expect(calls.find((call) => call.url.startsWith("/api/schedules/timeline?"))?.url).toContain("poolId=p1");
     expect(
       within(chart)
         .getAllByRole("list")
         .map((lane) => lane.getAttribute("aria-label")),
-    ).toEqual(["Backup A"]);
+    ).toEqual(["tank"]);
     expect(within(chart).queryByRole("link", { name: "Backup A" })).toBeNull();
-    const photos = within(chart).getByRole("link", { name: /^Photos, / });
-    // The second disk in the Disks list: chart-2, as on the Overview.
-    expect(photos.closest("li")?.getAttribute("style")).toContain("var(--chart-2)");
+    expect(within(chart).getByRole("link", { name: /^Photos, / })).toBeTruthy();
   });
 
   it("shows each job's schedule and next run", async () => {
@@ -194,9 +203,9 @@ describe("Disk › Sync jobs", () => {
         makeJob({ id: "j2", name: "Music", schedule: { kind: "monthly", day: 1, time: "04:30" }, enabled: false }),
       ),
     });
-    renderApp("/disks/d1/jobs");
+    renderApp("/pools/p1/jobs");
 
-    const table = await screen.findByRole("table", { name: "Sync jobs to this disk" });
+    const table = await screen.findByRole("table", { name: "Sync jobs to this pool" });
     const [photos, music] = within(table)
       .getAllByRole("row")
       .slice(1)
@@ -208,20 +217,20 @@ describe("Disk › Sync jobs", () => {
     expect(music?.getAllByText("—")).toHaveLength(2);
   });
 
-  it("leads to Create sync job for this disk", async () => {
+  it("leads to Create sync job for this pool", async () => {
     api({ "GET /api/jobs": jobs(makeJob()) });
-    const router = renderApp("/disks/d1/jobs");
+    const router = renderApp("/pools/p1/jobs");
     await screen.findByRole("table");
     fireEvent.click(screen.getByRole("button", { name: "New sync job" }));
-    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/jobs/new?diskId=d1"));
+    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/jobs/new?poolId=p1"));
   });
 
-  it("offers New sync job when the disk has no jobs", async () => {
+  it("offers New sync job when the pool has no jobs", async () => {
     api({ "GET /api/jobs": jobs() });
-    const router = renderApp("/disks/d1/jobs");
-    expect(await screen.findByText("No sync jobs to this disk yet")).toBeTruthy();
+    const router = renderApp("/pools/p1/jobs");
+    expect(await screen.findByText("No sync jobs to this pool yet")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "New sync job" }));
-    await waitFor(() => expect(router.state.location.search).toBe("?diskId=d1"));
+    await waitFor(() => expect(router.state.location.search).toBe("?poolId=p1"));
   });
 
   it("shows loading, then an error with Try again", async () => {
@@ -235,7 +244,7 @@ describe("Disk › Sync jobs", () => {
             })
           : jobs(makeJob())(),
     });
-    renderApp("/disks/d1/jobs");
+    renderApp("/pools/p1/jobs");
     expect(await screen.findByText("Loading sync jobs…")).toBeTruthy();
     act(() => release?.(Response.json({ code: "internal", message: "The database is busy." }, { status: 500 })));
     expect(await screen.findByText("The database is busy.")).toBeTruthy();

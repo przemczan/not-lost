@@ -1,8 +1,9 @@
-import type { BrowseEntry, DatasetSummary, DiskDetail, FileListingPage } from "@notlost/contracts";
+import type { BrowseEntry, DatasetSummary, FileListingPage, PoolDetail } from "@notlost/contracts";
 import { Alert, Breadcrumbs, Button, Card, EmptyState, Icon, Pagination } from "@notlost/design-system";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
-import { DiskAsleepCard, diskPoolId, errorCode } from "../disks/index.ts";
+import { errorCode } from "../disks/index.ts";
+import { isPoolImported, PoolNotImportedCard, type PoolActions } from "../pools/index.ts";
 import { useDatasets, useSnapshots } from "../snapshots/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
 import { childPath, datasetErrors, datasetLabel, pathCrumbs } from "./browse-labels.ts";
@@ -29,7 +30,7 @@ const pageSummary = (listing: FileListingPage) =>
   `${listing.total.toLocaleString("en-GB")} ${listing.total === 1 ? "entry" : "entries"} · Page ${listing.page} of ${listing.pageCount}`;
 
 /**
- * The full name of the dataset a dataset folder of the whole disk is: the dataset mounted at that folder, else the
+ * The full name of the dataset a dataset folder of the whole pool is: the dataset mounted at that folder, else the
  * root dataset's name and the folder's path, as when mountpoints follow the names.
  */
 function datasetAt(path: string, datasets: DatasetSummary[] | undefined, poolName: string): string {
@@ -119,37 +120,32 @@ function ListingBody({
 }
 
 /**
- * `/disks/:diskId/files`: browse the whole disk or one dataset, live or inside one snapshot, and download single
+ * `/pools/:poolId/files`: browse the whole pool or one dataset, live or inside one snapshot, and download single
  * files (browse 0006).
  */
-export function DiskFiles({ disk }: { readonly disk: DiskDetail }) {
+export function PoolFiles({ pool, actions }: { readonly pool: PoolDetail; readonly actions: PoolActions }) {
   const { location, go } = useBrowseLocation();
   const { pathname } = useLocation();
-  const power = disk.state.power;
-  const awake = power === "awake";
+  const imported = isPoolImported(pool.state);
   const [ended, setEnded] = useState(false);
-  // Once the disk sleeps, waking it is a new start: it lists again without Browse again.
-  if (ended && !awake) setEnded(false);
+  // Once the pool is exported, importing it is a new start: it lists again without Browse again.
+  if (ended && !imported) setEnded(false);
 
-  // Datasets, snapshots and files are the Disk's one Pool's.
-  const poolId = diskPoolId(disk);
-  const pool = poolId ?? "";
-  const listing = useFileListing(pool, location, awake && !ended && poolId !== null);
-  const snapshots = useSnapshots(pool, location.dataset ?? null, awake && poolId !== null);
-  const datasets = useDatasets(pool, awake && poolId !== null);
+  const listing = useFileListing(pool.id, location, imported && !ended);
+  const snapshots = useSnapshots(pool.id, location.dataset ?? null, imported);
+  const datasets = useDatasets(pool.id, imported);
   const code = listing.isError ? errorCode(listing.error) : undefined;
 
-  // A listing refused because the disk was asleep or waking is asked again once the disk is awake.
-  const previousPower = useRef(power);
+  // A listing refused because the pool wasn't imported is asked again once it is.
+  const wasImported = useRef(imported);
   const refetch = listing.refetch;
-  const refusedAsleep = code === "asleep" || code === "waking";
+  const refusedNotImported = code === "asleep" || code === "waking";
   useEffect(() => {
-    if (previousPower.current !== power && awake && refusedAsleep) void refetch();
-    previousPower.current = power;
-  }, [power, awake, refusedAsleep, refetch]);
+    if (!wasImported.current && imported && refusedNotImported) void refetch();
+    wasImported.current = imported;
+  }, [imported, refusedNotImported, refetch]);
 
-  if (power === "waking" || code === "waking") return <PageLoading label="Waking the disk…" />;
-  if (!awake || code === "asleep") return <DiskAsleepCard disk={disk} what="browse its files" />;
+  if (!imported || refusedNotImported) return <PoolNotImportedCard pool={pool} actions={actions} what="files" />;
   if (code === "locked") return <LockedCard />;
   if (ended || code === "session-ended")
     return (
@@ -167,14 +163,13 @@ export function DiskFiles({ disk }: { readonly disk: DiskDetail }) {
   const datasetError = location.dataset === undefined || code === undefined ? undefined : datasetErrors[code];
   const data = listing.data;
 
-  // In the whole disk, Browse dataset opens a dataset folder as its own scope: in the snapshot shown if the dataset
+  // In the whole pool, Browse dataset opens a dataset folder as its own scope: in the snapshot shown if the dataset
   // holds it, else live.
-  const poolName = disk.poolName;
   const onBrowseDataset =
-    location.dataset !== undefined || poolName === null
+    location.dataset !== undefined
       ? undefined
       : (entry: BrowseEntry) => {
-          const dataset = datasetAt(childPath(location.path, entry.name), datasets.data?.datasets, poolName);
+          const dataset = datasetAt(childPath(location.path, entry.name), datasets.data?.datasets, pool.name);
           go({ ...scopeRoot(dataset), snapshot: viewed?.datasets.includes(dataset) === true ? viewed.name : undefined });
         };
 
@@ -186,7 +181,7 @@ export function DiskFiles({ disk }: { readonly disk: DiskDetail }) {
       <DatasetErrorAlert
         title={datasetError.title}
         message={datasetError.message(location.dataset ?? "")}
-        onWholeDisk={() => go(scopeRoot(undefined))}
+        onWholePool={() => go(scopeRoot(undefined))}
       />
     );
   else if (snapshotErrorTitle !== undefined)
@@ -208,7 +203,7 @@ export function DiskFiles({ disk }: { readonly disk: DiskDetail }) {
   else
     inside = (
       <ListingBody
-        poolId={pool}
+        poolId={pool.id}
         location={location}
         listing={data}
         loadingPage={listing.isPlaceholderData}
@@ -217,7 +212,7 @@ export function DiskFiles({ disk }: { readonly disk: DiskDetail }) {
       />
     );
 
-  const rootLabel = location.dataset === undefined ? (poolName ?? "Pool root") : datasetLabel(location.dataset);
+  const rootLabel = location.dataset === undefined ? pool.name : datasetLabel(location.dataset);
   const crumbs = [
     { label: rootLabel, path: "" },
     ...pathCrumbs(location.path).map((crumb) => ({ label: crumb.name, path: crumb.path })),
@@ -228,8 +223,8 @@ export function DiskFiles({ disk }: { readonly disk: DiskDetail }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <RunInProgressAlert diskId={disk.id} />
-      <BrowseSessionAlert disk={disk} onEnded={() => setEnded(true)} />
+      <RunInProgressAlert pool={pool} />
+      <BrowseSessionAlert pool={pool} onEnded={() => setEnded(true)} />
       {location.snapshot !== undefined && (
         <SnapshotViewStrip
           name={location.dataset === undefined ? location.snapshot : `${location.dataset}@${location.snapshot}`}
@@ -239,7 +234,7 @@ export function DiskFiles({ disk }: { readonly disk: DiskDetail }) {
       )}
       {data?.truncated === true && (
         <Alert tone="warning" title="Over the listing limit">
-          This folder has more than 50,000 entries: the first 50,000 are shown, unsorted, in the order the disk gave them.
+          This folder has more than 50,000 entries: the first 50,000 are shown, unsorted, in the order the pool gave them.
         </Alert>
       )}
       <Card

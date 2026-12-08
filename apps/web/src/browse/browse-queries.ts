@@ -1,14 +1,15 @@
 import { endBrowseSessionRoute, listFilesRoute } from "@notlost/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
+import { poolQueryKey } from "../disks/index.ts";
 import { fetchJson, sendJson } from "../fetch-json.ts";
 
 /**
- * Where the browser is: the scope (a dataset's full name, or the whole disk), the view (a snapshot's name, or live),
+ * Where the browser is: the scope (a dataset's full name, or the whole pool), the view (a snapshot's name, or live),
  * the folder and the page. The URL holds it.
  */
 export interface BrowseLocation {
-  /** The dataset browsed, by its full ZFS name; undefined is the whole disk. */
+  /** The dataset browsed, by its full ZFS name; undefined is the whole pool. */
   readonly dataset: string | undefined;
   readonly snapshot: string | undefined;
   /** Relative to the scope's root; `""` is the root. */
@@ -59,7 +60,7 @@ export function listingUrl(poolId: string, { dataset, snapshot, path, page }: Br
 }
 
 /**
- * One page of a folder. Every request keeps the browse session open, so it is only asked while the disk is awake
+ * One page of a folder. Every request keeps the browse session open, so it is only asked while the pool is imported
  * and the session wasn't ended here. Another page of the same folder keeps the page shown until it arrives.
  */
 export function useFileListing(poolId: string, location: BrowseLocation, enabled: boolean) {
@@ -80,6 +81,10 @@ export function useEndBrowsing(poolId: string) {
   return useMutation({
     mutationFn: () => sendJson("DELETE", poolPath(endBrowseSessionRoute, poolId)),
     onSuccess: () => queryClient.removeQueries({ queryKey: filesQueryKey(poolId) }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["disks"] }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["disks"] }),
+        queryClient.invalidateQueries({ queryKey: poolQueryKey(poolId) }),
+      ]),
   });
 }

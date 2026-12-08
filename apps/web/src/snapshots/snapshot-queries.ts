@@ -42,8 +42,8 @@ const actionRoutes = { protect: protectSnapshotsRoute, unprotect: unprotectSnaps
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
- * The snapshots of a scope, newest first: the whole disk when `dataset` is null, else that dataset's own. Only asked
- * while the disk is awake: opening the page never wakes it.
+ * The snapshots of a scope, newest first: the whole pool when `dataset` is null, else that dataset's own. Only asked
+ * while the Pool is imported: opening the page never wakes it.
  */
 export function useSnapshots(poolId: string, dataset: string | null, enabled: boolean) {
   const query = dataset === null ? "" : `?${new URLSearchParams({ dataset }).toString()}`;
@@ -54,7 +54,7 @@ export function useSnapshots(poolId: string, dataset: string | null, enabled: bo
   });
 }
 
-/** The pool's datasets, parents before children, for the scope pickers. Only asked while the disk is awake. */
+/** The pool's datasets, parents before children, for the scope pickers. Only asked while the Pool is imported. */
 export function useDatasets(poolId: string, enabled: boolean) {
   return useQuery({
     queryKey: datasetsQueryKey(poolId),
@@ -64,19 +64,17 @@ export function useDatasets(poolId: string, enabled: boolean) {
 }
 
 /**
- * The Pool's policy and the datasets' own: stored by NotLost, so it loads while the disk is asleep too. Not asked
- * for a Disk without a Pool (null).
+ * The Pool's policy and the datasets' own: stored by NotLost, so it loads while the Pool isn't imported too.
  */
-export function useRetention(poolId: string | null) {
+export function useRetention(poolId: string) {
   return useQuery({
-    queryKey: retentionQueryKey(poolId ?? ""),
-    queryFn: () => fetchJson(getRetentionRoute.response, pathOf(getRetentionRoute, poolId ?? "")),
-    enabled: poolId !== null,
+    queryKey: retentionQueryKey(poolId),
+    queryFn: () => fetchJson(getRetentionRoute.response, pathOf(getRetentionRoute, poolId)),
   });
 }
 
 /**
- * What the next prune would remove if the disk's policy (without `dataset`) or a dataset's own were `policy`, null
+ * What the next prune would remove if the Pool's policy (without `dataset`) or a dataset's own were `policy`, null
  * being the parent's; a POST that changes nothing, so it is read as a query. Not asked while `body` is null. No
  * previous answer stands in while a new one loads: the dialog confirms a removal by this list and its count.
  */
@@ -148,7 +146,7 @@ function afterRetentionSaved(queryClient: QueryClient, poolId: string, settings:
   ]).then(() => undefined);
 }
 
-/** The disk's policy: the root dataset's, and that of every dataset without one of its own above it. */
+/** The Pool's policy: the root dataset's, and that of every dataset without one of its own above it. */
 export function useSaveRetention(poolId: string) {
   const queryClient = useQueryClient();
   return useMutation({

@@ -9,7 +9,7 @@ import { usePreviewRemoval, useRemoveSnapshots } from "./snapshot-queries.ts";
 
 export interface RemoveSnapshotsDialogProps {
   poolId: string;
-  /** The scope's dataset; null for the whole disk, where a name goes from every dataset that holds it. */
+  /** The scope's dataset; null for the whole pool, where a name goes from every dataset that holds it. */
   dataset: string | null;
   /** The selected snapshots, by name. */
   names: string[];
@@ -203,7 +203,7 @@ export function RemoveSnapshotsDialog({ poolId, dataset, names: selected, snapsh
                 <h3 className="m-0 type-label text-fg-1">{`Can't remove ${snapshotCount(plan.refused.length)}`}</h3>
                 {dataset === null && (
                   <p className="m-0 type-body-sm text-fg-2">
-                    On the whole disk a name goes from all its datasets or none. Remove it dataset by dataset.
+                    On the whole pool a name goes from all its datasets or none. Remove it dataset by dataset.
                   </p>
                 )}
                 <ul className="m-0 flex list-none flex-col gap-2 p-0">

@@ -1,4 +1,4 @@
-import type { ActionResult, DatasetSummary, DiskDetail, RetentionSettings, SnapshotSummary } from "@notlost/contracts";
+import type { ActionResult, DatasetSummary, PoolDetail, RetentionSettings, SnapshotSummary } from "@notlost/contracts";
 import {
   Alert,
   Badge,
@@ -17,7 +17,8 @@ import {
 } from "@notlost/design-system";
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
-import { DiskAsleepCard, diskPoolId, errorCode, errorMessage, formatSize } from "../disks/index.ts";
+import { errorCode, errorMessage, formatSize } from "../disks/index.ts";
+import { isPoolImported, PoolNotImportedCard, poolPath, type PoolActions } from "../pools/index.ts";
 import { formatTime, MISSING_VALUE, PageError, PageLoading, RouterButtonLink } from "../ui/index.ts";
 import { BreakableName } from "./breakable-name.tsx";
 import { EditRetentionDialog, type RetentionTarget } from "./edit-retention-dialog.tsx";
@@ -39,8 +40,8 @@ import { TakeSnapshotDialog } from "./take-snapshot-dialog.tsx";
 
 export const USED_HINT = "As ZFS reports it: it changes when neighbouring snapshots are removed. Removing shows the real space freed.";
 
-/** The Scope picker's value for the whole disk; a dataset's is its full name. */
-const WHOLE_DISK = "";
+/** The Scope picker's value for the whole pool; a dataset's is its full name. */
+const WHOLE_POOL = "";
 
 const actionVerbs: Record<SnapshotAction, { verb: string; failed: string }> = {
   protect: { verb: "Protect", failed: "Couldn't protect" },
@@ -54,7 +55,7 @@ const actionVerbs: Record<SnapshotAction, { verb: string; failed: string }> = {
 interface ActionRequest {
   action: SnapshotAction;
   names: string[];
-  /** The dataset scope, null for the whole disk. */
+  /** The dataset scope, null for the whole pool. */
   dataset: string | null;
   confirmOther: boolean;
 }
@@ -65,9 +66,9 @@ interface ActionFailure extends ActionRequest {
   message: string | null;
 }
 
-/** Disk › Files in that snapshot, in the same scope: the whole disk for a whole-disk row, else that dataset. */
-const browsePath = (diskId: string, dataset: string | null, name: string) =>
-  `/disks/${encodeURIComponent(diskId)}/files?${new URLSearchParams({ ...(dataset === null ? {} : { dataset }), snapshot: name }).toString()}`;
+/** Pool › Files in that snapshot, in the same scope: the whole pool for a whole-pool row, else that dataset. */
+const browsePath = (poolId: string, dataset: string | null, name: string) =>
+  `${poolPath(poolId, "files")}?${new URLSearchParams({ ...(dataset === null ? {} : { dataset }), snapshot: name }).toString()}`;
 
 type OpenDialog =
   | { kind: "take" }
@@ -76,7 +77,7 @@ type OpenDialog =
   | { kind: "unprotect"; snapshot: SnapshotSummary }
   | { kind: "protect-other"; snapshots: SnapshotSummary[] };
 
-/** The scope in the address: `?dataset=<full name>`, none for the whole disk. */
+/** The scope in the address: `?dataset=<full name>`, none for the whole pool. */
 function useScope() {
   const [search, setSearch] = useSearchParams();
   const dataset = search.get("dataset");
@@ -99,10 +100,10 @@ function retentionSummary(settings: RetentionSettings, scope: DatasetSummary | n
   if (scope === null) {
     const own = settings.datasets.length;
     const others = own === 0 ? "" : ` · ${own === 1 ? "1 dataset has its own" : `${own} datasets have their own`}`;
-    return `Disk retention: ${formatRetention(settings.disk)}${others}`;
+    return `Pool retention: ${formatRetention(settings.disk)}${others}`;
   }
   const { source, from, policy } = scope.retention;
-  const where = source === "own" ? "own retention" : source === "parent" && from !== null ? `from ${datasetPath(from)}` : "disk retention";
+  const where = source === "own" ? "own retention" : source === "parent" && from !== null ? `from ${datasetPath(from)}` : "pool retention";
   return `Keeps ${formatRetention(policy)} · ${where}`;
 }
 
@@ -268,19 +269,17 @@ function ProtectOtherDialog({
 }
 
 /**
- * `/disks/:diskId/snapshots?dataset=`: the snapshots of the whole disk, grouped by name, or of one dataset, and how many
- * each keeps (snapshots 0005). Each action acts on the scope.
+ * `/pools/:poolId/snapshots?dataset=`: the snapshots of the whole pool, grouped by name, or of one dataset, and how many
+ * each keeps (snapshots 0005, 0006). Each action acts on the scope.
  */
-export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
-  const awake = disk.state.power === "awake";
+export function PoolSnapshots({ pool, actions }: { readonly pool: PoolDetail; readonly actions: PoolActions }) {
+  const imported = isPoolImported(pool.state);
   const { dataset, setScope } = useScope();
-  // Datasets, snapshots and retention are the Disk's one Pool's.
-  const poolId = diskPoolId(disk);
-  const pool = poolId ?? "";
-  const snapshots = useSnapshots(pool, dataset, awake && poolId !== null);
-  const datasets = useDatasets(pool, awake && poolId !== null);
-  const retention = useRetention(poolId);
-  const act = useSnapshotAction(pool);
+  // The list and the datasets need the Pool imported; its retention is stored by NotLost, so it loads regardless.
+  const snapshots = useSnapshots(pool.id, dataset, imported);
+  const datasets = useDatasets(pool.id, imported);
+  const retention = useRetention(pool.id);
+  const act = useSnapshotAction(pool.id);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [failure, setFailure] = useState<ActionFailure | null>(null);
@@ -298,8 +297,8 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
   const selectable = rows.filter(isSelectable).map((snapshot) => snapshot.name);
   // A snapshot that is gone, or can no longer be selected, drops out of the selection.
   const selected = selectable.filter((name) => chosen.has(name));
-  const asleep = !awake || (snapshots.isError && errorCode(snapshots.error) === "asleep");
-  const listed = !asleep && snapshots.data !== undefined;
+  const notImported = !imported || (snapshots.isError && errorCode(snapshots.error) === "asleep");
+  const listed = !notImported && snapshots.data !== undefined;
   const scopeDataset = dataset === null ? null : (datasets.data?.datasets.find((item) => item.name === dataset) ?? null);
   const volume = scopeDataset?.type === "zvol";
 
@@ -381,7 +380,7 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
             <RouterButtonLink
               variant="secondary"
               size="sm"
-              to={browsePath(disk.id, dataset, snapshot.name)}
+              to={browsePath(pool.id, dataset, snapshot.name)}
               aria-label={`Browse ${snapshot.name}`}
             >
               Browse
@@ -415,15 +414,15 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
   ];
 
   const settings = retention.data;
-  // A dataset's retention comes with the dataset list, which needs the disk awake; the root dataset's is the disk's.
+  // A dataset's retention comes with the dataset list, which needs the Pool imported; the root dataset's is the Pool's.
   let summary: string;
   if (settings === undefined) summary = retention.isError ? "Retention couldn't be loaded" : "Loading retention…";
   else if (dataset === null || scopeDataset !== null) summary = retentionSummary(settings, scopeDataset);
-  else if (asleep) summary = "Wake the disk to see this dataset's retention";
+  else if (notImported) summary = "Wake the pool to see this dataset's retention";
   else summary = datasets.isPending ? "Loading retention…" : "Retention couldn't be loaded";
-  // The whole disk and the root dataset edit the disk's policy; another dataset its own, once the list has it.
+  // The whole pool and the root dataset edit the Pool's policy; another dataset its own, once the list has it.
   let retentionTarget: RetentionTarget | null = null;
-  if (dataset === null || scopeDataset?.path === "") retentionTarget = { kind: "disk" };
+  if (dataset === null || scopeDataset?.path === "") retentionTarget = { kind: "pool" };
   else if (scopeDataset !== null) retentionTarget = { kind: "dataset", dataset: scopeDataset, datasets: datasets.data?.datasets ?? [] };
   const toolbar = (
     <span className="inline-flex flex-wrap items-center gap-2">
@@ -454,7 +453,7 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
   );
 
   const scopeOptions: SelectMenuOption[] = [
-    { value: WHOLE_DISK, label: "Whole disk", description: "Every dataset, snapshots grouped by name" },
+    { value: WHOLE_POOL, label: "Whole pool", description: "Every dataset, snapshots grouped by name" },
     ...(datasets.data?.datasets ?? []).map((item) => ({
       value: item.name,
       label: datasetPath(item.name),
@@ -465,16 +464,16 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
     scopeDataset === null || scopeDataset.jobs.length === 0
       ? undefined
       : `Target of ${scopeDataset.jobs.map((job) => job.name).join(", ")}`;
-  const scopeHint = asleep ? "Wake the disk to choose a dataset" : scopeJobs;
+  const scopeHint = notImported ? "Wake the pool to choose a dataset" : scopeJobs;
   const scopePicker = (
     <div className="w-full max-w-80">
       <SelectMenu
         label="Scope"
         options={scopeOptions}
-        value={dataset ?? WHOLE_DISK}
-        placeholder={dataset === null ? "Whole disk" : datasetPath(dataset)}
-        disabled={asleep}
-        onChange={(value) => setScope(value === WHOLE_DISK ? null : value)}
+        value={dataset ?? WHOLE_POOL}
+        placeholder={dataset === null ? "Whole pool" : datasetPath(dataset)}
+        disabled={notImported}
+        onChange={(value) => setScope(value === WHOLE_POOL ? null : value)}
         {...(scopeHint === undefined ? {} : { hint: scopeHint })}
       />
     </div>
@@ -483,7 +482,7 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
   // The states that need no card of their own show inside the Snapshots card; the others below its header.
   let inside: ReactNode = null;
   let below: ReactNode = null;
-  if (asleep) below = <DiskAsleepCard disk={disk} what="list its snapshots" />;
+  if (notImported) below = <PoolNotImportedCard pool={pool} actions={actions} what="snapshots" />;
   else if (snapshots.isPending) below = <PageLoading label="Loading snapshots…" />;
   else if (snapshots.data === undefined && errorCode(snapshots.error) === "dataset-not-found")
     below = (
@@ -492,7 +491,7 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
         title="This dataset is no longer on the pool"
         action={
           <Button variant="secondary" size="sm" onClick={() => setScope(null)}>
-            Show the whole disk
+            Show the whole pool
           </Button>
         }
       >
@@ -526,12 +525,21 @@ export function DiskSnapshots({ disk }: { readonly disk: DiskDetail }) {
         {inside}
       </Card>
       {below}
-      {dialog?.kind === "take" && <TakeSnapshotDialog poolId={pool} datasets={datasets.data?.datasets} dataset={dataset} onClose={close} />}
+      {dialog?.kind === "take" && (
+        <TakeSnapshotDialog poolId={pool.id} datasets={datasets.data?.datasets} dataset={dataset} onClose={close} />
+      )}
       {dialog?.kind === "remove" && (
-        <RemoveSnapshotsDialog poolId={pool} dataset={dataset} names={dialog.names} snapshots={rows} onRemoved={unselect} onClose={close} />
+        <RemoveSnapshotsDialog
+          poolId={pool.id}
+          dataset={dataset}
+          names={dialog.names}
+          snapshots={rows}
+          onRemoved={unselect}
+          onClose={close}
+        />
       )}
       {dialog?.kind === "retention" && settings !== undefined && retentionTarget !== null && (
-        <EditRetentionDialog poolId={pool} target={retentionTarget} settings={settings} onClose={close} />
+        <EditRetentionDialog poolId={pool.id} target={retentionTarget} settings={settings} onClose={close} />
       )}
       {dialog?.kind === "protect-other" && (
         <ProtectOtherDialog

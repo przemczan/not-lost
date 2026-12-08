@@ -1,17 +1,17 @@
 import type { PoolDetail } from "@notlost/contracts";
 import { Alert, Button, Card, EmptyState } from "@notlost/design-system";
 import { errorMessage } from "../disks/index.ts";
-import type { PoolActions } from "../pools/index.ts";
+import type { PoolActions } from "./use-pool-actions.ts";
 
-export interface WakeToListProps {
+export interface PoolNotImportedCardProps {
   readonly pool: PoolDetail;
   readonly actions: PoolActions;
-  /** What the tab lists: "datasets" or "zvols". */
+  /** What the tab reads: "datasets", "zvols", "snapshots" or "files". */
   readonly what: string;
 }
 
-/** Not imported: listing the Pool's datasets or zvols needs the Pool, and opening the page never wakes it. */
-export function WakeToList({ pool, actions, what }: WakeToListProps) {
+/** Not imported: the tab needs the Pool, and opening a tab never wakes it (screens.md › States shared by every screen). */
+export function PoolNotImportedCard({ pool, actions, what }: PoolNotImportedCardProps) {
   return (
     <Card>
       <EmptyState

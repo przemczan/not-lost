@@ -59,8 +59,8 @@ function readDraft(draft: Draft): { policy: RetentionPolicy | null; errors: Part
 }
 
 /**
- * What the next prune would remove under a lowered policy, one `dataset@name` per row, and the space; while the disk
- * is asleep, why it can't say. Reports how many would go, for the Save button.
+ * What the next prune would remove under a lowered policy, one `dataset@name` per row, and the space; while the Pool
+ * isn't imported, why it can't say. Reports how many would go, for the Save button.
  */
 function PrunePreview({
   poolId,
@@ -69,7 +69,7 @@ function PrunePreview({
 }: {
   readonly poolId: string;
   readonly body: PreviewRetentionBody;
-  /** The dataset being edited; the rows of the datasets below it say they inherit. Null for the disk's policy. */
+  /** The dataset being edited; the rows of the datasets below it say they inherit. Null for the Pool's policy. */
   readonly edited: string | null;
 }) {
   const preview = useRetentionPreview(poolId, body);
@@ -99,8 +99,8 @@ function PrunePreview({
   const result = preview.data;
   if (!result.available) {
     return (
-      <Alert tone="warning" title="The disk is asleep">
-        The snapshots the next prune would remove can't be listed until the disk is awake. You can still save.
+      <Alert tone="warning" title="The pool isn't imported">
+        The snapshots the next prune would remove can't be listed until the pool is imported. You can still save.
       </Alert>
     );
   }
@@ -140,8 +140,8 @@ function usePrunedCount(poolId: string, body: PreviewRetentionBody | null): numb
   return preview.data?.available === true && preview.data.wouldRemove.length > 0 ? preview.data.wouldRemove.length : null;
 }
 
-/** What the dialog edits: the disk's policy, or a dataset's other than the root. */
-export type RetentionTarget = { kind: "disk" } | { kind: "dataset"; dataset: DatasetSummary; datasets: readonly DatasetSummary[] };
+/** What the dialog edits: the Pool's policy, or a dataset's other than the root. */
+export type RetentionTarget = { kind: "pool" } | { kind: "dataset"; dataset: DatasetSummary; datasets: readonly DatasetSummary[] };
 
 export interface EditRetentionDialogProps {
   poolId: string;
@@ -165,8 +165,8 @@ function inheritingFrom(dataset: DatasetSummary, datasets: readonly DatasetSumma
 }
 
 /**
- * Edit retention: how many days, weeks, months and years of automatic snapshots the disk keeps, or one dataset: its
- * own counts, or its parent's (snapshots 0005). The disk's is stored by NotLost, so it works while the disk is asleep.
+ * Edit retention: how many days, weeks, months and years of automatic snapshots the Pool keeps, or one dataset: its
+ * own counts, or its parent's (snapshots 0005). The Pool's is stored by NotLost, so it works while the Pool isn't imported.
  * Lowering the effective counts shows what the next prune would remove and makes Save a danger button, which
  * confirms the lowering.
  */
@@ -177,13 +177,13 @@ export function EditRetentionDialog({ poolId, target, settings, onClose }: EditR
   const [mode, setMode] = useState<Mode>(dataset !== null && dataset.retention.source !== "own" ? "parent" : "own");
   const [draft, setDraft] = useState<Draft>(draftOf(saved));
   const [showErrors, setShowErrors] = useState(false);
-  const saveDisk = useSaveRetention(poolId);
+  const savePool = useSaveRetention(poolId);
   const saveDataset = useSaveDatasetRetention(poolId);
-  const save = dataset === null ? saveDisk : saveDataset;
+  const save = dataset === null ? savePool : saveDataset;
 
   const read = readDraft(draft);
   const errors = mode === "own" ? read.errors : {};
-  // The policy the dataset (or the disk) would use after saving, and what it is now.
+  // The policy the dataset (or the Pool) would use after saving, and what it is now.
   const after = mode === "parent" && inherited !== null ? inherited.policy : read.policy;
   const lowered = after !== null && fields.some(({ key }) => after[key] < saved[key]);
   const ownPolicy = mode === "parent" ? null : read.policy;
@@ -196,7 +196,7 @@ export function EditRetentionDialog({ poolId, target, settings, onClose }: EditR
   const pruned = usePrunedCount(poolId, previewBody);
 
   const reset = () => {
-    saveDisk.reset();
+    savePool.reset();
     saveDataset.reset();
   };
   const submit = () => {
@@ -204,7 +204,7 @@ export function EditRetentionDialog({ poolId, target, settings, onClose }: EditR
     const confirmLowering = lowered ? { confirmLowering: true } : {};
     if (dataset === null) {
       if (read.policy === null) return;
-      saveDisk.mutate({ ...read.policy, ...confirmLowering }, { onSuccess: onClose });
+      savePool.mutate({ ...read.policy, ...confirmLowering }, { onSuccess: onClose });
       return;
     }
     if (mode === "own" && read.policy === null) return;
@@ -246,7 +246,7 @@ export function EditRetentionDialog({ poolId, target, settings, onClose }: EditR
       title={path === null ? "Edit retention" : `Edit retention of ${path}`}
       description={
         path === null
-          ? "How many automatic snapshots the disk keeps: the newest of each day, week, month and year. Datasets with no retention of their own use the same. Manual, protected and Other snapshots are always kept. The next prune, after a run, removes the others."
+          ? "How many automatic snapshots the pool keeps: the newest of each day, week, month and year. Datasets with no retention of their own use the same. Manual, protected and Other snapshots are always kept. The next prune, after a run, removes the others."
           : `How many automatic snapshots ${path} keeps: the newest of each day, week, month and year. Datasets below it that have no retention of their own use the same. Manual, protected and Other snapshots are always kept.`
       }
       onClose={onClose}
@@ -287,7 +287,7 @@ export function EditRetentionDialog({ poolId, target, settings, onClose }: EditR
                 {
                   value: "parent",
                   label: "Use the parent's",
-                  description: `${inherited.from === null ? "Disk retention" : `Retention of ${inherited.from}`}: ${formatRetentionCounts(inherited.policy)}`,
+                  description: `${inherited.from === null ? "Pool retention" : `Retention of ${inherited.from}`}: ${formatRetentionCounts(inherited.policy)}`,
                 },
                 {
                   value: "own",

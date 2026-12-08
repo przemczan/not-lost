@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
 import { formatTime } from "../ui/index.ts";
-import { failingHealth, installEventSource, makeDisk, makePool, MockEventSource, unknownHealth } from "./test-helpers.ts";
+import { failingHealth, installEventSource, makeDisk, makePool, makeTwoPools, MockEventSource, unknownHealth } from "./test-helpers.ts";
 
 const base = {
   "GET /api/session": signedIn,
@@ -34,17 +34,33 @@ describe("Disk › Overview", () => {
     renderApp("/disks/d1");
 
     expect(await screen.findByRole("heading", { name: "Backup A" })).toBeTruthy();
-    expect(screen.getByText("WD Elements 2TB · Pool tank")).toBeTruthy();
+    expect(screen.getByText("WD Elements 2TB · 2.0 TB")).toBeTruthy();
     const tabs = within(screen.getByRole("navigation", { name: "Disk sections" }));
-    expect(tabs.getAllByRole("link").map((link) => link.textContent)).toEqual(["Overview", "Sync jobs", "Snapshots", "Files", "Settings"]);
+    expect(tabs.getAllByRole("link").map((link) => link.textContent)).toEqual(["Overview", "Settings"]);
     expect(tabs.getByRole("link", { name: "Overview" }).getAttribute("aria-current")).toBe("page");
-    expect(tabs.getByRole("link", { name: "Files" }).getAttribute("href")).toBe("/disks/d1/files");
+    expect(tabs.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/disks/d1/settings");
     expect(screen.getByText("1058:2621:WX12")).toBeTruthy();
-    expect(screen.getByText("1234567890123456789")).toBeTruthy();
     expect(screen.getByText("Sleeps when the queue is empty")).toBeTruthy();
     expect(screen.getByRole("progressbar", { name: "Space" })).toBeTruthy();
     expect(screen.getByText("What keeps it awake")).toBeTruthy();
-    expect((await screen.findByRole("link", { name: "7 days, 4 weeks, 6 months" })).getAttribute("href")).toBe("/disks/d1/snapshots");
+  });
+
+  it("shows no Pool, GUID or Retention in the details", async () => {
+    mockApi(serve(makeDisk({ state: awake })));
+    renderApp("/disks/d1");
+
+    await screen.findByRole("heading", { name: "Backup A" });
+    const details = within(screen.getByRole("region", { name: "Details" }));
+    expect(details.getAllByText(/./, { selector: "dt" }).map((term) => term.textContent)).toEqual([
+      "Fingerprint",
+      "USB port",
+      "Sleep setting",
+      "Last woken",
+      "Next run",
+    ]);
+    expect(screen.queryByText("1234567890123456789")).toBeNull();
+    expect(screen.queryByText("Retention")).toBeNull();
+    expect(screen.queryByText("GUID")).toBeNull();
   });
 
   it("shows the disk's health in the Space & health card, with its key facts and the SMART details", async () => {
@@ -365,62 +381,68 @@ describe("Disk › Overview", () => {
     expect(screen.getByText("The helper is not running.")).toBeTruthy();
   });
 
-  const inUseElsewhere = { code: "pool-in-use-elsewhere", message: "The pool was last used by nas-2.", at: AT } as const;
+  const at = AT;
+  const poolProblem = (code: "pool-in-use-elsewhere" | "export-failed" | "locked", message: string) => ({ code, message, at });
 
-  it("imports the pool in use elsewhere, not the Disk's first, only after the tick", async () => {
-    const calls = mockApi({
-      ...serve(
+  it("shows a Pool's problem as an alert naming the Pool, with Open pool, and no Import anyway", async () => {
+    const problem = poolProblem("pool-in-use-elsewhere", "The pool was last used by nas-2.");
+    mockApi(serve(makeDisk({ pools: [makePool({ problem })], state: { problem } })));
+    renderApp("/disks/d1");
+
+    expect(await screen.findByText("tank: In use elsewhere")).toBeTruthy();
+    // The Disk's own copy of the problem is not shown a second time.
+    expect(screen.getAllByText("The pool was last used by nas-2.")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Open pool" }).getAttribute("href")).toBe("/pools/p1");
+    expect(screen.queryByRole("button", { name: "Import anyway" })).toBeNull();
+  });
+
+  it("shows an alert only for the Pool with a problem", async () => {
+    const problem = poolProblem("pool-in-use-elsewhere", "The pool was last used by nas-2.");
+    mockApi(serve(makeDisk({ pools: makeTwoPools().map((pool) => (pool.id === "p2" ? { ...pool, problem } : pool)), state: { problem } })));
+    renderApp("/disks/d1");
+
+    expect(await screen.findByText("media: In use elsewhere")).toBeTruthy();
+    expect(screen.queryByText(/^tank: /)).toBeNull();
+    expect(screen.getAllByText("The pool was last used by nas-2.")).toHaveLength(1);
+    const links = screen.getAllByRole("link", { name: "Open pool" });
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/pools/p2"]);
+  });
+
+  it("shows an alert for each Pool with a problem", async () => {
+    const [tank, media] = makeTwoPools();
+    mockApi(
+      serve(
         makeDisk({
-          pools: [makePool(), makePool({ id: "p2", name: "media", guid: "2", problem: inUseElsewhere })],
-          state: { problem: inUseElsewhere },
+          pools: [
+            { ...tank, problem: poolProblem("export-failed", "The pool is busy.") },
+            { ...media, problem: poolProblem("locked", "Locked.") },
+          ],
         }),
       ),
-      "POST /api/pools/p2/import-anyway": accepted,
-    });
+    );
     renderApp("/disks/d1");
 
-    expect(await screen.findByText("The pool was last used by nas-2.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Import anyway" }));
-    const dialog = await screen.findByRole("dialog", { name: "Import the pool anyway?" });
-    expect(within(dialog).getByText(/audit log/)).toBeTruthy();
-    const confirm = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Import anyway" });
-    expect(confirm.disabled).toBe(true);
-
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "No other system is using this pool" }));
-    expect(confirm.disabled).toBe(false);
-    fireEvent.click(confirm);
-
-    await waitFor(() => expect(calls.find((call) => call.url === "/api/pools/p2/import-anyway")?.body).toBe('{"confirmed":true}'));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("tank: Export failed")).toBeTruthy();
+    expect(screen.getByText("media: Locked")).toBeTruthy();
+    expect(screen.getByText("The pool is busy.")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: "Open pool" }).map((link) => link.getAttribute("href"))).toEqual(["/pools/p1", "/pools/p2"]);
   });
 
-  it("shows a failed Import anyway inside its dialog, and forgets it on Cancel", async () => {
-    mockApi({
-      ...serve(makeDisk({ pools: [makePool({ problem: inUseElsewhere })], state: { problem: inUseElsewhere } })),
-      "POST /api/pools/p1/import-anyway": () =>
-        Response.json({ code: "not-applicable", message: "The pool is no longer in use elsewhere." }, { status: 409 }),
-    });
+  it("keeps the Disk's own problem when no Pool has the same one", async () => {
+    const [tank, media] = makeTwoPools();
+    mockApi(
+      serve(
+        makeDisk({
+          pools: [tank, { ...media, problem: poolProblem("locked", "Locked.") }],
+          state: { problem: { code: "not-ready", message: "The pool did not appear in time.", at } },
+        }),
+      ),
+    );
     renderApp("/disks/d1");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Import anyway" }));
-    const dialog = await screen.findByRole("dialog", { name: "Import the pool anyway?" });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "No other system is using this pool" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Import anyway" }));
-
-    expect(await within(dialog).findByText("Couldn't import the pool")).toBeTruthy();
-    expect(within(dialog).getByText("The pool is no longer in use elsewhere.")).toBeTruthy();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.queryByText("Couldn't import the pool")).toBeNull();
-  });
-
-  it("says an export failed and that the disk stays awake", async () => {
-    mockApi(serve(makeDisk({ state: { ...awake, problem: { code: "export-failed", message: "The pool is busy.", at: AT } } })));
-    renderApp("/disks/d1");
-
-    expect(await screen.findByText(/The disk stays awake\. The pool is busy\./)).toBeTruthy();
-    expect(screen.getAllByText("Export failed").length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Disk not ready")).length).toBeGreaterThan(0);
+    expect(screen.getByText("The pool did not appear in time.")).toBeTruthy();
+    expect(screen.getByText("media: Locked")).toBeTruthy();
   });
 
   it("says an asleep disk may still be spinning, and where to turn the spin-down off", async () => {
@@ -464,15 +486,6 @@ describe("Disk › Overview", () => {
     fireEvent.click(button("Confirm"));
 
     await waitFor(() => expect(calls.find((call) => call.url === "/api/disks/d1/confirm-port")?.body).toBe('{"busId":"3-4"}'));
-  });
-
-  it("says a locked disk is encrypted and that v1 doesn't unlock it", async () => {
-    mockApi(serve(makeDisk({ state: { ...awake, problem: { code: "locked", message: "", at: AT } } })));
-    renderApp("/disks/d1");
-
-    expect(await screen.findByText("This disk is encrypted")).toBeTruthy();
-    expect(screen.getByText(/doesn't unlock encrypted disks/)).toBeTruthy();
-    expect(screen.getAllByText("Locked").length).toBeGreaterThan(0);
   });
 
   it("keeps the header while loading", async () => {
@@ -525,36 +538,5 @@ describe("Disk › Overview", () => {
     expect(screen.getAllByText("Asleep").length).toBeGreaterThan(0);
     act(() => MockEventSource.at("/api/disks/events").emit("disk.state", { type: "disk.state", disk: makeDisk({ state: awake }) }));
     await waitFor(() => expect(screen.getAllByText("Awake").length).toBeGreaterThan(0));
-  });
-
-  it("shows Wake disk on Files while the disk is asleep", async () => {
-    const calls = mockApi({ ...serve(makeDisk()), "POST /api/disks/d1/wake": accepted });
-    renderApp("/disks/d1/files");
-
-    expect(await screen.findByText("The disk is asleep")).toBeTruthy();
-    fireEvent.click(button("Wake disk"));
-    await waitFor(() => expect(calls.some((call) => call.url === "/api/disks/d1/wake")).toBe(true));
-  });
-
-  it("browses the files on Files when the disk is awake", async () => {
-    mockApi({
-      ...serve(makeDisk({ state: awake })),
-      "GET /api/pools/p1/files": () =>
-        Response.json({
-          scope: { dataset: null },
-          view: {},
-          path: "",
-          entries: [],
-          page: 1,
-          pageCount: 1,
-          total: 0,
-          truncated: false,
-          notInSnapshot: false,
-          inSnapshotBelow: [],
-        }),
-    });
-    renderApp("/disks/d1/files");
-    expect(await screen.findByText("This folder is empty")).toBeTruthy();
-    expect(screen.queryByText("The disk is asleep")).toBeNull();
   });
 });

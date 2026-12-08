@@ -89,10 +89,10 @@ export function listOfNames(names: readonly string[]): string {
 export function retentionSourceText(retention: DatasetSummary["retention"]): string {
   if (retention.source === "own") return "Own retention";
   if (retention.source === "parent" && retention.from !== null) return `Retention from ${datasetPath(retention.from)}`;
-  return "Disk retention";
+  return "Pool retention";
 }
 
-/** The policy a dataset would use without its own: its nearest parent's own, else the disk's (snapshots 0005). */
+/** The policy a dataset would use without its own: its nearest parent's own, else the Pool's (snapshots 0005). */
 export function inheritedRetention(
   dataset: Pick<DatasetSummary, "path">,
   settings: RetentionSettings,

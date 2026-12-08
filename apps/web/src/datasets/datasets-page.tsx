@@ -15,7 +15,7 @@ import {
 } from "@notlost/design-system";
 import { useState } from "react";
 import { formatSize } from "../disks/index.ts";
-import { isPoolImported, usePool } from "../pools/index.ts";
+import { isPoolImported, PoolNotImportedCard, usePool } from "../pools/index.ts";
 import { useDatasets } from "../snapshots/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
 import { depthOf, lastPart, parentOf } from "./dataset-labels.ts";
@@ -24,7 +24,6 @@ import { compressionLabel } from "./dataset-property-labels.ts";
 import { NewDatasetDialog } from "./new-dataset-dialog.tsx";
 import { PropertiesDrawer } from "./properties-drawer.tsx";
 import { RenameDatasetDialog } from "./rename-dataset-dialog.tsx";
-import { WakeToList } from "./wake-to-list.tsx";
 
 type Open =
   | { readonly kind: "properties"; readonly dataset: string }
@@ -119,7 +118,7 @@ export function DatasetsPage() {
   const [open, setOpen] = useState<Open | null>(null);
   const browsing = pool.leases.some((lease) => lease.kind === "browse");
 
-  if (!imported) return <WakeToList pool={pool} actions={actions} what="datasets" />;
+  if (!imported) return <PoolNotImportedCard pool={pool} actions={actions} what="datasets" />;
   if (query.isPending) return <PageLoading label="Loading datasets…" />;
   if (query.isError) return <PageError title="Couldn't load the datasets" error={query.error} onRetry={() => void query.refetch()} />;
 

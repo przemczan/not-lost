@@ -7,14 +7,6 @@ const base = {
   "GET /api/session": signedIn,
   "GET /api/notices/summary": noUnseen,
   "GET /api/disks/d1": () => Response.json(makeDisk()),
-  "GET /api/pools/p1/retention": () =>
-    Response.json({
-      disk: { days: 7, weeks: 1, months: 6, years: 0 },
-      datasets: [
-        { path: "backups", policy: { days: 7, weeks: 4, months: 12, years: 3 } },
-        { path: "pve", policy: { days: 14, weeks: 0, months: 0, years: 0 } },
-      ],
-    }),
 };
 const label = () => screen.getByLabelText<HTMLInputElement>(/Label/);
 const save = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" });
@@ -23,28 +15,21 @@ const patched = (calls: { method: string; body: string | undefined }[]) => calls
 describe("Disk › Settings", () => {
   beforeEach(installEventSource);
 
-  it("shows the label, the sleep settings and the identity, with the retention and Edit in Snapshots", async () => {
+  it("shows the label, the sleep settings and the identity, without Pool, GUID or Retention", async () => {
     mockApi(base);
     renderApp("/disks/d1/settings");
 
     expect((await screen.findByLabelText<HTMLInputElement>(/Label/)).value).toBe("Backup A");
     expect(screen.getByRole<HTMLInputElement>("switch", { name: "Sleep when the queue is empty" }).checked).toBe(true);
     expect(screen.getByRole<HTMLInputElement>("switch", { name: "Spin the disk down when it sleeps" }).checked).toBe(true);
-    expect(screen.getByText("1058:2621:WX12")).toBeTruthy();
-    expect(screen.getByText("2-1")).toBeTruthy();
-    expect(screen.getByText("1234567890123456789")).toBeTruthy();
-    expect(await screen.findByText("7 days, 1 week, 6 months, 0 years")).toBeTruthy();
-    expect(screen.getByText("2 datasets have their own: backups and pve")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Edit in Snapshots" }).getAttribute("href")).toBe("/disks/d1/snapshots");
-  });
-
-  it("shows an em dash for Retention, still linking to Snapshots, until it loads", async () => {
-    mockApi({ ...base, "GET /api/pools/p1/retention": () => new Promise<Response>(() => undefined) });
-    renderApp("/disks/d1/settings");
-
-    const link = await screen.findByRole("link", { name: "Edit in Snapshots" });
-    expect(link.getAttribute("href")).toBe("/disks/d1/snapshots");
-    expect(screen.getByText("—")).toBeTruthy();
+    expect(screen.getByText("Fingerprint", { selector: "dt" }).nextElementSibling?.textContent).toBe("1058:2621:WX12");
+    expect(screen.getByText("USB port", { selector: "dt" }).nextElementSibling?.textContent).toBe("2-1");
+    expect(screen.getByText("Model", { selector: "dt" }).nextElementSibling?.textContent).toBe("WD Elements 2TB");
+    expect(screen.queryByText("Pool", { selector: "dt" })).toBeNull();
+    expect(screen.queryByText("GUID")).toBeNull();
+    expect(screen.queryByText("1234567890123456789")).toBeNull();
+    expect(screen.queryByText(/Retention/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Edit in Snapshots" })).toBeNull();
   });
 
   it("saves the trimmed label and the sleep settings, then says so", async () => {

@@ -14,17 +14,9 @@ import {
   type MenuItem,
 } from "@notlost/design-system";
 import { useState } from "react";
-import {
-  lastPart,
-  parentOf,
-  compressionLabel,
-  destroyedText,
-  PropertiesDrawer,
-  RenameDatasetDialog,
-  WakeToList,
-} from "../datasets/index.ts";
+import { lastPart, parentOf, compressionLabel, destroyedText, PropertiesDrawer, RenameDatasetDialog } from "../datasets/index.ts";
 import { formatSize } from "../disks/index.ts";
-import { isPoolImported, usePool } from "../pools/index.ts";
+import { isPoolImported, PoolNotImportedCard, usePool } from "../pools/index.ts";
 import { useDatasets } from "../snapshots/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
 import { DestroyZvolDialog } from "./destroy-zvol-dialog.tsx";
@@ -91,7 +83,7 @@ export function ZvolsPage() {
   const [open, setOpen] = useState<Open | null>(null);
   const browsing = pool.leases.some((lease) => lease.kind === "browse");
 
-  if (!imported) return <WakeToList pool={pool} actions={actions} what="zvols" />;
+  if (!imported) return <PoolNotImportedCard pool={pool} actions={actions} what="zvols" />;
   if (query.isPending) return <PageLoading label="Loading zvols…" />;
   if (query.isError) return <PageError title="Couldn't load the zvols" error={query.error} onRetry={() => void query.refetch()} />;
 

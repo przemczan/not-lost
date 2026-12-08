@@ -53,6 +53,13 @@ export function timelineLanes(
     .filter((lane) => diskId === undefined || lane.id === diskId);
 }
 
+/** A pool's one lane, in the colour of the first disk it is on; the pool's id names it. */
+function poolLane(disks: readonly DiskSummary[], poolId: string): LaneTimelineLane {
+  const index = disks.findIndex((disk) => disk.pools.some((pool) => pool.id === poolId));
+  const pool = disks[index]?.pools.find((item) => item.id === poolId);
+  return { id: poolId, label: pool?.name ?? poolId, color: diskChartColor(Math.max(index, 0)) };
+}
+
 /** The lines of a scheduled run's Tooltip: its job, time, schedule and how long its last run took. */
 export function scheduledTooltipLines(run: ScheduledRun, schedule: Schedule | null | undefined): string[] {
   return [
@@ -233,6 +240,8 @@ function TimelineLegend() {
 export interface ScheduleTimelineProps {
   /** Only this disk: one lane, without its label, as the page names the disk. */
   diskId?: string;
+  /** Only this pool: one lane, without its label, as the page names the pool. */
+  poolId?: string;
   /** The window it opens on; the switch isn't remembered. */
   defaultWindow: TimelineWindow;
   /** Links the empty state to Sync jobs, where the jobs aren't already on the page. */
@@ -243,11 +252,11 @@ export interface ScheduleTimelineProps {
  * The Schedule card: one lane per disk on a Day or Week axis in the host's time zone, with past runs as they went
  * and scheduled runs as long as their job's last run. Its loading, failure and emptiness stay inside the card.
  */
-export function ScheduleTimeline({ diskId, defaultWindow, showSyncJobsLink = false }: ScheduleTimelineProps) {
+export function ScheduleTimeline({ diskId, poolId, defaultWindow, showSyncJobsLink = false }: ScheduleTimelineProps) {
   const [windowKind, setWindowKind] = useState<TimelineWindow>(defaultWindow);
-  const timeline = useScheduleTimeline({ window: windowKind, diskId });
+  const timeline = useScheduleTimeline({ window: windowKind, diskId, poolId });
   const disks = useDisksQuery();
-  const jobs = useJobs(diskId === undefined ? {} : { diskId });
+  const jobs = useJobs({ diskId, poolId });
   const data = timeline.data;
   const now = useNow(data !== undefined);
 
@@ -265,14 +274,18 @@ export function ScheduleTimeline({ diskId, defaultWindow, showSyncJobsLink = fal
   const lanes =
     diskList === undefined
       ? []
-      : diskId === undefined
-        ? timelineLanes(diskList, undefined, (disk) => (
-            <Link to={diskPath(disk.id)} className="hover:underline">
-              {disk.label}
-            </Link>
-          ))
-        : timelineLanes(diskList, diskId);
-  const items = data === undefined ? [] : toTimelineItems(data, now, schedules);
+      : poolId !== undefined
+        ? [poolLane(diskList, poolId)]
+        : diskId === undefined
+          ? timelineLanes(diskList, undefined, (disk) => (
+              <Link to={diskPath(disk.id)} className="hover:underline">
+                {disk.label}
+              </Link>
+            ))
+          : timelineLanes(diskList, diskId);
+  const timelineItems = data === undefined ? [] : toTimelineItems(data, now, schedules);
+  // A pool's one lane holds every run, whichever of its disks the run names first.
+  const items = poolId === undefined ? timelineItems : timelineItems.map((item) => ({ ...item, laneId: poolId }));
   const showChart = failed === undefined && data !== undefined && diskList !== undefined && items.length > 0;
 
   let body: ReactNode;
@@ -320,7 +333,7 @@ export function ScheduleTimeline({ diskId, defaultWindow, showSyncJobsLink = fal
         lanes={lanes}
         items={items}
         ticks={ticks}
-        hideLaneLabels={diskId !== undefined}
+        hideLaneLabels={diskId !== undefined || poolId !== undefined}
         renderLink={({ href, ...rest }) => <Link to={href} {...rest} />}
       />
     );

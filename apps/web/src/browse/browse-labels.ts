@@ -51,7 +51,7 @@ export function datasetLabel(name: string): string {
   return slash === -1 ? name : name.slice(slash + 1);
 }
 
-/** The codes a dataset scope answers when the dataset itself can't be browsed: Show the whole disk is the way on. */
+/** The codes a dataset scope answers when the dataset itself can't be browsed: Show the whole pool is the way on. */
 export const datasetErrors: Partial<Record<string, { title: string; message: (dataset: string) => string }>> = {
   "dataset-not-found": {
     title: "The dataset is gone",

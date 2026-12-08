@@ -17,7 +17,7 @@ export function makeSnapshot(overrides: Partial<SnapshotSummary> = {}): Snapshot
   };
 }
 
-/** A DatasetSummary for tests: a mounted filesystem of pool `tank` using the disk's retention. */
+/** A DatasetSummary for tests: a mounted filesystem of pool `tank` using the Pool's retention. */
 export function makeDataset(name: string, overrides: Partial<DatasetSummary> = {}): DatasetSummary {
   const slash = name.indexOf("/");
   return {
@@ -45,7 +45,7 @@ export function makeRemovalPreview(overrides: Partial<RemovalPreview> = {}): Rem
   return { removable: [], refused: [], others: [], totalReclaimBytes: 0, ...overrides };
 }
 
-/** The answer of the retention routes: the disk's policy, and the datasets' own by path. */
+/** The answer of the retention routes: the Pool's policy, and the datasets' own by path. */
 export function retentionSettings(disk: Partial<RetentionPolicy> = {}, datasets: RetentionSettings["datasets"] = []): RetentionSettings {
   return { disk: { days: 7, weeks: 4, months: 6, years: 0, ...disk }, datasets };
 }

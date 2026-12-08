@@ -4,14 +4,15 @@ import { PageError, PageLoading } from "../ui/index.ts";
 import { JobForm } from "./job-form.tsx";
 import { useJob } from "./sync-queries.ts";
 
-/** `/jobs/new`: Create sync job, with the first Pool of the Disk from `?diskId=` chosen first. */
+/** `/jobs/new`: Create sync job, with the Pool of `?poolId=` chosen first, else the only Pool of the Disk of `?diskId=`. */
 export function CreateJobPage() {
   const [search] = useSearchParams();
   const diskId = search.get("diskId") ?? undefined;
+  const poolId = search.get("poolId") ?? undefined;
   return (
     <>
       <PageHeader title="Create sync job" description="Choose a share on your NAS and the folder on a disk it is copied to." />
-      <JobForm {...(diskId === undefined ? {} : { initialDiskId: diskId })} />
+      <JobForm {...(diskId === undefined ? {} : { initialDiskId: diskId })} {...(poolId === undefined ? {} : { initialPoolId: poolId })} />
     </>
   );
 }

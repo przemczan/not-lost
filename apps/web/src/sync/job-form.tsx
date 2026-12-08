@@ -14,7 +14,7 @@ import {
 } from "@notlost/design-system";
 import { useId, useState } from "react";
 import { useNavigate } from "react-router";
-import { diskPoolId, partitionLabel, useDisksQuery } from "../disks/index.ts";
+import { onlyPoolOf, partitionLabel, useDisksQuery } from "../disks/index.ts";
 import { poolStateBadge } from "../pools/index.ts";
 import { hostTimeZone } from "../ui/index.ts";
 import { jobPath } from "./job-actions.tsx";
@@ -180,26 +180,29 @@ function ScheduleFields({
 export interface JobFormProps {
   /** The job to edit; left out to create one. */
   job?: JobDetail;
-  /** The Disk whose first Pool is chosen first on create (`?diskId=`). */
+  /** The Disk whose Pool is chosen first on create (`?diskId=`), when it holds one Pool only. */
   initialDiskId?: string;
+  /** The Pool chosen first on create (`?poolId=`); it wins over `initialDiskId`. */
+  initialPoolId?: string;
 }
 
 /** Create sync job and Edit sync job: the share, where it goes, and the job's options. */
-export function JobForm({ job, initialDiskId }: JobFormProps) {
+export function JobForm({ job, initialDiskId, initialPoolId }: JobFormProps) {
   const navigate = useNavigate();
   const create = useCreateJob();
   const update = useUpdateJob(job?.id ?? "");
   const save = job === undefined ? create : update;
   const [values, setValues] = useState<JobFormValues>(() => (job === undefined ? emptyJobForm() : jobFormOf(job)));
   const [errors, setErrors] = useState<JobFieldErrors>({});
-  // The Disk chosen first (`?diskId=`) picks its first Pool, once the Disks are known.
+  // The Pool chosen first (`?poolId=`), or the one Pool of the Disk chosen first (`?diskId=`), once the Disks are known.
   const disks = useDisksQuery();
-  const [pendingDiskId, setPendingDiskId] = useState(job === undefined ? initialDiskId : undefined);
-  if (pendingDiskId !== undefined && disks.data !== undefined) {
-    setPendingDiskId(undefined);
-    const disk = disks.data.disks.find((item) => item.id === pendingDiskId);
-    const poolId = disk === undefined ? null : diskPoolId(disk);
-    if (poolId !== null) setValues((current) => (current.poolId === "" ? { ...current, poolId } : current));
+  const [pending, setPending] = useState(job === undefined && (initialPoolId !== undefined || initialDiskId !== undefined));
+  if (pending && disks.data !== undefined) {
+    setPending(false);
+    const known = disks.data.disks.some((disk) => disk.pools.some((pool) => pool.id === initialPoolId));
+    const disk = disks.data.disks.find((item) => item.id === initialDiskId);
+    const poolId = known ? initialPoolId : disk === undefined ? undefined : onlyPoolOf(disk)?.id;
+    if (poolId !== undefined) setValues((current) => (current.poolId === "" ? { ...current, poolId } : current));
   }
 
   const set =

@@ -4,12 +4,10 @@ import { Link, Outlet, useLocation, useOutletContext, useParams } from "react-ro
 import { MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
 import { useDiskQuery } from "./disk-queries.ts";
 import { DiskStateBadge } from "./disk-state-badge.tsx";
+import { formatSize } from "./format-bytes.ts";
 
 const TABS = [
   { value: "overview", label: "Overview", path: "" },
-  { value: "jobs", label: "Sync jobs", path: "/jobs" },
-  { value: "snapshots", label: "Snapshots", path: "/snapshots" },
-  { value: "files", label: "Files", path: "/files" },
   { value: "settings", label: "Settings", path: "/settings" },
 ] as const;
 
@@ -18,12 +16,17 @@ function currentTab(pathname: string, base: string): string {
   return TABS.find((tab) => tab.path !== "" && rest === tab.path)?.value ?? "overview";
 }
 
+/** "WD Elements 2TB · 2 TB": the Disk's model and size; its Pools have their own page. */
+function diskDescription(disk: DiskDetail): string {
+  return `${disk.model ?? MISSING_VALUE} · ${disk.sizeBytes === null ? MISSING_VALUE : formatSize(disk.sizeBytes)}`;
+}
+
 /** What the tabs of a disk read: the disk, kept live by the event stream. */
 export function useDisk(): DiskDetail {
   return useOutletContext<DiskDetail>();
 }
 
-/** `/disks/:diskId`: the header and tabs of one disk, and the tab below. */
+/** `/disks/:diskId`: the header and the Overview and Settings tabs of one disk, and the tab below. */
 export function DiskLayout() {
   const { diskId = "" } = useParams();
   const location = useLocation();
@@ -36,7 +39,7 @@ export function DiskLayout() {
       <PageHeader
         title={data?.label ?? "Disk"}
         {...(data === undefined ? {} : { meta: <DiskStateBadge state={data.state} /> })}
-        description={data === undefined ? undefined : `${data.model ?? MISSING_VALUE} · Pool ${data.poolName ?? MISSING_VALUE}`}
+        description={data === undefined ? undefined : diskDescription(data)}
       >
         <Tabs
           aria-label="Disk sections"

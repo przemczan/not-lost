@@ -14,18 +14,16 @@ import {
 import type { UseMutationResult } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import { poolLayoutLine, poolPath, PoolStateBadge } from "../pools/index.ts";
-import { RetentionLink } from "../snapshots/index.ts";
+import { poolLayoutLine, poolPath, poolStateBadge, PoolStateBadge } from "../pools/index.ts";
 import { DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
 import { AskDialog } from "./ask-dialog.tsx";
 import { leaseLabel, leaseUntil, sleepStepLabels, sleepSteps, wakeStepLabels, wakeSteps } from "./disk-labels.ts";
 import { DiskHealthSection } from "./disk-health.tsx";
-import { diskPoolId, diskUrl } from "./disk-queries.ts";
+import { diskUrl } from "./disk-queries.ts";
 import { useDisk } from "./disk-layout.tsx";
 import { DiskStateBadge } from "./disk-state-badge.tsx";
 import { formatSize } from "./format-bytes.ts";
-import { ImportAnyway } from "./import-anyway.tsx";
 import { StepList } from "./step-list.tsx";
 import { errorMessage, useAskingWrite, useDiskWrite, type WriteAsk } from "./use-disk-action.ts";
 import { useNow } from "./use-now.ts";
@@ -88,8 +86,16 @@ function WhichDisk({ disk }: { readonly disk: DiskDetail }) {
 /** The one Wake disk action of the page: the Power card and the "Disk not ready" alert share its busy state and its error. */
 type WakeAction = UseMutationResult<void, Error, void>;
 
-function Problem({ disk, wake }: { readonly disk: DiskDetail; readonly wake: WakeAction }) {
+/** The Disk's own problem; one of its Pools' problems shows as that Pool's alert instead, and is resolved on the Pool. */
+function diskOwnProblem(disk: DiskDetail): DiskDetail["state"]["problem"] {
   const problem = disk.state.problem;
+  if (problem === null) return null;
+  const ofAPool = disk.pools.some((pool) => pool.problem?.code === problem.code && pool.problem.message === problem.message);
+  return ofAPool ? null : problem;
+}
+
+function Problem({ disk, wake }: { readonly disk: DiskDetail; readonly wake: WakeAction }) {
+  const problem = diskOwnProblem(disk);
   if (problem === null) return null;
   const retry = (
     <Button variant="secondary" size="sm" loading={wake.isPending} onClick={() => wake.mutate()}>
@@ -101,15 +107,6 @@ function Problem({ disk, wake }: { readonly disk: DiskDetail; readonly wake: Wak
       return (
         <Alert tone="warning" title="Disk not ready" action={retry}>
           {problem.message}
-        </Alert>
-      );
-    case "pool-in-use-elsewhere":
-      // The Disk shows the problem of one of its Pools, not always its first.
-      return <ImportAnyway poolId={disk.pools.find((pool) => pool.problem?.code === problem.code)?.id ?? ""} problem={problem} />;
-    case "export-failed":
-      return (
-        <Alert tone="warning" title="Export failed">
-          The disk stays awake. {problem.message}
         </Alert>
       );
     case "not-found":
@@ -126,12 +123,6 @@ function Problem({ disk, wake }: { readonly disk: DiskDetail; readonly wake: Wak
           {problem.message} If this keeps happening, turn off "Spin the disk down when it sleeps" in the disk's settings.
         </Alert>
       );
-    case "locked":
-      return (
-        <Alert tone="info" title="This disk is encrypted">
-          The pool is locked. NotLost v1 doesn't unlock encrypted disks. {problem.message}
-        </Alert>
-      );
     default:
       return (
         <Alert tone="danger" title={problem.code === "helper-unavailable" ? "The helper is not available" : "Something went wrong"}>
@@ -139,6 +130,26 @@ function Problem({ disk, wake }: { readonly disk: DiskDetail; readonly wake: Wak
         </Alert>
       );
   }
+}
+
+/** One warning per Pool with a problem, naming it, with Open pool: the problem itself is resolved on the Pool. */
+function PoolProblems({ disk }: { readonly disk: DiskDetail }) {
+  return disk.pools.map((pool) =>
+    pool.problem === null ? null : (
+      <Alert
+        key={pool.id}
+        tone="warning"
+        title={`${pool.name}: ${poolStateBadge(pool).label}`}
+        action={
+          <Link to={poolPath(pool.id)} className="type-label text-fg-1 underline">
+            Open pool
+          </Link>
+        }
+      >
+        {pool.problem.message}
+      </Alert>
+    ),
+  );
 }
 
 function PowerCard({ disk, wake }: { readonly disk: DiskDetail; readonly wake: WakeAction }) {
@@ -285,15 +296,9 @@ function SpaceAndHealthCard({ disk }: { readonly disk: DiskDetail }) {
 
 function DetailsCard({ disk }: { readonly disk: DiskDetail }) {
   const items: DescriptionItem[] = [
-    { label: "Pool", value: disk.poolName ?? MISSING_VALUE, mono: true },
-    { label: "GUID", value: disk.poolGuid ?? MISSING_VALUE, mono: true },
     { label: "Fingerprint", value: disk.fingerprint, mono: true },
     { label: "USB port", value: disk.usbPort, mono: true },
     { label: "Sleep setting", value: disk.sleepWhenIdle ? "Sleeps when the queue is empty" : "Stays awake" },
-    {
-      label: "Retention",
-      value: <RetentionLink diskId={disk.id} poolId={diskPoolId(disk)} />,
-    },
     { label: "Last woken", value: formatTime(disk.lastWokenAt) },
     { label: "Next run", value: <DiskNextRun diskId={disk.id} /> },
   ];
@@ -311,6 +316,7 @@ export function DiskOverviewPage() {
   return (
     <div className="flex flex-col gap-4">
       <Problem disk={disk} wake={wake} />
+      <PoolProblems disk={disk} />
       <div className="grid gap-4 md:grid-cols-2">
         <PowerCard disk={disk} wake={wake} />
         <DiskQueueCard diskId={disk.id} />

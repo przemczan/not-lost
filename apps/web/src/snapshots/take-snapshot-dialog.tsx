@@ -13,7 +13,7 @@ export interface TakeSnapshotDialogProps {
   poolId: string;
   /** The pool's datasets, parents first; undefined while they load. */
   datasets: readonly DatasetSummary[] | undefined;
-  /** The scope's dataset, filled in; null in the whole disk, where the field starts empty. */
+  /** The scope's dataset, filled in; null in the whole pool, where the field starts empty. */
   dataset: string | null;
   onClose: () => void;
 }
@@ -32,7 +32,7 @@ function coverageHint(datasets: readonly DatasetSummary[], chosen: string | null
 
 /**
  * Take snapshot: a snapshot of one dataset, recursive over the datasets below it, with an optional label. The whole
- * disk has none of its own: picking the root dataset covers the pool. It needs the disk awake.
+ * pool has none of its own: picking the root dataset covers the Pool. It needs the Pool imported.
  */
 export function TakeSnapshotDialog({ poolId, datasets, dataset: scope, onClose }: TakeSnapshotDialogProps) {
   const [dataset, setDataset] = useState<string | null>(scope);

@@ -156,14 +156,12 @@ export function DiskNextRun({ diskId, poolId }: { readonly diskId?: string; read
   return formatTime(upcoming?.runs[0]?.at);
 }
 
-const diskJobColumns = jobColumns.filter((column) => column.key !== "disk");
-
-/** Disk › Sync jobs: the disk's Schedule and the jobs that copy to it, with the row actions of Sync jobs. */
-export function DiskJobs({ diskId }: { readonly diskId: string }) {
+/** Pool › Sync jobs: the pool's Schedule and the jobs that copy to it, with the row actions of Sync jobs. */
+export function PoolJobs({ poolId }: { readonly poolId: string }) {
   const navigate = useNavigate();
-  const jobs = useJobs({ diskId });
+  const jobs = useJobs({ poolId });
   const data = jobs.data;
-  const create = () => void navigate(`${NEW_JOB_PATH}?diskId=${encodeURIComponent(diskId)}`);
+  const create = () => void navigate(`${NEW_JOB_PATH}?poolId=${encodeURIComponent(poolId)}`);
   const createButton = <Button onClick={create}>New sync job</Button>;
 
   if (jobs.isPending) return <PageLoading label="Loading sync jobs…" />;
@@ -175,8 +173,8 @@ export function DiskJobs({ diskId }: { readonly diskId: string }) {
       <Card>
         <EmptyState
           icon="refresh-cw"
-          title="No sync jobs to this disk yet"
-          description="A sync job copies a share on your NAS to a folder on this disk. The jobs of a disk share its queue and run one at a time."
+          title="No sync jobs to this pool yet"
+          description="A sync job copies a share on your NAS to a folder in this pool. The jobs to a pool share its queue and run one at a time."
           action={createButton}
         />
       </Card>
@@ -184,9 +182,9 @@ export function DiskJobs({ diskId }: { readonly diskId: string }) {
   }
   return (
     <div className="flex flex-col gap-4">
-      <ScheduleTimeline diskId={diskId} defaultWindow="week" />
-      <Card title="Sync jobs" subtitle="They share the disk's queue and run one at a time." actions={createButton} padding="none">
-        <DataTable columns={diskJobColumns} rows={data.jobs} rowKey="id" caption="Sync jobs to this disk" />
+      <ScheduleTimeline poolId={poolId} defaultWindow="week" />
+      <Card title="Sync jobs" subtitle="They share the pool's queue and run one at a time." actions={createButton} padding="none">
+        <DataTable columns={jobColumns} rows={data.jobs} rowKey="id" caption="Sync jobs to this pool" />
       </Card>
     </div>
   );

@@ -1,7 +1,7 @@
 import { MONTHLY_LAST_DAY } from "@notlost/contracts";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { installEventSource, makeDisk, makePool, mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
+import { installEventSource, makeDisk, makePool, makeTwoPools, mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
 import { setHostTimeZone } from "../ui/index.ts";
 import { excludesOf, scheduleOf, trimSlashes } from "./job-form-values.ts";
 import { makeJob, makeRun } from "./test-helpers.ts";
@@ -108,8 +108,30 @@ describe("Create sync job", () => {
       ["shared", "on Backup A, Backup B · Partition 2 · In use elsewhere"],
       ["vault", "on Backup B · Whole disk"],
     ]);
-    // The Disk's first Pool is chosen.
-    expect(poolMenu().textContent).toBe("shared");
+    // The Disk holds two Pools, so none is chosen for the user.
+    expect(poolMenu().textContent).toBe("Choose a pool");
+  });
+
+  it("chooses the pool from ?poolId=, on a disk with two pools", async () => {
+    const [tank, media] = makeTwoPools();
+    mockApi({
+      ...base,
+      "GET /api/disks": () => listOf(makeDisk({ id: "d1", label: "Backup A", pools: [tank, media] })),
+    });
+    renderApp("/jobs/new?poolId=p2");
+    await screen.findByRole("option", { name: /^media/, hidden: true });
+    expect(poolMenu().textContent).toBe("media");
+  });
+
+  it("leaves the pool empty from ?diskId= when the disk holds two pools", async () => {
+    const [tank, media] = makeTwoPools();
+    mockApi({
+      ...base,
+      "GET /api/disks": () => listOf(makeDisk({ id: "d1", label: "Backup A", pools: [tank, media] })),
+    });
+    renderApp("/jobs/new?diskId=d1");
+    await screen.findByRole("option", { name: /^media/, hidden: true });
+    expect(poolMenu().textContent).toBe("Choose a pool");
   });
 
   it("chooses the disk's pool from ?diskId= and shows each field's error without sending", async () => {

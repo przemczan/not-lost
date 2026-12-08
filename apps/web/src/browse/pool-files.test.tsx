@@ -1,19 +1,29 @@
-import type { DiskDetail, FileListingPage, SnapshotSummary } from "@notlost/contracts";
+import type { FileListingPage, PoolDetail, SnapshotSummary } from "@notlost/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { installEventSource, makeDisk, mockApi, MockEventSource, noUnseen, renderApp, signedIn, type FetchCall } from "../../test/index.ts";
+import {
+  installEventSource,
+  makePoolDetail,
+  makeRun,
+  makeRunPage,
+  mockApi,
+  noUnseen,
+  renderApp,
+  signedIn,
+  type FetchCall,
+} from "../../test/index.ts";
 import { formatClock, formatTime } from "../ui/index.ts";
 import { notDownloadableMessages } from "./browse-labels.ts";
-import { listingUrl, type BrowseLocation } from "./browse-queries.ts";
+import { listingUrl, scopeRoot, type BrowseLocation } from "./browse-queries.ts";
 import { makeDataset, makeEntry, makeFolder, makeListing, makeRunningRun } from "./test-helpers.ts";
 
 type Answers = Parameters<typeof mockApi>[0];
 
-const awake = { power: "awake", poolImported: true } as const;
-const awakeDisk = makeDisk({ state: awake });
+const tank = makePoolDetail({ state: "imported" });
 const LEASE_END = "2026-12-07T14:05:00.000Z";
-const browsingDisk = makeDisk({
-  state: { ...awake, leases: [{ id: "l1", kind: "browse", holderId: "b1", expiresAt: LEASE_END, keepAwake: true }] },
+const browsingPool = makePoolDetail({
+  state: "imported",
+  leases: [{ id: "l1", kind: "browse", holderId: "b1", expiresAt: LEASE_END, keepAwake: true }],
 });
 
 const snapshot: SnapshotSummary = {
@@ -66,15 +76,18 @@ const rootEntries = [
   makeEntry({ name: "notes.txt" }),
 ];
 
-function api(extra: Answers = {}, disk: DiskDetail = awakeDisk) {
+function api(extra: Answers = {}, pool: PoolDetail = tank) {
   return mockApi({
     "GET /api/session": signedIn,
     "GET /api/notices/summary": noUnseen,
-    "GET /api/disks/d1": json(disk),
+    "GET /api/pools/p1": json(pool),
+    "GET /api/pools/p1/status": json({ status: null }),
     "GET /api/pools/p1/snapshots": json({ scope: { dataset: null }, snapshots: [snapshot, autosnap] }),
     "GET /api/pools/p1/snapshots?dataset=tank%2Fprojects": json({ scope: { dataset: PROJECTS }, snapshots: [autosnap] }),
     "GET /api/pools/p1/datasets": json({ datasets }),
     "GET /api/disks/d1/queue": json({ running: null, queued: [] }),
+    "GET /api/runs?filter=active&poolId=p1&page=1": json(makeRunPage()),
+    "GET /api/schedules/upcoming": json({ timeZone: "UTC", runs: [] }),
     [`GET ${at()}`]: json(makeListing(rootEntries)),
     ...extra,
   });
@@ -99,12 +112,12 @@ const crumbs = () => within(within(screen.getByRole("region", { name: "Files" })
 const largePage = (number: number): FileListingPage =>
   makeListing([makeEntry({ name: `file-${number}.txt` })], { page: number, pageCount: 3, total: 1_200 });
 
-describe("Disk › Files", () => {
+describe("Pool › Files", () => {
   beforeEach(installEventSource);
 
   it("lists the live view: names, types, sizes and times, with links, badges and escaped names", async () => {
     const calls = api();
-    renderApp("/disks/d1/files");
+    renderApp("/pools/p1/files");
 
     const table = await screen.findByRole("table", { name: "Files" });
     expect(listingCalls(calls).map((call) => call.url)).toEqual(["/api/pools/p1/files?path=&page=1"]);
@@ -116,7 +129,7 @@ describe("Disk › Files", () => {
     expect(button("View: Live")).toBeTruthy();
     expect(crumbs().getByText("tank").getAttribute("aria-current")).toBe("page");
 
-    expect(rowOf("Photos").getByRole("link", { name: "Photos" }).getAttribute("href")).toBe("/disks/d1/files?path=Photos");
+    expect(rowOf("Photos").getByRole("link", { name: "Photos" }).getAttribute("href")).toBe("/pools/p1/files?path=Photos");
     expect(rowOf("Photos").getByText("Folder")).toBeTruthy();
     expect(rowOf("projects").getByRole("link", { name: "projects" })).toBeTruthy();
     expect(rowOf("projects").getByText("Folder")).toBeTruthy();
@@ -138,7 +151,7 @@ describe("Disk › Files", () => {
 
   it("disables Download on what can't be downloaded, and the tooltip says why", async () => {
     api();
-    renderApp("/disks/d1/files");
+    renderApp("/pools/p1/files");
     await screen.findByRole("table", { name: "Files" });
 
     const reasons = { latest: "symlink", fifo: "special", "secret.txt": "unreadable", "caf\\xe9.txt": "not-utf8" } as const;
@@ -160,7 +173,7 @@ describe("Disk › Files", () => {
         ]),
       ),
     });
-    renderApp("/disks/d1/files");
+    renderApp("/pools/p1/files");
     await screen.findByRole("table", { name: "Files" });
 
     expect(screen.getAllByText("caf\\xe9.txt")).toHaveLength(2);
@@ -173,7 +186,7 @@ describe("Disk › Files", () => {
       [`GET ${at({ path: "Photos" })}`]: json(makeListing([makeFolder("2026")], { path: "Photos" })),
       [`GET ${at({ path: "Photos/2026" })}`]: json(makeListing([makeEntry({ name: "beach.jpg" })], { path: "Photos/2026" })),
     });
-    const router = renderApp("/disks/d1/files");
+    const router = renderApp("/pools/p1/files");
     await screen.findByRole("table", { name: "Files" });
 
     fireEvent.click(screen.getByRole("link", { name: "Photos" }));
@@ -182,7 +195,7 @@ describe("Disk › Files", () => {
     expect(router.state.location.search).toBe("?path=Photos%2F2026");
     expect(listingCalls(calls).at(-1)?.url).toBe("/api/pools/p1/files?path=Photos%2F2026&page=1");
     expect(crumbs().getByText("2026").getAttribute("aria-current")).toBe("page");
-    expect(crumbs().getByRole("link", { name: "Photos" }).getAttribute("href")).toBe("/disks/d1/files?path=Photos");
+    expect(crumbs().getByRole("link", { name: "Photos" }).getAttribute("href")).toBe("/pools/p1/files?path=Photos");
     // Downloads inside a folder carry its path.
     expect(screen.getByRole("link", { name: "Download beach.jpg" }).getAttribute("href")).toBe(
       "/api/pools/p1/files/download?path=Photos%2F2026%2Fbeach.jpg",
@@ -201,11 +214,11 @@ describe("Disk › Files", () => {
     const calls = api({
       [`GET ${inSnapshot}`]: json(makeListing([makeEntry({ name: "old.txt" })], { view: { snapshot: snapshot.name } })),
     });
-    const router = renderApp("/disks/d1/files");
+    const router = renderApp("/pools/p1/files");
     await screen.findByRole("table", { name: "Files" });
 
     fireEvent.click(button("View: Live"));
-    // The whole disk lists every name on the pool, Other ones included.
+    // The whole pool lists every name on the pool, Other ones included.
     expect(screen.getByRole("menuitem", { name: snapshotItem(autosnap) })).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: `${formatTime(snapshot.createdAt)} · Before upgrade · ${snapshot.name}` }));
 
@@ -227,7 +240,7 @@ describe("Disk › Files", () => {
 
   it("says when the folder's dataset has no such snapshot, and none below it has", async () => {
     api({ [`GET ${at({ snapshot: snapshot.name })}`]: json(makeListing([], { notInSnapshot: true })) });
-    const router = renderApp(`/disks/d1/files?snapshot=${snapshot.name}`);
+    const router = renderApp(`/pools/p1/files?snapshot=${snapshot.name}`);
 
     expect(await screen.findByText("Not in this snapshot")).toBeTruthy();
     expect(screen.getByText(/No dataset below it has this snapshot either/)).toBeTruthy();
@@ -246,7 +259,7 @@ describe("Disk › Files", () => {
         makeListing([makeEntry({ name: "plan.md" })], { view: { snapshot: autosnap.name }, path: "projects" }),
       ),
     });
-    const router = renderApp(`/disks/d1/files?snapshot=${autosnap.name}`);
+    const router = renderApp(`/pools/p1/files?snapshot=${autosnap.name}`);
 
     expect(await screen.findByText("Not in this snapshot")).toBeTruthy();
     expect(screen.getByText(/These datasets below it do/)).toBeTruthy();
@@ -264,13 +277,13 @@ describe("Disk › Files", () => {
         makeListing([makeEntry({ name: "old-plan.md" })], { scope: { dataset: PROJECTS }, view: { snapshot: autosnap.name } }),
       ),
     });
-    const router = renderApp("/disks/d1/files?dataset=tank%2Fprojects");
+    const router = renderApp("/pools/p1/files?dataset=tank%2Fprojects");
 
     await screen.findByText("plan.md");
     expect(listingCalls(calls).map((call) => call.url)).toEqual(["/api/pools/p1/files?dataset=tank%2Fprojects&path=&page=1"]);
     expect(scopePicker().textContent).toBe("projects");
     expect(crumbs().getByText("projects").getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("link", { name: "src" }).getAttribute("href")).toBe("/disks/d1/files?dataset=tank%2Fprojects&path=src");
+    expect(screen.getByRole("link", { name: "src" }).getAttribute("href")).toBe("/pools/p1/files?dataset=tank%2Fprojects&path=src");
     expect(screen.getByRole("link", { name: "Download plan.md" }).getAttribute("href")).toBe(
       "/api/pools/p1/files/download?dataset=tank%2Fprojects&path=plan.md",
     );
@@ -294,13 +307,13 @@ describe("Disk › Files", () => {
       [`GET ${at({ snapshot: snapshot.name, path: "Photos" })}`]: json(makeListing([makeEntry({ name: "beach.jpg" })], { path: "Photos" })),
       [`GET ${inProjects()}`]: json(makeListing([makeEntry({ name: "plan.md" })], { scope: { dataset: PROJECTS } })),
     });
-    const router = renderApp(`/disks/d1/files?snapshot=${snapshot.name}&path=Photos`);
+    const router = renderApp(`/pools/p1/files?snapshot=${snapshot.name}&path=Photos`);
     await screen.findByText("beach.jpg");
 
     fireEvent.click(scopePicker());
     // The label is the option's first titled line; the volume tank/vm isn't offered.
     expect(screen.getAllByRole("option").map((option) => option.querySelector("[title]")?.getAttribute("title"))).toEqual([
-      "Whole disk",
+      "Whole pool",
       "tank",
       "projects",
     ]);
@@ -311,17 +324,17 @@ describe("Disk › Files", () => {
     expect(screen.queryByText("Snapshot view")).toBeNull();
 
     fireEvent.click(scopePicker());
-    fireEvent.click(screen.getByRole("option", { name: /^Whole disk/ }));
+    fireEvent.click(screen.getByRole("option", { name: /^Whole pool/ }));
     expect(await screen.findByText("notes.txt")).toBeTruthy();
     expect(router.state.location.search).toBe("");
   });
 
-  it("offers Browse dataset on a dataset folder of the whole disk, live when the dataset lacks the snapshot", async () => {
+  it("offers Browse dataset on a dataset folder of the whole pool, live when the dataset lacks the snapshot", async () => {
     api({
       [`GET ${at({ snapshot: snapshot.name })}`]: json(makeListing(rootEntries, { view: { snapshot: snapshot.name } })),
       [`GET ${inProjects()}`]: json(makeListing([makeEntry({ name: "plan.md" })], { scope: { dataset: PROJECTS } })),
     });
-    const router = renderApp(`/disks/d1/files?snapshot=${snapshot.name}`);
+    const router = renderApp(`/pools/p1/files?snapshot=${snapshot.name}`);
     await screen.findByText("notes.txt");
 
     expect(rowOf("projects").getByText("Dataset")).toBeTruthy();
@@ -341,7 +354,7 @@ describe("Disk › Files", () => {
         makeListing([makeEntry({ name: "old-plan.md" })], { scope: { dataset: PROJECTS }, view: { snapshot: autosnap.name } }),
       ),
     });
-    const router = renderApp(`/disks/d1/files?snapshot=${autosnap.name}`);
+    const router = renderApp(`/pools/p1/files?snapshot=${autosnap.name}`);
     await screen.findByText("notes.txt");
     // The snapshots load alongside: Browse dataset looks up which datasets hold the one shown.
     await waitFor(() => expect(screen.getByText("Snapshot view").closest("[role=status]")?.textContent).toContain("taken"));
@@ -354,14 +367,14 @@ describe("Disk › Files", () => {
   it.each([
     ["dataset-not-found", 404, "The dataset is gone"],
     ["not-browsable", 409, "The dataset can't be browsed"],
-  ])("says when the dataset scope answers %s, with Show the whole disk", async (code, status, title) => {
+  ])("says when the dataset scope answers %s, with Show the whole pool", async (code, status, title) => {
     api({ [`GET ${at({ dataset: "tank/old" })}`]: refusal(code, status) });
-    const router = renderApp("/disks/d1/files?dataset=tank%2Fold");
+    const router = renderApp("/pools/p1/files?dataset=tank%2Fold");
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(title);
     expect(alert.textContent).toContain("tank/old");
-    fireEvent.click(within(alert).getByRole("button", { name: "Show the whole disk" }));
+    fireEvent.click(within(alert).getByRole("button", { name: "Show the whole pool" }));
     await waitFor(() => expect(router.state.location.search).toBe(""));
     expect(await screen.findByText("notes.txt")).toBeTruthy();
   });
@@ -369,7 +382,7 @@ describe("Disk › Files", () => {
   it("shows the host's error with Back to live when snapshots can't be opened", async () => {
     const message = "cannot open '.zfs': snapdir is hidden";
     api({ [`GET ${at({ snapshot: snapshot.name })}`]: refusal("host-error", 502, message) });
-    const router = renderApp(`/disks/d1/files?snapshot=${snapshot.name}`);
+    const router = renderApp(`/pools/p1/files?snapshot=${snapshot.name}`);
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Couldn't open the snapshot");
@@ -379,55 +392,74 @@ describe("Disk › Files", () => {
     expect(await screen.findByText("notes.txt")).toBeTruthy();
   });
 
-  it("offers Wake disk while the disk is asleep, without listing or waking it", async () => {
-    const calls = api({ "POST /api/disks/d1/wake": () => new Response(null, { status: 202 }) }, makeDisk());
-    renderApp("/disks/d1/files");
+  it("offers Wake pool while the pool isn't imported, without listing or waking it", async () => {
+    const calls = api({ "POST /api/pools/p1/wake": () => new Response(null, { status: 202 }) }, makePoolDetail());
+    renderApp("/pools/p1/files");
 
-    expect(await screen.findByText("The disk is asleep")).toBeTruthy();
-    expect(screen.getByText("Wake Backup A to browse its files.")).toBeTruthy();
+    expect(await screen.findByText("Wake the pool to list its files")).toBeTruthy();
     expect(listingCalls(calls)).toHaveLength(0);
     expect(calls.some((call) => call.method === "POST")).toBe(false);
-    fireEvent.click(button("Wake disk"));
-    await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.url === "/api/disks/d1/wake")).toBe(true));
+    // The header's Wake pool, then the card's.
+    const [, wake] = screen.getAllByRole("button", { name: "Wake pool" });
+    if (wake === undefined) throw new Error("No Wake pool in the card.");
+    fireEvent.click(wake);
+    await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.url === "/api/pools/p1/wake")).toBe(true));
   });
 
-  it("shows the asleep card when the listing answers asleep, and lists once the disk is awake", async () => {
-    let answer = refusal("asleep", 409);
-    api({ [`GET ${at()}`]: () => answer() });
-    renderApp("/disks/d1/files");
+  it("shows the wake card when the listing answers asleep", async () => {
+    api({ [`GET ${at()}`]: refusal("asleep", 409) });
+    renderApp("/pools/p1/files");
+    expect(await screen.findByText("Wake the pool to list its files")).toBeTruthy();
+  });
 
-    expect(await screen.findByText("The disk is asleep")).toBeTruthy();
-    answer = json(makeListing(rootEntries));
-    act(() =>
-      MockEventSource.at("/api/disks/events").emit("disk.state", { type: "disk.state", disk: makeDisk({ state: { power: "waking" } }) }),
+  it("lists a second pool of the same disk from its own routes, with its name as the root crumb", async () => {
+    const media = makePoolDetail({ id: "p2", name: "media", state: "imported" });
+    const calls = api({
+      "GET /api/pools/p2": json(media),
+      "GET /api/pools/p2/status": json({ status: null }),
+      "GET /api/pools/p2/datasets": json({ datasets: [makeDataset("media")] }),
+      "GET /api/pools/p2/snapshots": json({ scope: { dataset: null }, snapshots: [] }),
+      "GET /api/runs?filter=active&poolId=p2&page=1": json(makeRunPage()),
+      [`GET ${listingUrl("p2", scopeRoot(undefined))}`]: json(makeListing([makeEntry({ name: "movie.mkv" })])),
+    });
+    renderApp("/pools/p2/files");
+
+    expect(await screen.findByText("movie.mkv")).toBeTruthy();
+    expect(crumbs().getByText("media").getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Download movie.mkv" }).getAttribute("href")).toBe(
+      "/api/pools/p2/files/download?path=movie.mkv",
     );
-    expect(await screen.findByText("Waking the disk…")).toBeTruthy();
-    act(() => MockEventSource.at("/api/disks/events").emit("disk.state", { type: "disk.state", disk: awakeDisk }));
-    expect(await screen.findByText("notes.txt")).toBeTruthy();
+    const browse = calls.filter((call) => call.url.startsWith("/api/pools/") && /\/(files|datasets|snapshots)/.test(call.url));
+    expect(browse.length).toBeGreaterThan(0);
+    expect(browse.every((call) => call.url.startsWith("/api/pools/p2/"))).toBe(true);
+    expect(calls.some((call) => call.url.startsWith("/api/pools/p1/"))).toBe(false);
   });
 
-  it("says the disk is waking", async () => {
-    const calls = api({}, makeDisk({ state: { power: "waking" } }));
-    renderApp("/disks/d1/files");
-    expect(await screen.findByText("Waking the disk…")).toBeTruthy();
-    expect(listingCalls(calls)).toHaveLength(0);
-  });
-
-  it("says files may change while a run copies, with View run", async () => {
-    api({ "GET /api/disks/d1/queue": json({ running: makeRunningRun(), queued: [] }) });
-    renderApp("/disks/d1/files");
+  it("says files may change while a run copies, asking for this pool's runs only, with View run", async () => {
+    const calls = api({ "GET /api/runs?filter=active&poolId=p1&page=1": json(makeRunPage([makeRunningRun()])) });
+    renderApp("/pools/p1/files");
 
     expect(await screen.findByText("A run is in progress")).toBeTruthy();
     expect(screen.getByText(/files may change while the run copies/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "View run" }).getAttribute("href")).toBe("/runs/r1");
+    const asked = calls.filter((call) => call.method === "GET" && call.url.startsWith("/api/runs?"));
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((call) => new URL(call.url, "http://x").searchParams.get("poolId") === "p1")).toBe(true);
   });
 
-  it("shows until when the session keeps the disk awake, and End browsing ends it", async () => {
-    const calls = api({ "DELETE /api/pools/p1/browse-session": () => new Response(null, { status: 204 }) }, browsingDisk);
-    renderApp("/disks/d1/files");
+  it("shows no run alert when the pool has no running run", async () => {
+    api({ "GET /api/runs?filter=active&poolId=p1&page=1": json(makeRunPage([makeRun({ status: "queued", step: "queued" })])) });
+    renderApp("/pools/p1/files");
+    await screen.findByRole("table", { name: "Files" });
+    expect(screen.queryByText("A run is in progress")).toBeNull();
+  });
+
+  it("shows until when the session keeps the pool awake, and End browsing ends it", async () => {
+    const calls = api({ "DELETE /api/pools/p1/browse-session": () => new Response(null, { status: 204 }) }, browsingPool);
+    renderApp("/pools/p1/files");
     await screen.findByRole("table", { name: "Files" });
 
-    expect(screen.getByText(`Keeps the disk awake until ${formatClock(LEASE_END)}.`)).toBeTruthy();
+    expect(screen.getByText(`Keeps the pool awake until ${formatClock(LEASE_END)}.`)).toBeTruthy();
     fireEvent.click(button("End browsing"));
 
     expect(await screen.findByText("Browsing ended")).toBeTruthy();
@@ -444,7 +476,7 @@ describe("Disk › Files", () => {
   it("shows the session ended state when a listing answers session-ended", async () => {
     let answer = refusal("session-ended", 409);
     const calls = api({ [`GET ${at()}`]: () => answer() });
-    renderApp("/disks/d1/files");
+    renderApp("/pools/p1/files");
 
     expect(await screen.findByText("Browsing ended")).toBeTruthy();
     answer = json(makeListing(rootEntries));
@@ -455,7 +487,7 @@ describe("Disk › Files", () => {
 
   it("says when a folder is over the listing limit", async () => {
     api({ [`GET ${at()}`]: json(makeListing(rootEntries, { truncated: true, total: 50_000, pageCount: 100 })) });
-    renderApp("/disks/d1/files");
+    renderApp("/pools/p1/files");
 
     expect(await screen.findByText("Over the listing limit")).toBeTruthy();
     expect(screen.getByText(/the first 50,000 are shown, unsorted/)).toBeTruthy();
@@ -463,32 +495,32 @@ describe("Disk › Files", () => {
 
   it("says when a folder is empty", async () => {
     api({ [`GET ${at()}`]: json(makeListing([])) });
-    renderApp("/disks/d1/files");
+    renderApp("/pools/p1/files");
     expect(await screen.findByText("This folder is empty")).toBeTruthy();
     expect(screen.queryByRole("table", { name: "Files" })).toBeNull();
   });
 
-  it("says a locked disk isn't browsable", async () => {
+  it("says a locked pool isn't browsable", async () => {
     api({ [`GET ${at()}`]: refusal("locked", 409) });
-    renderApp("/disks/d1/files");
-    expect(await screen.findByText("The disk is locked")).toBeTruthy();
+    renderApp("/pools/p1/files");
+    expect(await screen.findByText("The pool is locked")).toBeTruthy();
     expect(screen.getByText(/locked, not browsable/)).toBeTruthy();
   });
 
   it("shows the loading state while the folder loads", async () => {
     api({ [`GET ${at()}`]: () => new Promise<Response>(() => undefined) });
-    renderApp("/disks/d1/files");
+    renderApp("/pools/p1/files");
     expect(await screen.findByText("Loading files…")).toBeTruthy();
   });
 
   it("shows an error with Try again", async () => {
-    let answer = refusal("timed-out", 504, "The disk didn't answer in time.");
+    let answer = refusal("timed-out", 504, "The pool didn't answer in time.");
     const calls = api({ [`GET ${at()}`]: () => answer() });
-    renderApp("/disks/d1/files");
+    renderApp("/pools/p1/files");
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Couldn't load the files");
-    expect(alert.textContent).toContain("The disk didn't answer in time.");
+    expect(alert.textContent).toContain("The pool didn't answer in time.");
     answer = json(makeListing(rootEntries));
     fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("notes.txt")).toBeTruthy();
@@ -497,7 +529,7 @@ describe("Disk › Files", () => {
 
   it("pages through a large folder", async () => {
     const calls = api({ [`GET ${at()}`]: json(largePage(1)), [`GET ${at({ page: 2 })}`]: json(largePage(2)) });
-    const router = renderApp("/disks/d1/files");
+    const router = renderApp("/pools/p1/files");
 
     await screen.findByText("file-1.txt");
     expect(screen.getByText("1,200 entries · Page 1 of 3")).toBeTruthy();

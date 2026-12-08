@@ -1,10 +1,9 @@
 import type { DiskDetail, UpdateDiskBody } from "@notlost/contracts";
 import { Alert, Button, Card, DescriptionList, Input, Switch } from "@notlost/design-system";
 import { useState } from "react";
-import { RetentionSummary } from "../snapshots/index.ts";
 import { MISSING_VALUE } from "../ui/index.ts";
 import { useDisk } from "./disk-layout.tsx";
-import { diskPoolId, diskUrl } from "./disk-queries.ts";
+import { diskUrl } from "./disk-queries.ts";
 import { errorCode, errorMessage, useDiskWrite } from "./use-disk-action.ts";
 
 const LABEL_MISSING = "Enter a label.";
@@ -102,7 +101,7 @@ function SettingsForm({ disk }: { readonly disk: DiskDetail }) {
   );
 }
 
-/** `/disks/:diskId/settings`: the disk's label and sleep settings, and the identity NotLost recognises it by. */
+/** `/disks/:diskId/settings`: the disk's label and power settings, and the identity NotLost recognises it by; its Pools' retention is on Pool › Settings. */
 export function DiskSettingsPage() {
   const disk = useDisk();
   return (
@@ -115,9 +114,7 @@ export function DiskSettingsPage() {
           items={[
             { label: "Fingerprint", value: disk.fingerprint, mono: true },
             { label: "USB port", value: disk.usbPort, mono: true },
-            { label: "Pool", value: disk.poolName ?? MISSING_VALUE, mono: true },
-            { label: "GUID", value: disk.poolGuid ?? MISSING_VALUE, mono: true },
-            { label: "Retention", value: <RetentionSummary diskId={disk.id} poolId={diskPoolId(disk)} /> },
+            { label: "Model", value: disk.model ?? MISSING_VALUE },
           ]}
         />
       </Card>

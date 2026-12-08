@@ -4,15 +4,17 @@ import { DatasetsPage } from "./datasets/datasets-page.tsx";
 import { DiskLayout } from "./disks/disk-layout.tsx";
 import { DiskOverviewPage } from "./disks/disk-overview-page.tsx";
 import { DiskSettingsPage } from "./disks/disk-settings-page.tsx";
-import { DiskFilesPage, DiskJobsPage, DiskSnapshotsPage } from "./disks/disk-tab-pages.tsx";
 import { DisksLayout } from "./disks/disks-layout.tsx";
 import { DisksPage } from "./disks/disks-page.tsx";
+import { OldDiskTabRedirect } from "./disks/old-disk-tab-redirect.tsx";
 import { PreparePage } from "./disks/prepare/prepare-page.tsx";
 import { AppFrame } from "./frame/app-frame.tsx";
 import { OverviewPage } from "./overview/overview-page.tsx";
 import { NotFoundPage } from "./pages/not-found-page.tsx";
 import { PoolLayout } from "./pools/pool-layout.tsx";
 import { PoolOverviewPage } from "./pools/pool-overview-page.tsx";
+import { PoolSettingsPage } from "./pools/pool-settings-page.tsx";
+import { PoolFilesPage, PoolJobsPage, PoolSnapshotsPage } from "./pools/pool-tab-pages.tsx";
 import { RequireSession } from "./session/require-session.tsx";
 import { SignInPage } from "./session/sign-in-page.tsx";
 import { CreateJobPage, EditJobPage } from "./sync/job-form-pages.tsx";
@@ -48,12 +50,13 @@ export const appRoutes: RouteObject[] = [
                     element: <DiskLayout />,
                     children: [
                       { index: true, element: <DiskOverviewPage /> },
-                      { path: "jobs", element: <DiskJobsPage /> },
-                      { path: "snapshots", element: <DiskSnapshotsPage /> },
-                      { path: "files", element: <DiskFilesPage /> },
                       { path: "settings", element: <DiskSettingsPage /> },
                     ],
                   },
+                  // The Disk's tabs for jobs, snapshots and files moved to its Pool; old links keep working.
+                  { path: ":diskId/jobs", element: <OldDiskTabRedirect tab="jobs" /> },
+                  { path: ":diskId/snapshots", element: <OldDiskTabRedirect tab="snapshots" /> },
+                  { path: ":diskId/files", element: <OldDiskTabRedirect tab="files" /> },
                 ],
               },
               {
@@ -67,6 +70,10 @@ export const appRoutes: RouteObject[] = [
                       { index: true, element: <PoolOverviewPage /> },
                       { path: "datasets", element: <DatasetsPage /> },
                       { path: "zvols", element: <ZvolsPage /> },
+                      { path: "jobs", element: <PoolJobsPage /> },
+                      { path: "snapshots", element: <PoolSnapshotsPage /> },
+                      { path: "files", element: <PoolFilesPage /> },
+                      { path: "settings", element: <PoolSettingsPage /> },
                     ],
                   },
                 ],

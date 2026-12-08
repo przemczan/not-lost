@@ -7,4 +7,3 @@ export { PropertiesDrawer } from "./properties-drawer.tsx";
 export { PropertyRow } from "./property-fields.tsx";
 export { RenameDatasetDialog } from "./rename-dataset-dialog.tsx";
 export { useEndBrowsingAsk } from "./use-end-browsing-ask.ts";
-export { WakeToList } from "./wake-to-list.tsx";

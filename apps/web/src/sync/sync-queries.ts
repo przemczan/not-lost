@@ -38,7 +38,8 @@ import { noticesQueryKey } from "../frame/index.ts";
 /** Every job query: the lists and the details. */
 export const jobsQueryKey = ["jobs"] as const;
 export const jobListsQueryKey = [...jobsQueryKey, "list"] as const;
-export const jobListQueryKey = (diskId?: string) => [...jobListsQueryKey, { diskId: diskId ?? null }] as const;
+export const jobListQueryKey = ({ diskId, poolId }: JobsQuery = {}) =>
+  [...jobListsQueryKey, { diskId: diskId ?? null, poolId: poolId ?? null }] as const;
 export const jobQueryKey = (jobId: string) => [...jobsQueryKey, "detail", jobId] as const;
 /** Each enabled job's next scheduled run: under the jobs, so whatever asks for the jobs again asks for these too. */
 export const upcomingRunsQueryKey = [...jobsQueryKey, "upcoming"] as const;
@@ -46,7 +47,7 @@ export const upcomingRunsQueryKeyOf = (query: UpcomingRunsQuery) => [...upcoming
 /** The Schedule card's occurrences and runs: under the jobs too, so a run that ends or a job that changes asks again. */
 export const scheduleTimelineQueryKey = [...jobsQueryKey, "timeline"] as const;
 export const scheduleTimelineQueryKeyOf = (query: ScheduleTimelineKey) =>
-  [...scheduleTimelineQueryKey, { window: query.window, diskId: query.diskId ?? null }] as const;
+  [...scheduleTimelineQueryKey, { window: query.window, diskId: query.diskId ?? null, poolId: query.poolId ?? null }] as const;
 
 /** Every run query: pages, details, stored log pages and disk queues. The live log lines are kept apart. */
 export const runsQueryKey = ["runs"] as const;
@@ -96,14 +97,16 @@ export function useSyncPollInterval(): number | false {
 
 export interface JobsQuery {
   /** Only the jobs that copy to this disk. */
-  diskId?: string;
+  diskId?: string | undefined;
+  /** Only the jobs that copy to this pool. */
+  poolId?: string | undefined;
 }
 
-export function useJobs({ diskId }: JobsQuery = {}) {
+export function useJobs({ diskId, poolId }: JobsQuery = {}) {
   const refetchInterval = useSyncPollInterval();
   return useQuery({
-    queryKey: jobListQueryKey(diskId),
-    queryFn: () => fetchJson(listJobsRoute.response, withQuery(listJobsRoute.path, { diskId })),
+    queryKey: jobListQueryKey({ diskId, poolId }),
+    queryFn: () => fetchJson(listJobsRoute.response, withQuery(listJobsRoute.path, { diskId, poolId })),
     refetchInterval,
   });
 }
@@ -144,6 +147,8 @@ export interface ScheduleTimelineKey {
   window: TimelineWindow;
   /** Only this disk's jobs and runs. */
   diskId?: string | undefined;
+  /** Only this pool's jobs and runs. */
+  poolId?: string | undefined;
 }
 
 const HOUR_MS = 3_600_000;
@@ -165,7 +170,7 @@ export function useScheduleTimeline(query: ScheduleTimelineKey) {
     queryKey: scheduleTimelineQueryKeyOf(query),
     queryFn: () => {
       const { from, to } = timelineWindowBounds(query.window, Date.now());
-      const params = { from: new Date(from).toISOString(), to: new Date(to).toISOString(), diskId: query.diskId };
+      const params = { from: new Date(from).toISOString(), to: new Date(to).toISOString(), diskId: query.diskId, poolId: query.poolId };
       return fetchJson(scheduleTimelineRoute.response, withQuery(scheduleTimelineRoute.path, params));
     },
     refetchInterval,

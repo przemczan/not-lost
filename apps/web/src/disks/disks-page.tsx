@@ -1,5 +1,16 @@
 import type { DiskSummary } from "@notlost/contracts";
-import { Button, Card, DataTable, EmptyState, Icon, IconButton, Menu, PageHeader, type DataTableColumn } from "@notlost/design-system";
+import {
+  Button,
+  Card,
+  DataTable,
+  EmptyState,
+  Icon,
+  IconButton,
+  Menu,
+  PageHeader,
+  type DataTableColumn,
+  type MenuItem,
+} from "@notlost/design-system";
 import { Link, useNavigate } from "react-router";
 import { poolPath, PoolStateBadge } from "../pools/index.ts";
 import { DiskLastRunCell, DiskNextRunCell, DiskQueueCell } from "../sync/index.ts";
@@ -7,21 +18,26 @@ import { MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
 import { AddDiskDialog } from "./add-disk-dialog.tsx";
 import { ADD_DISK_PATH, PREPARE_DISK_PATH } from "./disk-paths.ts";
 import { partitionLabel } from "./disk-labels.ts";
-import { useDisksQuery } from "./disk-queries.ts";
+import { onlyPoolOf, useDisksQuery } from "./disk-queries.ts";
 import { DiskSpace } from "./disk-space.tsx";
 import { DiskStateBadge } from "./disk-state-badge.tsx";
 
+/** With one Pool, Browse files and View snapshots open its tabs; with several, Open `<pool>` for each. Settings is the Disk's. */
 function DiskRowMenu({ disk }: { readonly disk: DiskSummary }) {
   const navigate = useNavigate();
-  const go = (tab: string) => () => void navigate(`/disks/${encodeURIComponent(disk.id)}/${tab}`);
+  const go = (path: string) => () => void navigate(path);
+  const only = onlyPoolOf(disk);
+  const poolItems: MenuItem[] =
+    only === null
+      ? disk.pools.map((pool) => ({ label: `Open ${pool.name}`, onSelect: go(poolPath(pool.id)) }))
+      : [
+          { label: "Browse files", onSelect: go(poolPath(only.id, "files")) },
+          { label: "View snapshots", onSelect: go(poolPath(only.id, "snapshots")) },
+        ];
   return (
     <Menu
       trigger={<IconButton icon={<Icon name="more-horizontal" />} label={`Actions for ${disk.label}`} size="sm" />}
-      items={[
-        { label: "Browse files", onSelect: go("files") },
-        { label: "View snapshots", onSelect: go("snapshots") },
-        { label: "Settings", onSelect: go("settings") },
-      ]}
+      items={[...poolItems, { label: "Settings", onSelect: go(`/disks/${encodeURIComponent(disk.id)}/settings`) }]}
     />
   );
 }

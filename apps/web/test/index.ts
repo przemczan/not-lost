@@ -53,12 +53,15 @@ export function renderApp(path: string) {
 export {
   installEventSource,
   makeDisk,
+  makePartitionPool,
   makePool,
   makePoolDetail,
   makePoolStatus,
   makeScan,
+  makeTwoPools,
   MockEventSource,
   summaryOf,
   warningHealth,
 } from "../src/disks/test-helpers.ts";
 export { makeEndedRun, makeQueue, makeRun, makeRunPage, makeScheduledRun, makeScheduleTimeline } from "../src/sync/test-helpers.ts";
+export { retention } from "../src/snapshots/test-helpers.ts";

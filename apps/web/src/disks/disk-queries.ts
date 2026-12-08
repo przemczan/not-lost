@@ -6,7 +6,6 @@ import {
   type DiskAddition,
   type DiskDetail,
   type DiskList,
-  type DiskSummary,
   type PoolDetail,
 } from "@notlost/contracts";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -25,8 +24,11 @@ export const diskUrl = (diskId: string, action = "") => `/api/disks/${encodeURIC
 
 export const poolUrl = (poolId: string, action = "") => `/api/pools/${encodeURIComponent(poolId)}${action}`;
 
-/** The id of the Disk's one Pool, whose routes its datasets, snapshots, retention and files are under; null for none. */
-export const diskPoolId = (disk: Pick<DiskSummary, "pools">): string | null => disk.pools[0]?.id ?? null;
+/** The Disk's Pool when it holds exactly one, whose tabs its old addresses and row menu lead to; null for none or several. */
+export function onlyPoolOf<Pool>(disk: { readonly pools: readonly Pool[] }): Pool | null {
+  const [first, ...others] = disk.pools;
+  return first !== undefined && others.length === 0 ? first : null;
+}
 
 /** How often a query asks again while the live connection is down. */
 export const POLL_MS = 5000;

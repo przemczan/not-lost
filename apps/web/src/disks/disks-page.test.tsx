@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
-import { installEventSource, makeDisk, makePool, summaryOf } from "./test-helpers.ts";
+import { installEventSource, makeDisk, makePool, makeTwoPools, summaryOf } from "./test-helpers.ts";
 
 const base = { "GET /api/session": signedIn, "GET /api/notices/summary": noUnseen };
 
@@ -9,6 +9,12 @@ const list =
   (...disks: ReturnType<typeof makeDisk>[]) =>
   () =>
     Response.json({ disks: disks.map(summaryOf) });
+
+/** Opens the row menu of Backup A and picks `name`. */
+function chooseFromRowMenu(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Actions for Backup A" }));
+  fireEvent.click(screen.getByRole("menuitem", { name }));
+}
 
 describe("Disks", () => {
   beforeEach(installEventSource);
@@ -157,27 +163,40 @@ describe("Disks", () => {
     for (const text of ["Asleep", "Waking", "Going to sleep", "Not found"]) expect(screen.getByText(text)).toBeTruthy();
   });
 
-  it("opens a disk's tabs from the row menu", async () => {
+  it("opens a one-pool disk's files, snapshots and settings from the row menu", async () => {
     mockApi({ ...base, "GET /api/disks": list(makeDisk()) });
     const router = renderApp("/disks");
     await screen.findByRole("table");
 
     fireEvent.click(screen.getByRole("button", { name: "Actions for Backup A" }));
-    for (const name of ["Browse files", "View snapshots", "Settings"]) expect(screen.getByRole("menuitem", { name })).toBeTruthy();
-    fireEvent.click(screen.getByRole("menuitem", { name: "View snapshots" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Browse files", "View snapshots", "Settings"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Browse files" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/pools/p1/files"));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/d1/snapshots"));
+    await act(() => router.navigate("/disks"));
+    chooseFromRowMenu("View snapshots");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/pools/p1/snapshots"));
+
+    await act(() => router.navigate("/disks"));
+    chooseFromRowMenu("Settings");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/d1/settings"));
   });
 
-  it("opens Files from Browse files in the row menu", async () => {
-    mockApi({ ...base, "GET /api/disks": list(makeDisk()) });
+  it("opens each pool of a two-pool disk from the row menu, with no Browse files", async () => {
+    mockApi({ ...base, "GET /api/disks": list(makeDisk({ pools: makeTwoPools() })) });
     const router = renderApp("/disks");
     await screen.findByRole("table");
 
     fireEvent.click(screen.getByRole("button", { name: "Actions for Backup A" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Browse files" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open tank", "Open media", "Settings"]);
+    expect(screen.queryByRole("menuitem", { name: "Browse files" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open media" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/pools/p2"));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/d1/files"));
+    await act(() => router.navigate("/disks"));
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Backup A" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open tank" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/pools/p1"));
   });
 
   it("offers Add disk when there are no disks", async () => {

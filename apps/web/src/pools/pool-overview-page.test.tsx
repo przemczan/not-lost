@@ -70,7 +70,15 @@ describe("Pool › Overview", () => {
     expect(screen.getByText(/Single · Whole disk on/, { selector: "span" })).toBeTruthy();
     expect(button("Wake pool")).toBeTruthy();
     const tabs = within(screen.getByRole("navigation", { name: "Pool sections" }));
-    expect(tabs.getAllByRole("link").map((link) => link.textContent)).toEqual(["Overview", "Datasets", "Zvols"]);
+    expect(tabs.getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Overview",
+      "Datasets",
+      "Zvols",
+      "Sync jobs",
+      "Snapshots",
+      "Files",
+      "Settings",
+    ]);
     const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
     await waitFor(() =>
       expect(crumbs.getAllByRole("listitem").map((item) => item.textContent?.replace("/", "").trim())).toEqual([
@@ -338,6 +346,52 @@ describe("Pool › Overview", () => {
     expect(screen.getAllByText(title).length).toBeGreaterThan(0);
     expect(screen.getByText(`The ${code} message.`)).toBeTruthy();
     expect(button("Wake pool").disabled).toBe(wakeBlocked);
+  });
+
+  const inUseElsewhere = {
+    code: "pool-in-use-elsewhere",
+    message: "The pool was last used by nas-2.",
+    at: "2026-12-07T10:00:00.000Z",
+  } as const;
+
+  it("imports a pool in use elsewhere only after the tick", async () => {
+    const calls = serve(makePoolDetail({ problem: inUseElsewhere }), null, { "POST /api/pools/p1/import-anyway": accepted });
+    renderApp("/pools/p1");
+
+    await header();
+    expect(screen.getByText("The pool was last used by nas-2.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Import anyway" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import the pool anyway?" });
+    expect(within(dialog).getByText(/audit log/)).toBeTruthy();
+    const confirm = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Import anyway" });
+    expect(confirm.disabled).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "No other system is using this pool" }));
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(sentTo(calls, "/api/pools/p1/import-anyway")[0]?.body).toBe('{"confirmed":true}'));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows a failed Import anyway inside its dialog, and forgets it on Cancel", async () => {
+    serve(makePoolDetail({ problem: inUseElsewhere }), null, {
+      "POST /api/pools/p1/import-anyway": () =>
+        Response.json({ code: "not-applicable", message: "The pool is no longer in use elsewhere." }, { status: 409 }),
+    });
+    renderApp("/pools/p1");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Import anyway" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import the pool anyway?" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "No other system is using this pool" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Import anyway" }));
+
+    expect(await within(dialog).findByText("Couldn't import the pool")).toBeTruthy();
+    expect(within(dialog).getByText("The pool is no longer in use elsewhere.")).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Couldn't import the pool")).toBeNull();
   });
 
   it("offers Add disk on a Mirror whose other disk isn't added", async () => {
