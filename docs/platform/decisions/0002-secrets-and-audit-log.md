@@ -2,6 +2,8 @@
 
 SMB credentials are encrypted at rest in the app's database with a key in a root-only key file on the host. Destructive actions are written to an append-only audit log in the database.
 
+> Superseded in part by [0016](0016-guards-for-destructive-operations.md): the audit log also records wiping a disk, destroying a pool, a dataset or a zvol, shrinking a zvol and replacing a mirror disk, and each entry names its target by its identity (Disk, Pool, and in `detail` the fingerprint, GUID or full name) and what went.
+
 ## Context
 
 `nas-sync` keeps SMB passwords in plain text in `config.json` (mode 600) and briefly in a temporary credentials file during a mount (see [research](../research/nas-sync.md)). NotLost also stores data in a database that may be copied or backed up, and it can destroy snapshots and data.

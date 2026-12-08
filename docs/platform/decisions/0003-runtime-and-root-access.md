@@ -2,6 +2,8 @@
 
 NotLost runs as a native, hardened systemd service under its own unprivileged user. Operations that need root go through a small root helper daemon on a Unix socket that runs only an allow-listed set of typed operations.
 
+> Superseded in part by [0015](0015-file-system-port.md) and [0016](0016-guards-for-destructive-operations.md): the allow-list gains pool, dataset, zvol and disk-preparation operations, and the `zpool.*` operations and the dataset ones of `zfs.*` are renamed `pool.*` and `dataset.*`. Every destructive target is checked again by the helper (a managed USB disk or one being prepared, never an internal disk, a system pool or anything mounted), and the most destructive operations need a typed confirmation the helper issues and checks.
+
 ## Context
 
 `nas-sync` runs everything as root through `sudo` (see [research](../research/nas-sync.md)). NotLost is a web app on a LAN, so a bug in sign-in or path handling must not become root on the NAS. The host operations that need root are USB bind and unbind in sysfs, `zpool` and `zfs`, `mount.cifs` and `umount`, and `rsync` reading the SMB mount into the pool. The model is not-unreachable, which runs unprivileged and reaches root through small helpers.

@@ -2,6 +2,8 @@
 
 Host access sits behind small ports per area (USB, ZFS, SMB, rsync) in `packages/host`, with real adapters and in-memory fakes. Everything except the real adapters is tested without hardware.
 
+> Superseded in part by [0015](0015-file-system-port.md): pools, datasets, zvols, their properties, pool status and scrub go through a file-system-neutral `FileSystemPort` with ZFS as its only implementation, and wiping and partitioning a disk through a `DiskPreparationPort`. `ZfsPort` keeps only what is ZFS-only: snapshots, holds, user and ZFS-only properties.
+
 ## Context
 
 NotLost drives USB power, ZFS pools, CIFS mounts and `rsync`, which CI cannot reach. [0003](0003-runtime-and-root-access.md) has the helper run them as root.
