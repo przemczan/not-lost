@@ -35,6 +35,7 @@ import {
   type SyncService,
 } from "./modules/sync/index.ts";
 import type { Timers } from "./modules/sync/runs/index.ts";
+import { createZvolService, registerZvolRoutes, type ZvolService } from "./modules/zvols/index.ts";
 import { registerWebAndNotFound } from "./static-web.ts";
 
 export interface ServerOptions {
@@ -68,6 +69,7 @@ export interface Services {
   readonly browse: BrowseService;
   readonly confirmations: ConfirmationService;
   readonly datasets: DatasetService;
+  readonly zvols: ZvolService;
   readonly disks: DiskDevices;
   readonly notices: NoticeRegistry;
   readonly schedules: ScheduleService;
@@ -131,6 +133,7 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
       browse.close();
     });
     const datasets = createDatasetService({ database, helper, disks, audit, clock });
+    const zvols = createZvolService({ database, helper, disks, audit });
     const confirmations = createConfirmationService({ database, helper, disks });
     const scheduler = startScheduler({
       sync,
@@ -155,6 +158,7 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
       signIn,
       snapshots,
       sync,
+      zvols,
     };
     app.decorate("services", services);
     registerApiGuard(app, sessions);
@@ -175,6 +179,7 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     registerSnapshotRoutes(app, services.snapshots);
     registerBrowseRoutes(app, services.browse);
     registerDatasetRoutes(app, services.datasets);
+    registerZvolRoutes(app, services.zvols);
     registerConfirmationRoutes(app, services.confirmations);
     await registerWebAndNotFound(app, options.webRoot);
     return app;

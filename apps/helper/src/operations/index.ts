@@ -10,6 +10,7 @@ import { smbHandlers } from "./smb.ts";
 import { statusHandlers } from "./status.ts";
 import { usbHandlers } from "./usb.ts";
 import { zfsHandlers } from "./zfs.ts";
+import { zvolHandlers } from "./zvol.ts";
 
 /** Every allow-listed operation with its handler. A name missing here fails the type check. */
 export function createHandlers(context: HelperContext): HandlerMap {
@@ -19,6 +20,7 @@ export function createHandlers(context: HelperContext): HandlerMap {
     ...diskHandlers(context),
     ...zfsHandlers(context),
     ...datasetHandlers(context),
+    ...zvolHandlers(context),
     ...confirmationHandlers(context),
     ...smbHandlers(context),
     ...rsyncHandlers(context),

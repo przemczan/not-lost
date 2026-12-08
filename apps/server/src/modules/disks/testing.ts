@@ -2,6 +2,7 @@ import { datasetPropertyNameSchema, type HostPoolScan, type HostPoolStatus } fro
 import { randomUUID } from "node:crypto";
 import {
   InvalidDatasetProperty,
+  InvalidZvolSize,
   PoolInUseElsewhere,
   UsbDeviceAbsent,
   ZfsOperationFailed,
@@ -92,6 +93,14 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
     } else if (scan !== null && running) scans.set(pool.name, endedScan(scan, "canceled"));
     return {};
   };
+  /** A zvol's size; `NotFound` for none, `not-a-zvol` for a filesystem, as the helper's target checks. */
+  const zvolSize = async (zvol: string): Promise<number> => {
+    const row = (await fileSystem.listDatasets(poolOf(zvol))).find((dataset) => dataset.name === zvol);
+    if (row === undefined) throw new HelperError("NotFound", `Dataset ${zvol} does not exist.`);
+    if (row.type !== "zvol" || row.sizeBytes === null)
+      throw new HelperError("NotAllowed", `${zvol} is not a zvol.`, { reason: "not-a-zvol" });
+    return row.sizeBytes;
+  };
   const handlers: Record<string, Handler> = {
     "usb.list": async () => ({ devices: await usb.listDisks() }),
     "usb.status": async (args) => ({ status: await usb.status(text(args, "busId")) }),
@@ -141,9 +150,63 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
         ? { ok: true, message: null, goes: destroyGoes(outcome.candidates), reclaimBytes: outcome.reclaimBytes }
         : { ok: false, message: outcome.message, goes: destroyGoes(plan.candidates), reclaimBytes: 0 };
     },
+    // As the helper's own checks: an existing name is `name-taken`. Out of space is the host's failure.
+    "zvol.create": async (args) => {
+      const zvol = text(args, "zvol");
+      if ((await fileSystem.listDatasets(poolOf(zvol))).some((dataset) => dataset.name === zvol)) {
+        throw new HelperError("NotAllowed", `${zvol} already exists.`, { reason: "name-taken" });
+      }
+      await fileSystem.createZvol(zvol, Number(Reflect.get(args, "sizeBytes")), { sparse: Reflect.get(args, "sparse") === true });
+      return {};
+    },
+    // No confirmation check: `startTestHelper` runs the helper's own. A host failure is an answer, as the helper's.
+    "zvol.resize": async (args) => {
+      const zvol = text(args, "zvol");
+      const sizeBytes = Number(Reflect.get(args, "sizeBytes"));
+      const sizeBytesBefore = await zvolSize(zvol);
+      if (sizeBytes === sizeBytesBefore)
+        throw new HelperError("NotAllowed", `${zvol} is ${sizeBytes} bytes already.`, { reason: "same-size" });
+      try {
+        await fileSystem.resizeZvol(zvol, sizeBytes);
+      } catch (error) {
+        if (!(error instanceof ZfsOperationFailed)) throw error;
+        return { ok: false, message: error.message, sizeBytesBefore, sizeBytesAfter: sizeBytesBefore };
+      }
+      return { ok: true, message: null, sizeBytesBefore, sizeBytesAfter: sizeBytes };
+    },
+    "zvol.destroy": async (args) => {
+      const zvol = text(args, "zvol");
+      await zvolSize(zvol);
+      const plan = await fileSystem.destroy(zvol, { dryRun: true });
+      const outcome = await fileSystem.destroy(zvol, { dryRun: false });
+      return outcome.ok
+        ? { ok: true, message: null, goes: destroyGoes(outcome.candidates), reclaimBytes: outcome.reclaimBytes }
+        : { ok: false, message: outcome.message, goes: destroyGoes(plan.candidates), reclaimBytes: 0 };
+    },
     // A confirmation without the helper's target checks; the phrase is the full name, as the helper's.
     "confirmation.issue": async (args) => {
       const target = text(args, "target");
+      const operation = text(args, "operation");
+      if (operation === "zvol.resize") {
+        const sizeBytesNow = await zvolSize(target);
+        const sizeBytesAfter = Number(Reflect.get(args, "sizeBytes"));
+        return {
+          confirmationId: randomUUID(),
+          phrase: target,
+          preview: { operation, zvol: target, sizeBytesNow, sizeBytesAfter, bytesLost: Math.max(0, sizeBytesNow - sizeBytesAfter) },
+          expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+        };
+      }
+      if (operation === "zvol.destroy") {
+        await zvolSize(target);
+        const plan = await fileSystem.destroy(target, { dryRun: true });
+        return {
+          confirmationId: randomUUID(),
+          phrase: target,
+          preview: { operation, zvol: target, snapshots: destroyGoes(plan.candidates).snapshots, reclaimBytes: plan.reclaimBytes },
+          expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+        };
+      }
       const plan = await fileSystem.destroy(target, { dryRun: true });
       if (!plan.ok) throw new HelperError("CommandFailed", plan.message ?? `${target} can't be destroyed.`);
       return {
@@ -241,7 +304,10 @@ function propertyChanges(args: object, key: string): DatasetPropertyChanges | un
   return typeof changes === "object" && changes !== null ? changes : undefined;
 }
 
+const poolOf = (dataset: string): string => dataset.split("/")[0] ?? dataset;
+
 function asHelperError(error: unknown): unknown {
+  if (error instanceof InvalidZvolSize) return new HelperError("NotAllowed", error.message, { reason: "invalid-size" });
   if (error instanceof PoolInUseElsewhere) return new HelperError("PoolInUseElsewhere", error.message);
   if (error instanceof UsbDeviceAbsent) return new HelperError("NotFound", error.message);
   if (error instanceof InvalidDatasetProperty) {

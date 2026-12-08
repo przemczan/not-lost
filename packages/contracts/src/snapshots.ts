@@ -124,6 +124,10 @@ export const datasetSummarySchema = z.strictObject({
   /** Null for none, and for a zvol. */
   quotaBytes: z.number().int().nonnegative().nullable(),
   readOnly: z.boolean(),
+  /** A zvol's size; null for a filesystem. */
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  /** A thin zvol (devices 0010); null for a filesystem. */
+  sparse: z.boolean().nullable(),
 });
 export type DatasetSummary = z.infer<typeof datasetSummarySchema>;
 

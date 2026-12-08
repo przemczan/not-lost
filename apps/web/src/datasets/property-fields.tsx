@@ -1,6 +1,7 @@
 import { Button, Checkbox, Input, Select } from "@notlost/design-system";
 import { useId, type ReactNode } from "react";
-import { compressionLabel, SIZE_UNITS, type MountpointDraft, type SizeDraft } from "./dataset-property-labels.ts";
+import { SizeInput } from "../ui/index.ts";
+import { compressionLabel, type MountpointDraft, type SizeDraft } from "./dataset-property-labels.ts";
 
 /** What a row gives its main control: its name, and its hint or error. */
 export interface ControlWiring {
@@ -126,25 +127,13 @@ export interface SizeFieldProps {
 export function SizeField({ wiring, label, draft, emptyLabel, onChange, disabled = false }: SizeFieldProps) {
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <div className="flex items-center gap-2">
-        <Input
-          {...wiring}
-          className="w-28"
-          inputMode="decimal"
-          autoComplete="off"
-          value={draft.amount}
-          disabled={disabled || draft.empty}
-          onChange={(event) => onChange({ ...draft, amount: event.target.value })}
-        />
-        <Select
-          aria-label={`${label} unit`}
-          className="w-20"
-          options={Object.keys(SIZE_UNITS)}
-          value={draft.unit}
-          disabled={disabled || draft.empty}
-          onChange={(unit) => onChange({ ...draft, unit: unit === "TB" ? "TB" : "GB" })}
-        />
-      </div>
+      <SizeInput
+        {...wiring}
+        label={label}
+        value={draft}
+        disabled={disabled || draft.empty}
+        onChange={(size) => onChange({ ...draft, ...size })}
+      />
       <Checkbox label={emptyLabel} checked={draft.empty} disabled={disabled} onChange={(empty) => onChange({ ...draft, empty })} />
     </div>
   );

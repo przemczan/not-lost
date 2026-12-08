@@ -3,6 +3,7 @@ import {
   assertDeviceRef,
   assertPropertiesApply,
   assertPropertyValues,
+  assertZvolSize,
   propertyAppliesTo,
   propertyChangeEntries,
   type Dataset,
@@ -18,7 +19,7 @@ import {
   type PoolStatus,
   type PoolStatusMember,
 } from "../ports/fileSystem.ts";
-import { CommandTimedOut, ZfsOperationFailed } from "../errors.ts";
+import { CommandTimedOut, InvalidDatasetTarget, ZfsOperationFailed } from "../errors.ts";
 import { ZFS_COMPRESSION_ALGORITHMS, ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
 import path from "node:path";
 import {
@@ -286,6 +287,21 @@ export class ZfsFileSystem implements FileSystemPort {
 
   compressionAlgorithms(): readonly string[] {
     return ZFS_COMPRESSION_ALGORITHMS;
+  }
+
+  /** `zfs create -V <bytes> [-s] <name>`: never `-p` (a missing parent fails), `-b` (ZFS picks the block size) or `-f`. */
+  async createZvol(name: string, sizeBytes: number, { sparse }: { readonly sparse: boolean }): Promise<void> {
+    assertZvolSize(name, sizeBytes);
+    await this.execute(["zfs", "create", "-V", String(sizeBytes), ...(sparse ? ["-s"] : []), name]);
+  }
+
+  /** Reads the target's type, read-only, then `zfs set volsize=<bytes> <name>`; a filesystem is refused before the set. */
+  async resizeZvol(name: string, sizeBytes: number): Promise<void> {
+    assertZvolSize(name, sizeBytes);
+    if (parseDatasetTypeValue(await this.execute(datasetTypeArgv(name))) !== "zvol") {
+      throw new InvalidDatasetTarget(name, "is not a zvol");
+    }
+    await this.execute(["zfs", "set", `volsize=${sizeBytes}`, name]);
   }
 
   /** `zfs rename <name> <newName>`: never `-f` (a busy mount fails), `-r` or `-p` (a missing parent fails). */

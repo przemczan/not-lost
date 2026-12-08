@@ -26,7 +26,8 @@ export type ConfirmationRefusalCode = z.infer<typeof confirmationRefusalCodeSche
 
 /**
  * `POST /api/confirmations`: 200 with the issued confirmation; 409 `target-in-use`, `target-system`, `root-dataset`
- * or `busy`; 404 `not-found`; 409 `asleep` when the target's Pool isn't imported.
+ * or `busy`, and for a zvol `not-a-zvol`, `invalid-size`, `same-size` or `not-a-shrink` (a resize that isn't a
+ * shrink); 404 `not-found`; 409 `asleep` when the target's Pool isn't imported.
  */
 export const issueConfirmationRoute = {
   method: "POST",

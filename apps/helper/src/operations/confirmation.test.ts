@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { confirmationOperationSchema, helperOperations } from "@notlost/contracts";
+import { confirmationOperationSchema, helperOperations, MEBIBYTE } from "@notlost/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CONFIRMATION_LIFETIME_MS } from "../confirmations.ts";
 import { createDatasetHost, refusalOf, START_MS, TANK_GUID, type DatasetHost } from "../testing/datasetHost.ts";
@@ -21,6 +21,11 @@ afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
 const issue = (target: string) =>
   confirmationHandlers(setup.host.context)["confirmation.issue"]({ operation: "dataset.destroy", target }, call);
+
+const issueZvol = (target: string) =>
+  confirmationHandlers(setup.host.context)["confirmation.issue"]({ operation: "zvol.destroy", target }, call);
+const issueResize = (target: string, sizeBytes: number) =>
+  confirmationHandlers(setup.host.context)["confirmation.issue"]({ operation: "zvol.resize", target, sizeBytes }, call);
 
 describe("confirmation.issue", () => {
   it("has an entry for every operation the contract names", () => {
@@ -79,5 +84,55 @@ describe("confirmation.issue", () => {
     setup.host.fakes.zfsHost.addClone("tank/data@origin", "tank/clone");
     await expect(issue("tank/data")).rejects.toMatchObject({ code: "CommandFailed", message: expect.stringContaining("dependent clones") });
     expect(setup.host.logger.lines.at(-1)?.fields).toMatchObject({ outcome: "failed", code: "CommandFailed" });
+  });
+
+  describe("zvol.destroy", () => {
+    it("issues with the full name as the phrase and the zvol's snapshots as the preview", async () => {
+      setup.host.fakes.zfsHost.addSnapshot({ dataset: "tank/data/vm", name: "s1" });
+      const issued = await issueZvol("tank/data/vm");
+      expect(helperOperations["confirmation.issue"].result.safeParse(issued).success).toBe(true);
+      expect(issued.phrase).toBe("tank/data/vm");
+      expect(issued.preview).toEqual({
+        operation: "zvol.destroy",
+        zvol: "tank/data/vm",
+        snapshots: ["tank/data/vm@s1"],
+        reclaimBytes: expect.any(Number),
+      });
+    });
+
+    it("refuses a filesystem", async () => {
+      expect(await refusalOf(issueZvol("tank/data"))).toBe("NotAllowed/not-a-zvol");
+    });
+  });
+
+  describe("zvol.resize", () => {
+    beforeEach(() => {
+      setup.host.fakes.zfsHost.addDataset("tank", { name: "disk", type: "zvol", sizeBytes: 8 * MEBIBYTE });
+    });
+
+    it("issues a shrink with the full name as the phrase and the bytes lost as the preview", async () => {
+      const issued = await issueResize("tank/disk", 3 * MEBIBYTE);
+      expect(helperOperations["confirmation.issue"].result.safeParse(issued).success).toBe(true);
+      expect(issued.phrase).toBe("tank/disk");
+      expect(issued.preview).toEqual({
+        operation: "zvol.resize",
+        zvol: "tank/disk",
+        sizeBytesNow: 8 * MEBIBYTE,
+        sizeBytesAfter: 3 * MEBIBYTE,
+        bytesLost: 5 * MEBIBYTE,
+      });
+      expect(setup.host.logger.lines.at(-1)?.fields).toMatchObject({
+        operation: "confirmation.issue:zvol.resize",
+        identity: `${TANK_GUID}/tank/disk`,
+        confirmationId: issued.confirmationId,
+      });
+    });
+
+    it("refuses a grow, the same size, a size that isn't a whole MiB and a filesystem", async () => {
+      expect(await refusalOf(issueResize("tank/disk", 16 * MEBIBYTE))).toBe("NotAllowed/not-a-shrink");
+      expect(await refusalOf(issueResize("tank/disk", 8 * MEBIBYTE))).toBe("NotAllowed/same-size");
+      expect(await refusalOf(issueResize("tank/disk", MEBIBYTE - 1))).toBe("NotAllowed/invalid-size");
+      expect(await refusalOf(issueResize("tank/data", MEBIBYTE))).toBe("NotAllowed/not-a-zvol");
+    });
   });
 });

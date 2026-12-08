@@ -25,6 +25,8 @@ export function makeDataset(name: string, overrides: Partial<DatasetSummary> = {
     compression: "lz4",
     quotaBytes: null,
     readOnly: false,
+    sizeBytes: null,
+    sparse: null,
     ...overrides,
   };
 }
@@ -88,7 +90,14 @@ export const datasets: DatasetSummary[] = [
       { id: "j3", name: "Mail" },
     ],
   }),
-  makeDataset("tank/pve/vm-101-disk-0", { type: "zvol", mountpoint: null, browsable: false, compression: "off" }),
+  makeDataset("tank/pve/vm-101-disk-0", {
+    type: "zvol",
+    mountpoint: null,
+    browsable: false,
+    compression: "off",
+    sizeBytes: 34_359_738_368,
+    sparse: false,
+  }),
 ];
 
 export function serve(pool: PoolDetail = imported, list: DatasetSummary[] = datasets, extra: Answers = {}) {

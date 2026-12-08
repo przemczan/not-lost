@@ -1,28 +1,44 @@
-import type { ConfirmationOperation, ConfirmationPreview, DestroyGoes } from "@notlost/contracts";
+import {
+  isZvolSize,
+  type ConfirmationOperation,
+  type ConfirmationPreview,
+  type ConfirmationRequestArguments,
+  type DestroyGoes,
+} from "@notlost/contracts";
 import type { DestroyCandidate } from "@notlost/host";
 import type { ConfirmationIdentity } from "../confirmations.ts";
 import type { HelperContext } from "../context.ts";
-import { HelperFailure, isRefusal, toHelperFailure } from "../failure.ts";
-import type { KnownDataset } from "../targets.ts";
+import { HelperFailure, isRefusal, notAllowed, toHelperFailure } from "../failure.ts";
+import { poolLockKey } from "../locks.ts";
+import { poolOfDataset, type KnownDataset } from "../targets.ts";
 import type { Handlers, HelperLogger } from "../types.ts";
+
+/** The request `confirmation.issue` takes for each operation, keyed by operation. */
+export type ConfirmationRequestFor = {
+  readonly [Operation in ConfirmationOperation]: Extract<ConfirmationRequestArguments, { operation: Operation }>;
+};
 
 /**
  * One confirmed operation's steps (platform 0016): its target checks, its dry run, and from their answers the phrase
  * the user types, the preview the screen shows and the identity a later use is compared with. The operation's own
- * handler runs `check`, `dryRun` and `identity` again under its lock, so issue and use can't drift.
+ * handler runs `check`, `dryRun` and `identity` again under its lock, so issue and use can't drift. `Request` is the
+ * part of the operation's request the checks read, such as its target.
  */
-export interface ConfirmedSteps<Checked, Plan> {
-  readonly check: (context: HelperContext, target: string) => Promise<Checked>;
-  /** Changes nothing; throws `CommandFailed` with the host's message when the host refuses the plan. */
+export interface ConfirmedSteps<Request, Checked, Plan> {
+  readonly check: (context: HelperContext, request: Request) => Promise<Checked>;
+  /**
+   * Changes nothing; throws `CommandFailed` with the host's message when the host refuses the plan. An operation
+   * whose checks tell all there is to confirm answers its plan without running anything.
+   */
   readonly dryRun: (context: HelperContext, checked: Checked) => Promise<Plan>;
   readonly phrase: (checked: Checked, plan: Plan) => string;
   readonly preview: (checked: Checked, plan: Plan) => ConfirmationPreview;
   readonly identity: (checked: Checked, plan: Plan) => ConfirmationIdentity;
 }
 
-/** What `confirmation.issue` needs of an entry, its steps run in order. */
-export interface ConfirmedOperation {
-  prepare(context: HelperContext, target: string): Promise<PreparedConfirmation>;
+/** What `confirmation.issue` needs of an entry, its steps run in order on the whole request. */
+export interface ConfirmedOperation<Request> {
+  prepare(context: HelperContext, request: Request): Promise<PreparedConfirmation>;
 }
 
 export interface PreparedConfirmation {
@@ -31,20 +47,25 @@ export interface PreparedConfirmation {
   readonly identity: ConfirmationIdentity;
 }
 
-function confirmed<Checked, Plan>(steps: ConfirmedSteps<Checked, Plan>): ConfirmedOperation {
+function confirmed<Request, Checked, Plan>(steps: ConfirmedSteps<Request, Checked, Plan>): ConfirmedOperation<Request> {
   return {
-    async prepare(context, target) {
-      const checked = await steps.check(context, target);
+    async prepare(context, request) {
+      const checked = await steps.check(context, request);
       const plan = await steps.dryRun(context, checked);
       return { phrase: steps.phrase(checked, plan), preview: steps.preview(checked, plan), identity: steps.identity(checked, plan) };
     },
   };
 }
 
-/** A dataset destroy's dry run: everything that goes, by kind, and the bytes freed. */
+/** A dataset or zvol destroy's dry run: everything that goes, by kind, and the bytes freed. */
 export interface DatasetDestroyPlan {
   readonly goes: DestroyGoes;
   readonly reclaimBytes: number;
+}
+
+/** What a destroy's checks read of its request. */
+export interface DestroyRequest {
+  readonly target: string;
 }
 
 /** Groups a destroy's candidates by kind, each list sorted, as the preview and the answer show them. */
@@ -62,23 +83,177 @@ export function datasetIdentityTarget({ pool, dataset }: KnownDataset): string {
   return `${pool.guid}/${dataset.name}`;
 }
 
-/** `dataset.destroy`: the dataset-target checks, `zfs destroy -nvp -r`, and the full name as the phrase. */
-export const datasetDestroySteps: ConfirmedSteps<KnownDataset, DatasetDestroyPlan> = {
-  check: (context, target) => context.datasetTargets.filesystemTarget(target),
-  dryRun: async (context, { dataset }) => {
-    const outcome = await context.ports.fileSystem.destroy(dataset.name, { dryRun: true });
-    if (!outcome.ok) throw new HelperFailure("CommandFailed", outcome.message ?? `${dataset.name} can't be destroyed.`);
-    return { goes: groupGoes(outcome.candidates), reclaimBytes: outcome.reclaimBytes };
-  },
+/** `zfs destroy -nvp -r` of the checked target: what would go. */
+async function destroyDryRun(context: HelperContext, { dataset }: KnownDataset): Promise<DatasetDestroyPlan> {
+  const outcome = await context.ports.fileSystem.destroy(dataset.name, { dryRun: true });
+  if (!outcome.ok) throw new HelperFailure("CommandFailed", outcome.message ?? `${dataset.name} can't be destroyed.`);
+  return { goes: groupGoes(outcome.candidates), reclaimBytes: outcome.reclaimBytes };
+}
+
+function destroyIdentity(checked: KnownDataset, { goes }: DatasetDestroyPlan): ConfirmationIdentity {
+  return { target: datasetIdentityTarget(checked), goes: [...goes.datasets, ...goes.zvols, ...goes.snapshots] };
+}
+
+type DestroySteps = ConfirmedSteps<DestroyRequest, KnownDataset, DatasetDestroyPlan>;
+
+/** `dataset.destroy`: the filesystem-target checks, `zfs destroy -nvp -r`, and the full name as the phrase. */
+export const datasetDestroySteps: DestroySteps = {
+  check: (context, { target }) => context.datasetTargets.filesystemTarget(target),
+  dryRun: destroyDryRun,
   phrase: ({ dataset }) => dataset.name,
   preview: ({ dataset }, { goes, reclaimBytes }) => ({ operation: "dataset.destroy", dataset: dataset.name, goes, reclaimBytes }),
-  identity: (checked, { goes }) => ({ target: datasetIdentityTarget(checked), goes: [...goes.datasets, ...goes.zvols, ...goes.snapshots] }),
+  identity: destroyIdentity,
+};
+
+/** `zvol.destroy`: the zvol-target checks, `zfs destroy -nvp -r`, and the full name as the phrase. */
+export const zvolDestroySteps: DestroySteps = {
+  check: (context, { target }) => context.datasetTargets.zvolTarget(target),
+  dryRun: destroyDryRun,
+  phrase: ({ dataset }) => dataset.name,
+  preview: ({ dataset }, { goes, reclaimBytes }) => ({
+    operation: "zvol.destroy",
+    zvol: dataset.name,
+    snapshots: goes.snapshots,
+    reclaimBytes,
+  }),
+  identity: destroyIdentity,
+};
+
+/** A zvol resize the checks found: the zvol, its size now and the size asked for, which differ. */
+export interface CheckedResize extends KnownDataset {
+  readonly sizeBytesNow: number;
+  readonly sizeBytesAfter: number;
+}
+
+/** What a resize's checks read of its request. */
+export interface ResizeRequest {
+  readonly target: string;
+  readonly sizeBytes: number;
+}
+
+/** Refuses a size that isn't a whole MiB of at least 1 MiB (`invalid-size`). */
+export function requireZvolSize(sizeBytes: number): void {
+  if (!isZvolSize(sizeBytes))
+    throw notAllowed(`${sizeBytes} bytes isn't a zvol size: a whole number of MiB, at least 1 MiB.`, "invalid-size");
+}
+
+/**
+ * A resize's checks, whether it grows or shrinks: a zvol size, the zvol-target checks, and a size other than the
+ * one it has (`same-size`).
+ */
+export async function checkResize(context: HelperContext, { target, sizeBytes }: ResizeRequest): Promise<CheckedResize> {
+  requireZvolSize(sizeBytes);
+  const known = await context.datasetTargets.zvolTarget(target);
+  const sizeBytesNow = known.dataset.sizeBytes ?? 0;
+  if (sizeBytes === sizeBytesNow) throw notAllowed(`${target} is ${sizeBytes} bytes already.`, "same-size");
+  return { ...known, sizeBytesNow, sizeBytesAfter: sizeBytes };
+}
+
+/** The resize as what goes: the size now and after, so a zvol resized since makes a confirmation stale. */
+export function resizeIdentity(checked: CheckedResize): ConfirmationIdentity {
+  return { target: datasetIdentityTarget(checked), goes: [`${checked.dataset.name}@${checked.sizeBytesNow}→${checked.sizeBytesAfter}`] };
+}
+
+/** `zvol.resize`, a shrink only: the resize checks, no dry run (the checks tell what is lost), and the full name. */
+export const zvolResizeSteps: ConfirmedSteps<ResizeRequest, CheckedResize, null> = {
+  check: async (context, request) => {
+    const checked = await checkResize(context, request);
+    if (checked.sizeBytesAfter > checked.sizeBytesNow) {
+      throw notAllowed(`${request.target} would grow: only a shrink is confirmed.`, "not-a-shrink");
+    }
+    return checked;
+  },
+  dryRun: async () => null,
+  phrase: ({ dataset }) => dataset.name,
+  preview: ({ dataset, sizeBytesNow, sizeBytesAfter }) => ({
+    operation: "zvol.resize",
+    zvol: dataset.name,
+    sizeBytesNow,
+    sizeBytesAfter,
+    bytesLost: sizeBytesNow - sizeBytesAfter,
+  }),
+  identity: resizeIdentity,
 };
 
 /** Every operation `confirmation.issue` issues for. Another one adds its entry here and its preview to the contract. */
-export const confirmedOperations: { readonly [Operation in ConfirmationOperation]: ConfirmedOperation } = {
-  "dataset.destroy": confirmed(datasetDestroySteps),
-};
+export const confirmedOperations: { readonly [Operation in ConfirmationOperation]: ConfirmedOperation<ConfirmationRequestFor[Operation]> } =
+  {
+    "dataset.destroy": confirmed(datasetDestroySteps),
+    "zvol.destroy": confirmed(zvolDestroySteps),
+    "zvol.resize": confirmed(zvolResizeSteps),
+  };
+
+function prepareConfirmation<Operation extends ConfirmationOperation>(
+  context: HelperContext,
+  operation: Operation,
+  request: ConfirmationRequestFor[Operation],
+): Promise<PreparedConfirmation> {
+  return confirmedOperations[operation].prepare(context, request);
+}
+
+/** A typed confirmation as a request carries it. */
+export interface ConfirmationArgument {
+  readonly id: string;
+  readonly typed: string;
+}
+
+/** What a confirmed destroy answers, whether the command worked or not. */
+export interface DestroyAnswer {
+  readonly ok: boolean;
+  readonly message: string | null;
+  readonly goes: DestroyGoes;
+  readonly reclaimBytes: number;
+}
+
+/**
+ * A confirmed destroy (`dataset.destroy`, `zvol.destroy`): the checks, the dry run and the confirmation all run under
+ * the pool's lock, before `zfs destroy -r`. Once the command ran its failure is an answer (`ok: false`), so the server
+ * audits it; a refusal before it is an error. Journalled either way, with the confirmation id, never the typed text.
+ */
+export async function runConfirmedDestroy(
+  context: HelperContext,
+  operation: "dataset.destroy" | "zvol.destroy",
+  steps: DestroySteps,
+  target: string,
+  confirmation: ConfirmationArgument | undefined,
+): Promise<DestroyAnswer> {
+  const { guard, locks, confirmations, logger, ports } = context;
+  let line: ConfirmedJournalLine = { operation, target, identity: undefined, confirmationId: confirmation?.id };
+  try {
+    const pool = await guard.knownImportedPool(poolOfDataset(target));
+    const result = await locks.run(poolLockKey(pool.guid), async (): Promise<DestroyAnswer> => {
+      const checked = await steps.check(context, { target });
+      line = { ...line, identity: datasetIdentityTarget(checked) };
+      const plan = await steps.dryRun(context, checked).catch((error: unknown) => {
+        // The plan worked when the confirmation was issued, so the target has changed since. The confirmation is
+        // used up all the same, and a missing or wrong one is still told as such.
+        confirmations.consume(confirmation?.id, {
+          operation,
+          target,
+          typed: confirmation?.typed ?? "",
+          identityNow: { target: datasetIdentityTarget(checked), goes: [] },
+        });
+        throw error;
+      });
+      confirmations.consume(confirmation?.id, {
+        operation,
+        target,
+        typed: confirmation?.typed ?? "",
+        identityNow: steps.identity(checked, plan),
+      });
+      const outcome = await ports.fileSystem.destroy(target, { dryRun: false });
+      // On a failure the host lists nothing, so the answer names what the command was to take.
+      return outcome.ok
+        ? { ok: true, message: null, goes: groupGoes(outcome.candidates), reclaimBytes: outcome.reclaimBytes }
+        : { ok: false, message: outcome.message, goes: plan.goes, reclaimBytes: 0 };
+    });
+    journalConfirmed(logger, line, result.ok ? "ok" : "failed");
+    return result;
+  } catch (error) {
+    journalConfirmedError(logger, line, error);
+    throw error;
+  }
+}
 
 export interface ConfirmedJournalLine {
   readonly operation: string;
@@ -112,10 +287,11 @@ export function confirmationHandlers(context: HelperContext): Handlers<"confirma
   const { confirmations, logger } = context;
   return {
     // Read-only, so no lock: the operation's own request checks everything again under its lock.
-    "confirmation.issue": async ({ operation, target }) => {
+    "confirmation.issue": async (request) => {
+      const { operation, target } = request;
       const line = { operation: `confirmation.issue:${operation}`, target, identity: undefined, confirmationId: undefined };
       try {
-        const prepared = await confirmedOperations[operation].prepare(context, target);
+        const prepared = await prepareConfirmation(context, request.operation, request);
         const issued = confirmations.issue({ operation, target, ...prepared });
         journalConfirmed(logger, { ...line, identity: prepared.identity.target, confirmationId: issued.confirmationId }, "ok");
         return { confirmationId: issued.confirmationId, phrase: issued.phrase, preview: prepared.preview, expiresAt: issued.expiresAt };

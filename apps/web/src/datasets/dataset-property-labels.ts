@@ -1,6 +1,7 @@
 import { datasetErrorCodeSchema, datasetPropertyNameSchema, type DatasetErrorCode, type DatasetPropertyName } from "@notlost/contracts";
 import { errorCode } from "../disks/index.ts";
 import { ApiError } from "../fetch-json.ts";
+import { bytesTyped, sizeAmountOf, type SizeAmount } from "../ui/index.ts";
 
 // How the Properties drawer and New dataset name, show and read a Dataset's properties (devices 0009).
 
@@ -43,22 +44,15 @@ export function compressionLabel(value: string): string {
   return value === "off" ? "Off" : value;
 }
 
-/** The units a size is typed in, in bytes, as `formatSize` counts them. */
-export const SIZE_UNITS = { GB: 1e9, TB: 1e12 } as const;
-type SizeUnit = keyof typeof SIZE_UNITS;
-
 /** A size as typed: the amount, its unit, and whether the box for no size (None, or Inherit) is ticked. */
-export interface SizeDraft {
-  readonly amount: string;
-  readonly unit: SizeUnit;
+export interface SizeDraft extends SizeAmount {
   readonly empty: boolean;
 }
 
 /** A size in bytes as the size field shows it: in TB from 1 TB, else in GB; null ticks the box. */
 export function sizeDraftOf(bytes: number | null): SizeDraft {
   if (bytes === null) return { amount: "", unit: "GB", empty: true };
-  const unit: SizeUnit = bytes >= SIZE_UNITS.TB ? "TB" : "GB";
-  return { amount: String(Number((bytes / SIZE_UNITS[unit]).toFixed(3))), unit, empty: false };
+  return { ...sizeAmountOf(bytes), empty: false };
 }
 
 /** What a typed value reads as: the value, or why it can't be saved. */
@@ -67,11 +61,9 @@ export type Parsed<Value> = { readonly ok: true; readonly value: Value } | { rea
 /** The bytes a size field holds: null with its box ticked. */
 export function bytesOf(draft: SizeDraft, emptyLabel: string): Parsed<number | null> {
   if (draft.empty) return { ok: true, value: null };
-  const amount = Number(draft.amount.trim());
-  if (draft.amount.trim() === "" || !Number.isFinite(amount) || amount <= 0) {
-    return { ok: false, problem: `Enter a size above 0, or tick ${emptyLabel}.` };
-  }
-  return { ok: true, value: Math.max(1, Math.round(amount * SIZE_UNITS[draft.unit])) };
+  const bytes = bytesTyped(draft);
+  if (bytes === null) return { ok: false, problem: `Enter a size above 0, or tick ${emptyLabel}.` };
+  return { ok: true, value: Math.max(1, Math.round(bytes)) };
 }
 
 /** A mountpoint as typed: the path, and whether the box for none (Not mounted, or Inherit) is ticked. */

@@ -14,7 +14,8 @@ import type { Snapshot, SnapshotHold, ZfsVersion } from "../../ports/zfs.ts";
 import { parseCount, required, tabRows } from "./text.ts";
 
 export const DATASET_TYPES = "filesystem,volume";
-export const DATASET_COLUMNS = "name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly";
+export const DATASET_COLUMNS =
+  "name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly,volsize,refreservation";
 /** The columns of the listing that types a destroy's candidates (`destroyCandidateTypesArgv`). */
 export const DESTROY_TYPE_COLUMNS = "name,type";
 export const SNAPSHOT_COLUMNS = "name,creation,used,referenced,userrefs,notlost:label";
@@ -50,13 +51,14 @@ function parseOnOff(text: string): boolean {
 
 /**
  * Parses `zfs list -Hp -r -t filesystem,volume -o
- * name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly`.
+ * name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly,volsize,refreservation`.
  */
 export function parseDatasets(output: string): Dataset[] {
-  return tabRows(output, 11).map(
-    ([name, type, mounted, mountpoint, canMount, encryption, used, available, compression, quota, readonly]) => {
+  return tabRows(output, 13).map(
+    ([name, type, mounted, mountpoint, canMount, encryption, used, available, compression, quota, readonly, volsize, refreservation]) => {
       const datasetType = parseDatasetType(required(type));
       const zvol = datasetType === "zvol";
+      const sizeBytes = zvol ? parseCount(required(volsize)) : null;
       return {
         name: required(name),
         type: datasetType,
@@ -70,6 +72,9 @@ export function parseDatasets(output: string): Dataset[] {
         compression: required(compression),
         quotaBytes: zvol ? null : parseSize(required(quota)),
         readOnly: parseOnOff(required(readonly)),
+        // A filesystem's `volsize` and `refreservation` columns are `-`; a thin zvol reserves less than its size.
+        sizeBytes,
+        sparse: sizeBytes === null ? null : parseCount(required(refreservation)) < sizeBytes,
       };
     },
   );

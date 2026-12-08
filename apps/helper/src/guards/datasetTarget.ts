@@ -39,10 +39,17 @@ export class DatasetTargetGuard {
     return known;
   }
 
-  /** As `datasetTarget`, for the `dataset.*` operations: a zvol is refused (`InvalidArguments`), as `zvol.*` take it. */
+  /** As `datasetTarget`, for `dataset.destroy`: a zvol is refused (`InvalidArguments`), as `zvol.destroy` takes it. */
   async filesystemTarget(name: string): Promise<KnownDataset> {
     const known = await this.datasetTarget(name);
     if (known.dataset.type !== "filesystem") throw invalidArguments(`${name} is a zvol, not a dataset.`);
+    return known;
+  }
+
+  /** As `datasetTarget`, for the `zvol.*` operations: a filesystem is refused (`not-a-zvol`). */
+  async zvolTarget(name: string): Promise<KnownDataset> {
+    const known = await this.datasetTarget(name);
+    if (known.dataset.type !== "zvol") throw notAllowed(`${name} is a filesystem, not a zvol.`, "not-a-zvol");
     return known;
   }
 

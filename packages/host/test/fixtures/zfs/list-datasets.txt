@@ -1,9 +1,11 @@
-# source: `zfs list -Hp -r -t filesystem,volume -o name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly tank`
+# source: `zfs list -Hp -r -t filesystem,volume -o name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly,volsize,refreservation tank`
 # Hand-written from the documented format; the Acceptance Task re-records it on the NAS. A volume has `-` for mounted,
-# mountpoint, canmount and quota; `-p` prints no quota as 0.
-tank	filesystem	yes	/tank	on	off	13958914048	10737418240	lz4	0	off
-tank/archive	filesystem	no	/tank/archive	noauto	off	98304	10737418240	zstd	1073741824	on
-tank/vault	filesystem	yes	/tank/vault	on	aes-256-gcm	5368709120	10737418240	lz4	0	off
-tank/legacy	filesystem	no	legacy	on	off	24576	10737418240	gzip-9	none	off
-tank/container	filesystem	no	none	off	off	49152	1073741824	off	0	off
-tank/vm	volume	-	-	-	off	8589934592	19327352832	lz4	-	on
+# mountpoint, canmount and quota; `-p` prints no quota as 0. A filesystem has `-` for volsize and refreservation; a thick
+# volume reserves its whole volsize, a thin one (`-s`) reserves 0.
+tank	filesystem	yes	/tank	on	off	13958914048	10737418240	lz4	0	off	-	-
+tank/archive	filesystem	no	/tank/archive	noauto	off	98304	10737418240	zstd	1073741824	on	-	-
+tank/vault	filesystem	yes	/tank/vault	on	aes-256-gcm	5368709120	10737418240	lz4	0	off	-	-
+tank/legacy	filesystem	no	legacy	on	off	24576	10737418240	gzip-9	none	off	-	-
+tank/container	filesystem	no	none	off	off	49152	1073741824	off	0	off	-	-
+tank/vm	volume	-	-	-	off	8589934592	19327352832	lz4	-	on	8589934592	8589934592
+tank/thin	volume	-	-	-	off	12288	19327352832	zstd	-	off	21474836480	0

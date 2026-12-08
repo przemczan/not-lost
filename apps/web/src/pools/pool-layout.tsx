@@ -16,6 +16,7 @@ import { usePoolActions, type PoolActions } from "./use-pool-actions.ts";
 export const POOL_TABS: readonly { value: string; label: string; path: string }[] = [
   { value: "overview", label: "Overview", path: "" },
   { value: "datasets", label: "Datasets", path: "/datasets" },
+  { value: "zvols", label: "Zvols", path: "/zvols" },
 ];
 
 function currentTab(pathname: string, base: string): string {

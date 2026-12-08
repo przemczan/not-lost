@@ -10,6 +10,8 @@ export const auditActionSchema = z.enum([
   "sync-job-delete",
   "mirror-delete",
   "dataset-destroy",
+  "zvol-destroy",
+  "zvol-shrink",
 ]);
 
 export type AuditAction = z.infer<typeof auditActionSchema>;

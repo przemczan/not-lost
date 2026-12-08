@@ -15,6 +15,8 @@ export interface RenameDatasetDialogProps {
   readonly dataset: DatasetSummary;
   /** Someone is browsing the Pool: ending the session is asked before the rename is sent. */
   readonly browsing: boolean;
+  /** A Zvol is renamed with its own wording, and a warning that its device path changes. */
+  readonly kind?: "dataset" | "zvol";
   /** Called with the new full name once renamed. */
   readonly onRenamed: (name: string) => void;
   readonly onClose: () => void;
@@ -40,9 +42,18 @@ function newPathProblem(path: string, pool: string, dataset: DatasetSummary, dat
 /**
  * Rename: the new full name below the Pool, so a Dataset can move inside its Pool. Its Datasets, Zvols and snapshots
  * move with it, and its retention policies follow; sync jobs keep their folder, as the warning says. No typed
- * confirmation: a rename destroys nothing.
+ * confirmation: a rename destroys nothing. A Zvol (`kind`) takes its snapshots along, and its `/dev/zvol/...` path
+ * changes, which the dialog warns of.
  */
-export function RenameDatasetDialog({ poolId, datasets, dataset, browsing, onRenamed, onClose }: RenameDatasetDialogProps) {
+export function RenameDatasetDialog({
+  poolId,
+  datasets,
+  dataset,
+  browsing,
+  kind = "dataset",
+  onRenamed,
+  onClose,
+}: RenameDatasetDialogProps) {
   const pool = dataset.name.slice(0, dataset.name.indexOf("/"));
   const [path, setPath] = useState(dataset.path);
   const [touched, setTouched] = useState(false);
@@ -89,10 +100,10 @@ export function RenameDatasetDialog({ poolId, datasets, dataset, browsing, onRen
       <Dialog
         title={
           <>
-            Rename dataset <span className="font-mono">{dataset.name}</span>
+            Rename {kind} <span className="font-mono">{dataset.name}</span>
           </>
         }
-        description="Its datasets, zvols and snapshots move with it."
+        description={kind === "zvol" ? "Its snapshots move with it." : "Its datasets, zvols and snapshots move with it."}
         onClose={onClose}
         actions={
           <>
@@ -114,7 +125,15 @@ export function RenameDatasetDialog({ poolId, datasets, dataset, browsing, onRen
             submit();
           }}
         >
-          <JobsWarning dataset={dataset} />
+          {kind === "zvol" ? (
+            <Alert tone="warning" title="Its device path changes">
+              <span className="font-mono break-all">/dev/zvol/{dataset.name}</span> becomes{" "}
+              <span className="font-mono break-all">/dev/zvol/{problem === null ? newName : "…"}</span>. Point whatever uses it, such as a
+              VM or an iSCSI target, at the new path.
+            </Alert>
+          ) : (
+            <JobsWarning dataset={dataset} />
+          )}
           <Input
             label="New name"
             required
@@ -132,7 +151,7 @@ export function RenameDatasetDialog({ poolId, datasets, dataset, browsing, onRen
             {...(nameError === undefined ? {} : { error: nameError })}
           />
           {rename.isError && !nameTaken && (
-            <Alert tone="danger" title="Couldn't rename the dataset">
+            <Alert tone="danger" title={`Couldn't rename the ${kind}`}>
               {datasetErrorText(rename.error)}
             </Alert>
           )}
@@ -141,7 +160,7 @@ export function RenameDatasetDialog({ poolId, datasets, dataset, browsing, onRen
       <AskDialog
         action={ask.actionFor(() => send(true), rename.isPending)}
         verb="rename"
-        outcome="renames the dataset"
+        outcome={`renames the ${kind}`}
         whose="this pool's"
       />
     </>

@@ -10,4 +10,5 @@ export * from "./session.ts";
 export * from "./snapshots.ts";
 export * from "./smart.ts";
 export * from "./sync.ts";
+export * from "./zvols.ts";
 export * from "./helper/index.ts";

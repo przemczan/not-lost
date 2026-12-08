@@ -9,6 +9,10 @@ export type ConfirmationErrorCode =
   | "target-in-use"
   | "target-system"
   | "root-dataset"
+  | "not-a-zvol"
+  | "invalid-size"
+  | "same-size"
+  | "not-a-shrink"
   | "busy"
   | "not-found"
   | "asleep"
@@ -39,8 +43,14 @@ export interface ConfirmationServiceOptions {
 
 /** The pool's name each operation's target is in, keyed by operation, as the helper's preview table is. */
 const poolOfTarget: { readonly [Operation in ConfirmationOperation]: (target: string) => string } = {
-  "dataset.destroy": (target) => target.split("/")[0] ?? target,
+  "dataset.destroy": (target) => poolOfDataset(target),
+  "zvol.destroy": (target) => poolOfDataset(target),
+  "zvol.resize": (target) => poolOfDataset(target),
 };
+
+function poolOfDataset(target: string): string {
+  return target.split("/")[0] ?? target;
+}
 
 export function createConfirmationService(options: ConfirmationServiceOptions): ConfirmationService {
   const db = options.database.db;
@@ -72,7 +82,16 @@ function requireImported(db: Db, disks: ConfirmationServiceOptions["disks"], nam
   throw new ConfirmationError("asleep", `Pool ${name} is not imported.`);
 }
 
-const targetReasons = ["target-in-use", "target-system", "root-dataset"] as const;
+/** The target's refusals, a zvol's included (devices 0010): a filesystem, a size that isn't one, or the size it has. */
+const targetReasons = [
+  "target-in-use",
+  "target-system",
+  "root-dataset",
+  "not-a-zvol",
+  "invalid-size",
+  "same-size",
+  "not-a-shrink",
+] as const;
 
 const isTargetReason = (reason: string | undefined): reason is (typeof targetReasons)[number] =>
   targetReasons.some((candidate) => candidate === reason);

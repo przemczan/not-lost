@@ -27,6 +27,10 @@ export interface FakeDatasetSeed {
   readonly encrypted?: boolean;
   /** The bytes its own data takes, without its children and snapshots; default 0. */
   readonly usedBytes?: number;
+  /** A zvol's `volsize`, a whole number of MiB; default 1 MiB. Ignored for a filesystem. */
+  readonly sizeBytes?: number;
+  /** A zvol is thin (`-s`); default thick. Ignored for a filesystem. */
+  readonly sparse?: boolean;
 }
 
 export interface FakePoolSeed {
@@ -80,6 +84,10 @@ export interface FakeDataset {
   readonly encrypted: boolean;
   /** Its own data, without its children and snapshots. */
   readonly usedBytes: number;
+  /** A zvol's `volsize`; null for a filesystem. */
+  sizeBytes: number | null;
+  /** A zvol is thin; null for a filesystem. */
+  readonly sparse: boolean | null;
 }
 
 /** Every imported fake pool's size and space, as `listImportedPools` answers them; `available` is the free space. */

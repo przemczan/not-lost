@@ -109,6 +109,8 @@ class Snapshots implements SnapshotService {
           jobsCopyingInto: copyingInto(dataset.name),
           compression: dataset.compression,
           quotaBytes: dataset.quotaBytes,
+          sizeBytes: dataset.sizeBytes,
+          sparse: dataset.sparse,
           readOnly: dataset.readOnly,
         };
       });

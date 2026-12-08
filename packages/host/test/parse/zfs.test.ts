@@ -77,6 +77,20 @@ describe("parseDatasets", () => {
         encrypted: false,
         ...space(8589934592, 19327352832),
         ...properties("lz4", null, true),
+        sizeBytes: 8589934592,
+        sparse: false,
+      },
+      {
+        name: "tank/thin",
+        type: "zvol",
+        mounted: false,
+        mountpoint: null,
+        canMount: null,
+        encrypted: false,
+        ...space(12288, 19327352832),
+        ...properties("zstd"),
+        sizeBytes: 21474836480,
+        sparse: true,
       },
     ]);
   });
@@ -84,9 +98,9 @@ describe("parseDatasets", () => {
   it("refuses an unknown type, a filesystem without canmount, a row without every column, and readonly not on or off", () => {
     expect(() => parseDatasets(datasetRow("tank/s\tsnapshot\t-\t-\t-\toff\t0\t0"))).toThrow(/Unknown dataset type/);
     expect(() => parseDatasets(datasetRow("tank\tfilesystem\tyes\t/tank\t-\toff\t0\t0"))).toThrow(/Unknown canmount/);
-    expect(() => parseDatasets("tank\tfilesystem\tyes\t/tank\ton\toff\t0\t0\n")).toThrow(/Expected 11/);
+    expect(() => parseDatasets("tank\tfilesystem\tyes\t/tank\ton\toff\t0\t0\n")).toThrow(/Expected 13/);
     expect(() => parseDatasets(datasetRow("tank\tfilesystem\tyes\t/tank\ton\toff\t1.5G\t0"))).toThrow(/Not a number/);
-    expect(() => parseDatasets("tank\tfilesystem\tyes\t/tank\ton\toff\t0\t0\tlz4\t0\t-\n")).toThrow(/Not on or off/);
+    expect(() => parseDatasets("tank\tfilesystem\tyes\t/tank\ton\toff\t0\t0\tlz4\t0\t-\t-\t-\n")).toThrow(/Not on or off/);
   });
 });
 
@@ -287,11 +301,11 @@ function space(usedBytes: number, availableBytes = 10737418240) {
 
 /** A listing row of these first eight columns, with compression, quota and readonly. */
 function datasetRow(cells: string) {
-  return `${cells}\tlz4\t0\toff\n`;
+  return `${cells}\tlz4\t0\toff\t-\t-\n`;
 }
 
 function properties(compression: string, quotaBytes: number | null = null, readOnly = false) {
-  return { compression, quotaBytes, readOnly };
+  return { compression, quotaBytes, readOnly, sizeBytes: null, sparse: null };
 }
 
 function version(major: number, minor: number) {

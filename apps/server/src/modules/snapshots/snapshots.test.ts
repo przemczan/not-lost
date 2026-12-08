@@ -311,6 +311,25 @@ describe("the dataset list's property columns", () => {
       ["vol", "off", null, true],
     ]);
   });
+
+  it("gives a zvol's size and whether it is sparse, and null for a filesystem", async () => {
+    const disk = await s.awakeDisk({
+      datasets: [
+        { name: "data" },
+        { name: "thick", type: "zvol", sizeBytes: 8 * 1024 * 1024 },
+        { name: "thin", type: "zvol", sparse: true },
+      ],
+    });
+
+    const datasets = await s.snapshots.listDatasets(disk.poolId);
+
+    expect(datasets.map((dataset) => [dataset.path, dataset.sizeBytes, dataset.sparse])).toEqual([
+      ["", null, null],
+      ["data", null, null],
+      ["thick", 8 * 1024 * 1024, false],
+      ["thin", 1024 * 1024, true],
+    ]);
+  });
 });
 
 describe("a manual snapshot", () => {

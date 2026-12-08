@@ -20,6 +20,7 @@ import { JobsPage } from "./sync/jobs-page.tsx";
 import { RunPage } from "./sync/run-page.tsx";
 import { RunsPage } from "./sync/runs-page.tsx";
 import { SyncLayout } from "./sync/sync-layout.tsx";
+import { ZvolsPage } from "./zvols/zvols-page.tsx";
 
 export const appRoutes: RouteObject[] = [
   { path: "/sign-in", element: <SignInPage /> },
@@ -63,6 +64,7 @@ export const appRoutes: RouteObject[] = [
                     children: [
                       { index: true, element: <PoolOverviewPage /> },
                       { path: "datasets", element: <DatasetsPage /> },
+                      { path: "zvols", element: <ZvolsPage /> },
                     ],
                   },
                 ],

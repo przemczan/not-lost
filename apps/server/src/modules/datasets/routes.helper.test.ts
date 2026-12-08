@@ -91,6 +91,21 @@ describe("the dataset routes on a real helper", () => {
     expect(audit()).toEqual([]);
   });
 
+  it("rename a zvol, moving its retention, with no mount to move", async () => {
+    await server.signIn();
+    await pools();
+    helper.fakes.zfsHost.addDataset("tank", { name: "vm", type: "zvol", sizeBytes: 8 * 1024 * 1024 });
+    saveDatasetRetention(server.app.database.db, "p1", "vm", policy, NOW);
+
+    const renamed = await post("/api/pools/p1/datasets/rename", { dataset: "tank/vm", newName: "tank/docs/vm" });
+    expect(renamed.statusCode).toBe(204);
+    const moved = (await helper.fakes.fileSystem.listDatasets("tank")).find((dataset) => dataset.name === "tank/docs/vm");
+    expect(moved).toMatchObject({ type: "zvol", sizeBytes: 8 * 1024 * 1024, mounted: false });
+    expect(await names()).not.toContain("tank/vm");
+    expect(paths()).toEqual(["docs", "docs-old", "docs/a", "docs/vm"]);
+    expect(audit()).toEqual([]);
+  });
+
   it("refuse a rename or destroy while the Pool is browsed, and end browsing when asked", async () => {
     await server.signIn();
     await pools();

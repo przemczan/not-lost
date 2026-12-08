@@ -4,6 +4,7 @@ import {
   InvalidBlockDevice,
   InvalidDatasetProperty,
   InvalidDatasetTarget,
+  InvalidZvolSize,
   SmbOperationFailed,
   ZfsOperationFailed,
 } from "../src/errors.ts";
@@ -178,7 +179,7 @@ describe("ZFS file system argv", () => {
         "-t",
         "filesystem,volume",
         "-o",
-        "name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly",
+        "name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly,volsize,refreservation",
         "tank",
       ],
       ["zfs", "mount", "tank/data"],
@@ -212,6 +213,55 @@ describe("ZFS file system argv", () => {
         reason: "not-found",
       });
     });
+
+    it("creates a zvol with zfs create -V, -s only when sparse, never -p, -b or -f", async () => {
+      const { runner, port } = fileSystemSetup();
+      await port.createZvol("tank/vol", 1073741824, { sparse: false });
+      await port.createZvol("tank/thin", 1073741824, { sparse: true });
+      expect(runner.argvs).toEqual([
+        ["zfs", "create", "-V", "1073741824", "tank/vol"],
+        ["zfs", "create", "-V", "1073741824", "-s", "tank/thin"],
+      ]);
+      for (const argv of runner.argvs) expect(forbidden(argv, ["p", "b", "f"])).toBe(false);
+    });
+
+    it("turns a refused zvol create into ZfsOperationFailed with ZFS's message, out of space included", async () => {
+      const exists = new RecordingRunner().reply({ exitCode: 1, stderr: "cannot create 'tank/vol': dataset already exists\n" });
+      await expect(new ZfsFileSystem({ runner: exists }).createZvol("tank/vol", 1048576, { sparse: true })).rejects.toMatchObject({
+        reason: "exists",
+      });
+      const full = new RecordingRunner().reply({ exitCode: 1, stderr: "cannot create 'tank/vol': out of space\n" });
+      await expect(new ZfsFileSystem({ runner: full }).createZvol("tank/vol", 1048576, { sparse: false })).rejects.toMatchObject({
+        name: "ZfsOperationFailed",
+        message: "cannot create 'tank/vol': out of space",
+      });
+    });
+
+    it("resizes a zvol after reading its type, with zfs set volsize", async () => {
+      const runner = new RecordingRunner().reply({ stdout: "volume\n" });
+      await new ZfsFileSystem({ runner }).resizeZvol("tank/vol", 2147483648);
+      expect(runner.argvs).toEqual([
+        ["zfs", "get", "-Hp", "-o", "value", "type", "tank/vol"],
+        ["zfs", "set", "volsize=2147483648", "tank/vol"],
+      ]);
+    });
+
+    it("refuses to resize a filesystem, setting nothing", async () => {
+      const runner = new RecordingRunner().reply({ stdout: "filesystem\n" });
+      await expect(new ZfsFileSystem({ runner }).resizeZvol("tank/data", 1048576)).rejects.toBeInstanceOf(InvalidDatasetTarget);
+      expect(runner.argvs).toEqual([["zfs", "get", "-Hp", "-o", "value", "type", "tank/data"]]);
+    });
+
+    it.each([0, -1048576, 1048577, 524288, 1.5 * 1048576, Number.NaN, Number.MAX_VALUE])(
+      "refuses the zvol size %j before running anything",
+      async (sizeBytes) => {
+        const runner = new RecordingRunner();
+        const port = new ZfsFileSystem({ runner });
+        await expect(port.createZvol("tank/vol", sizeBytes, { sparse: false })).rejects.toBeInstanceOf(InvalidZvolSize);
+        await expect(port.resizeZvol("tank/vol", sizeBytes)).rejects.toBeInstanceOf(InvalidZvolSize);
+        expect(runner.calls).toEqual([]);
+      },
+    );
 
     it("previews a destroy with the type listing and zfs destroy -r -nvp, and destroys with -r, never -R or -f", async () => {
       const plan = readFixture("zfs/destroy-r-nvp.txt");

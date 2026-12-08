@@ -26,6 +26,8 @@ const dataset = (name: string, mountpoint: string, mounted = true): Dataset & { 
   availableBytes: 0,
   compression: "off",
   quotaBytes: null,
+  sizeBytes: null,
+  sparse: null,
   readOnly: false,
 });
 
@@ -160,6 +162,8 @@ describe("placing datasets", () => {
         availableBytes: 0,
         compression: "off",
         quotaBytes: null,
+        sizeBytes: null,
+        sparse: null,
         readOnly: false,
       }),
     ).toBe(false);

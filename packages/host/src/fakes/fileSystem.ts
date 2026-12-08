@@ -1,9 +1,10 @@
-import { PoolInUseElsewhere } from "../errors.ts";
+import { InvalidDatasetTarget, PoolInUseElsewhere } from "../errors.ts";
 import {
   assertDestroyTarget,
   assertDeviceRef,
   assertPropertiesApply,
   assertPropertyValues,
+  assertZvolSize,
   type Dataset,
   type DatasetProperties,
   type DatasetPropertyChanges,
@@ -158,6 +159,8 @@ export class FakeFileSystem implements FileSystemPort {
         compression: propertyOf(pool.datasets, datasetName, "compression"),
         quotaBytes: dataset.type === "zvol" ? null : propertyOf(pool.datasets, datasetName, "quotaBytes"),
         readOnly: propertyOf(pool.datasets, datasetName, "readOnly"),
+        sizeBytes: dataset.sizeBytes,
+        sparse: dataset.sparse,
       }));
   }
 
@@ -193,9 +196,54 @@ export class FakeFileSystem implements FileSystemPort {
       canMount: "on",
       encrypted: parent.encrypted,
       usedBytes: 0,
+      sizeBytes: null,
+      sparse: null,
     };
     pool.datasets.set(name, created);
     created.mounted = mountsOnImport(pool.datasets, name);
+  }
+
+  /**
+   * A zvol of `sizeBytes` under an existing filesystem; thick unless `sparse`, which needs the pool's free space for
+   * its whole size, as ZFS reserves it, and fails with `out of space` otherwise.
+   */
+  async createZvol(name: string, sizeBytes: number, { sparse }: { readonly sparse: boolean }): Promise<void> {
+    assertZvolSize(name, sizeBytes);
+    this.failures.check("createZvol");
+    const invalid = invalidDatasetName(name);
+    if (invalid !== null) throw failure("unknown", `cannot create '${name}': ${invalid}`);
+    const pool = this.state.pools.get(poolOf(name));
+    if (!pool?.imported) throw failure("not-found", `cannot create '${name}': no such pool '${poolOf(name)}'`);
+    const parentName = parentOf(name);
+    if (parentName === null) throw failure("unknown", `cannot create '${name}': missing dataset name`);
+    if (pool.datasets.has(name)) throw failure("exists", `cannot create '${name}': dataset already exists`);
+    const parent = pool.datasets.get(parentName);
+    if (parent === undefined) throw failure("not-found", `cannot create '${name}': parent does not exist`);
+    if (parent.type !== "filesystem") throw failure("not-found", `cannot create '${name}': parent is not a filesystem`);
+    if (!sparse && sizeBytes > FAKE_POOL_FREE_BYTES) throw failure("unknown", `cannot create '${name}': out of space`);
+    pool.datasets.set(name, {
+      type: "zvol",
+      mounted: false,
+      local: {},
+      canMount: null,
+      encrypted: parent.encrypted,
+      usedBytes: 0,
+      sizeBytes,
+      sparse,
+    });
+  }
+
+  /** Sets a zvol's `volsize`; a thick zvol growing by more than the pool's free space fails with `out of space`. */
+  async resizeZvol(name: string, sizeBytes: number): Promise<void> {
+    assertZvolSize(name, sizeBytes);
+    this.failures.check("resizeZvol");
+    const zvol = this.state.findDataset(name);
+    if (zvol === undefined) throw failure("not-found", `cannot open '${name}': dataset does not exist`);
+    if (zvol.type !== "zvol" || zvol.sizeBytes === null) throw new InvalidDatasetTarget(name, "is not a zvol");
+    if (zvol.sparse === false && sizeBytes - zvol.sizeBytes > FAKE_POOL_FREE_BYTES) {
+      throw failure("unknown", `cannot set property for '${name}': out of space`);
+    }
+    zvol.sizeBytes = sizeBytes;
   }
 
   async getProperties(name: string): Promise<DatasetProperties> {

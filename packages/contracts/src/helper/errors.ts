@@ -24,6 +24,8 @@ export type HelperErrorCode = z.infer<typeof helperErrorCodeSchema>;
  * `name-taken` and `folder-not-empty` are the dataset operations' (devices 0008). `root-mountpoint` (`none` on a pool's
  * root dataset), `mountpoint-not-allowed` (outside the Mountpoints rule) and `property-not-applicable` (a property
  * the target's type doesn't have, or a compression algorithm not offered) are the property operations' (devices 0009).
+ * `not-a-zvol`, `invalid-size` (not a whole MiB of at least 1 MiB), `same-size` and `not-a-shrink` (a confirmation
+ * asked for a grow) are the zvol operations' (devices 0010).
  */
 export const helperErrorReasons = [
   "source-empty",
@@ -33,6 +35,10 @@ export const helperErrorReasons = [
   "root-mountpoint",
   "mountpoint-not-allowed",
   "property-not-applicable",
+  "not-a-zvol",
+  "invalid-size",
+  "same-size",
+  "not-a-shrink",
   "target-in-use",
   "target-system",
   "confirmation-required",

@@ -14,13 +14,13 @@ import { poolQueryKey } from "../disks/index.ts";
 import { fetchJson, sendJson, sendJsonFor } from "../fetch-json.ts";
 
 /** A route path with the Pool's id in place of `:poolId`. */
-const pathOf = (route: { readonly path: string }, poolId: string) => route.path.replace(":poolId", encodeURIComponent(poolId));
+export const pathOf = (route: { readonly path: string }, poolId: string) => route.path.replace(":poolId", encodeURIComponent(poolId));
 
 /**
  * After a change the Pool's datasets are asked for again, and so is what depends on them: its snapshots and
  * retention (a rename moves the policies, a destroy deletes them) and the Pool's own space.
  */
-function afterChange(queryClient: QueryClient, poolId: string): Promise<void> {
+export function afterChange(queryClient: QueryClient, poolId: string): Promise<void> {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: ["datasets", poolId] }),
     queryClient.invalidateQueries({ queryKey: ["snapshots", poolId] }),

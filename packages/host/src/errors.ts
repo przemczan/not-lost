@@ -86,6 +86,19 @@ export class InvalidDatasetTarget extends HostError {
   }
 }
 
+/** A zvol size the port never sends: not a whole number of MiB, or below 1 MiB. Thrown before anything is run. */
+export class InvalidZvolSize extends HostError {
+  override name = "InvalidZvolSize";
+  readonly dataset: string;
+  readonly sizeBytes: number;
+
+  constructor(dataset: string, sizeBytes: number) {
+    super(`${JSON.stringify(dataset)} can't be ${sizeBytes} bytes: a zvol's size is a whole number of MiB, at least 1 MiB`);
+    this.dataset = dataset;
+    this.sizeBytes = sizeBytes;
+  }
+}
+
 /**
  * A property change the port never makes: a property that doesn't apply to the target's type (a quota on a Zvol), or
  * a value it never sends (`legacy`, a relative mountpoint). Thrown before anything is run.

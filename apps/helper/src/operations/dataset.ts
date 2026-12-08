@@ -6,14 +6,7 @@ import { poolFolder, portChanges, requireAllowedMountpoint, requireOfferedCompre
 import { poolLockKey } from "../locks.ts";
 import { poolOfDataset, type KnownDataset } from "../targets.ts";
 import type { Handlers } from "../types.ts";
-import {
-  datasetDestroySteps,
-  datasetIdentityTarget,
-  groupGoes,
-  journalConfirmed,
-  journalConfirmedError,
-  type ConfirmedJournalLine,
-} from "./confirmation.ts";
+import { datasetDestroySteps, runConfirmedDestroy } from "./confirmation.ts";
 
 type DatasetOperationName = "dataset.create" | "dataset.getProperties" | "dataset.setProperties" | "dataset.rename" | "dataset.destroy";
 
@@ -24,7 +17,7 @@ interface MountMove {
 }
 
 export function datasetHandlers(context: HelperContext): Handlers<DatasetOperationName> {
-  const { ports, guard, datasetTargets, locks, confirmations, logger, poolUse, mountpointRoots } = context;
+  const { ports, guard, datasetTargets, locks, poolUse, mountpointRoots } = context;
   const { fileSystem } = ports;
 
   /**
@@ -123,19 +116,23 @@ export function datasetHandlers(context: HelperContext): Handlers<DatasetOperati
       return {};
     },
 
+    // A filesystem or a zvol; a zvol mounts nowhere, so only a filesystem has a folder to check.
     "dataset.rename": async ({ dataset, newName }) => {
       if (poolOfDataset(newName) !== poolOfDataset(dataset)) {
         throw invalidArguments(`${newName} is in another pool: a dataset is renamed inside its own pool.`);
       }
       const pool = await guard.knownImportedPool(poolOfDataset(dataset));
       await locks.run(poolLockKey(pool.guid), async () => {
-        const { dataset: target, datasets } = await datasetTargets.filesystemTarget(dataset);
+        const { dataset: target, datasets } = await datasetTargets.datasetTarget(dataset);
         if (isInTree(newName, dataset)) throw invalidArguments(`${newName} is ${dataset} itself or below it.`);
         if (datasets.some((candidate) => candidate.name === newName)) throw notAllowed(`${newName} already exists.`, "name-taken");
         const newParent = requireFilesystemParent(datasets, newName);
-        // An inherited mountpoint follows the new name; one set on the dataset itself stays where it is.
+        // An inherited mountpoint follows the new name; one set on the dataset itself stays where it is. A zvol has none.
         const oldParent = datasets.find((candidate) => candidate.name === parentOf(dataset));
-        const inherits = target.mountpoint !== null && target.mountpoint === inheritedFolder(oldParent?.mountpoint ?? null, dataset);
+        const inherits =
+          target.type === "filesystem" &&
+          target.mountpoint !== null &&
+          target.mountpoint === inheritedFolder(oldParent?.mountpoint ?? null, dataset);
         const folder = inherits ? inheritedFolder(newParent.mountpoint, newName) : null;
         if (folder !== null) await datasetTargets.refuseOccupiedFolder(folder);
         await fileSystem.renameDataset(dataset, newName);
@@ -143,49 +140,8 @@ export function datasetHandlers(context: HelperContext): Handlers<DatasetOperati
       return {};
     },
 
-    // The checks, the dry run and the confirmation all run under the lock, before `zfs destroy -r`. Once the command
-    // ran its failure is an answer (`ok: false`), so the server audits it; a refusal before it is an error.
-    "dataset.destroy": async ({ dataset, confirmation }) => {
-      let line: ConfirmedJournalLine = {
-        operation: "dataset.destroy",
-        target: dataset,
-        identity: undefined,
-        confirmationId: confirmation?.id,
-      };
-      try {
-        const pool = await guard.knownImportedPool(poolOfDataset(dataset));
-        const result = await locks.run(poolLockKey(pool.guid), async () => {
-          const checked = await datasetDestroySteps.check(context, dataset);
-          line = { ...line, identity: datasetIdentityTarget(checked) };
-          const plan = await datasetDestroySteps.dryRun(context, checked).catch((error: unknown) => {
-            // The plan worked when the confirmation was issued, so the target has changed since. The confirmation is
-            // used up all the same, and a missing or wrong one is still told as such.
-            confirmations.consume(confirmation?.id, {
-              operation: "dataset.destroy",
-              target: dataset,
-              typed: confirmation?.typed ?? "",
-              identityNow: { target: datasetIdentityTarget(checked), goes: [] },
-            });
-            throw error;
-          });
-          confirmations.consume(confirmation?.id, {
-            operation: "dataset.destroy",
-            target: dataset,
-            typed: confirmation?.typed ?? "",
-            identityNow: datasetDestroySteps.identity(checked, plan),
-          });
-          const outcome = await fileSystem.destroy(dataset, { dryRun: false });
-          // On a failure the host lists nothing, so the answer names what the command was to take.
-          return outcome.ok
-            ? { ok: true, message: null, goes: groupGoes(outcome.candidates), reclaimBytes: outcome.reclaimBytes }
-            : { ok: false, message: outcome.message, goes: plan.goes, reclaimBytes: 0 };
-        });
-        journalConfirmed(logger, line, result.ok ? "ok" : "failed");
-        return result;
-      } catch (error) {
-        journalConfirmedError(logger, line, error);
-        throw error;
-      }
-    },
+    // A zvol is refused: `zvol.destroy` takes it.
+    "dataset.destroy": ({ dataset, confirmation }) =>
+      runConfirmedDestroy(context, "dataset.destroy", datasetDestroySteps, dataset, confirmation),
   };
 }

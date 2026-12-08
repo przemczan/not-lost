@@ -5,6 +5,8 @@ import {
   CommandTimedOut,
   InvalidBlockDevice,
   InvalidDatasetProperty,
+  InvalidDatasetTarget,
+  InvalidZvolSize,
   PoolInUseElsewhere,
   SmbOperationFailed,
   UsbDeviceAbsent,
@@ -91,6 +93,8 @@ export function toHelperFailure(error: unknown): HelperFailure {
   if (error instanceof ZfsOperationFailed) return new HelperFailure(ZFS_REASON_CODES[error.reason] ?? "CommandFailed", error.message);
   if (error instanceof UsbDeviceAbsent) return notFound(error.message);
   if (error instanceof InvalidBlockDevice) return invalidArguments(error.message);
+  // The helper checks the target's type and the size first, so these are the port's own line of defence.
+  if (error instanceof InvalidDatasetTarget || error instanceof InvalidZvolSize) return invalidArguments(error.message);
   // The helper checks each property against the target first, so this is the port's own line of defence.
   if (error instanceof InvalidDatasetProperty) {
     const property = datasetPropertyNameSchema.safeParse(error.property);

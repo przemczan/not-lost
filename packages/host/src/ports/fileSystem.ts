@@ -1,4 +1,4 @@
-import { InvalidBlockDevice, InvalidDatasetProperty, InvalidDatasetTarget } from "../errors.ts";
+import { InvalidBlockDevice, InvalidDatasetProperty, InvalidDatasetTarget, InvalidZvolSize } from "../errors.ts";
 
 /**
  * The file-system-neutral port for Pools, Datasets and mounting (platform 0015). ZFS is its only implementation.
@@ -124,6 +124,10 @@ export interface Dataset {
   /** `null` for none, and for a zvol. */
   readonly quotaBytes: number | null;
   readonly readOnly: boolean;
+  /** A zvol's `volsize`; `null` for a filesystem. */
+  readonly sizeBytes: number | null;
+  /** A zvol whose `refreservation` is below its `volsize`, so it is thin (devices 0010); `null` for a filesystem. */
+  readonly sparse: boolean | null;
 }
 
 /** Where a property's value comes from (platform 0015 › Properties). */
@@ -259,6 +263,15 @@ export interface DestroyOutcome {
   readonly message: string | null;
 }
 
+export const MEBIBYTE = 1024 * 1024;
+
+/** Throws `InvalidZvolSize` unless `sizeBytes` is a whole number of MiB, at least 1 MiB. Adapters call it first. */
+export function assertZvolSize(name: string, sizeBytes: number): void {
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes < MEBIBYTE || sizeBytes % MEBIBYTE !== 0) {
+    throw new InvalidZvolSize(name, sizeBytes);
+  }
+}
+
 /**
  * A stable path of a block device, built by the helper: `/dev/disk/by-partuuid/<uuid>` for a Partition,
  * `/dev/disk/by-id/<name>` for a Whole disk. Never a kernel name such as `/dev/sdb`, which changes when a disk is
@@ -331,6 +344,17 @@ export interface FileSystemPort {
    * mount or a missing parent fails instead of being forced or made.
    */
   renameDataset(name: string, newName: string): Promise<void>;
+  /**
+   * Creates a zvol of `sizeBytes`, thin (`-s`) when `sparse`. The parent must exist: never `-p`, and never `-b`, so
+   * ZFS picks the block size. Throws `InvalidZvolSize` for a size that isn't a positive whole MiB, before running
+   * anything; `ZfsOperationFailed` (`exists`, `not-found`, out of space) as ZFS answers.
+   */
+  createZvol(name: string, sizeBytes: number, options: { readonly sparse: boolean }): Promise<void>;
+  /**
+   * Sets a zvol's `volsize`. Throws `InvalidZvolSize` for a size that isn't a positive whole MiB and
+   * `InvalidDatasetTarget` for a target that isn't a zvol, before running anything.
+   */
+  resizeZvol(name: string, sizeBytes: number): Promise<void>;
   /**
    * Destroys a dataset or zvol and everything below it (`-r`), never `-R` or `-f`, so a dependent clone elsewhere or
    * a busy mount makes it fail. A dry run answers what would go and changes nothing. Throws `InvalidDatasetTarget`

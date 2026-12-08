@@ -69,7 +69,7 @@ describe("Pool › Overview", () => {
     expect(screen.getByText(/Single · Whole disk on/, { selector: "span" })).toBeTruthy();
     expect(button("Wake pool")).toBeTruthy();
     const tabs = within(screen.getByRole("navigation", { name: "Pool sections" }));
-    expect(tabs.getAllByRole("link").map((link) => link.textContent)).toEqual(["Overview", "Datasets"]);
+    expect(tabs.getAllByRole("link").map((link) => link.textContent)).toEqual(["Overview", "Datasets", "Zvols"]);
     const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
     await waitFor(() =>
       expect(crumbs.getAllByRole("listitem").map((item) => item.textContent?.replace("/", "").trim())).toEqual([

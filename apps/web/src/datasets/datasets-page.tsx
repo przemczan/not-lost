@@ -1,6 +1,5 @@
-import type { ConfirmationPreview, DatasetSummary, PoolDetail } from "@notlost/contracts";
+import type { ConfirmationPreview, DatasetSummary } from "@notlost/contracts";
 import {
-  Alert,
   Badge,
   Button,
   Card,
@@ -15,8 +14,8 @@ import {
   type MenuItem,
 } from "@notlost/design-system";
 import { useState } from "react";
-import { errorMessage, formatSize } from "../disks/index.ts";
-import { usePool, type PoolActions } from "../pools/index.ts";
+import { formatSize } from "../disks/index.ts";
+import { usePool } from "../pools/index.ts";
 import { useDatasets } from "../snapshots/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
 import { depthOf, lastPart, parentOf } from "./dataset-labels.ts";
@@ -25,6 +24,7 @@ import { compressionLabel } from "./dataset-property-labels.ts";
 import { NewDatasetDialog } from "./new-dataset-dialog.tsx";
 import { PropertiesDrawer } from "./properties-drawer.tsx";
 import { RenameDatasetDialog } from "./rename-dataset-dialog.tsx";
+import { WakeToList } from "./wake-to-list.tsx";
 
 type Open =
   | { readonly kind: "properties"; readonly dataset: string }
@@ -32,8 +32,13 @@ type Open =
   | { readonly kind: "rename"; readonly dataset: DatasetSummary }
   | { readonly kind: "destroy"; readonly dataset: DatasetSummary };
 
-/** "`tank/pve` and 3 more destroyed, 412 GB freed": the Datasets and Zvols that went, not their snapshots. */
+/**
+ * "`tank/pve` and 3 more destroyed, 412 GB freed": the Datasets and Zvols that went, not their snapshots. A Zvol's
+ * destroy names the Zvol alone, and its shrink the size it has now.
+ */
 export function destroyedText(preview: ConfirmationPreview): string {
+  if (preview.operation === "zvol.destroy") return `${preview.zvol} destroyed, ${formatSize(preview.reclaimBytes)} freed`;
+  if (preview.operation === "zvol.resize") return `${preview.zvol} shrunk to ${formatSize(preview.sizeBytesAfter)}`;
   const more = preview.goes.datasets.length + preview.goes.zvols.length - 1;
   return `${preview.dataset}${more > 0 ? ` and ${more} more` : ""} destroyed, ${formatSize(preview.reclaimBytes)} freed`;
 }
@@ -103,31 +108,6 @@ function columnsFor(menuOf: (dataset: DatasetSummary) => MenuItem[]): DataTableC
   ];
 }
 
-/** Not imported: listing the datasets needs the Pool, and opening the page never wakes it. */
-function WakeToList({ pool, actions }: { readonly pool: PoolDetail; readonly actions: PoolActions }) {
-  return (
-    <Card>
-      <EmptyState
-        icon="hard-drive"
-        title="Wake the pool to list its datasets"
-        description={`${pool.name} isn't imported, so its datasets can't be read.`}
-        action={
-          <>
-            <Button loading={actions.wake.isPending} disabled={actions.wakeBlocked} onClick={() => actions.wake.mutate()}>
-              Wake pool
-            </Button>
-            {actions.wake.isError && (
-              <Alert tone="danger" title="Couldn't wake the pool">
-                {errorMessage(actions.wake.error)}
-              </Alert>
-            )}
-          </>
-        }
-      />
-    </Card>
-  );
-}
-
 /** `/pools/:poolId/datasets`: the Pool's Datasets as a tree, and Properties, New dataset, Rename and Destroy. */
 export function DatasetsPage() {
   const { pool, actions } = usePool();
@@ -137,7 +117,7 @@ export function DatasetsPage() {
   const [open, setOpen] = useState<Open | null>(null);
   const browsing = pool.leases.some((lease) => lease.kind === "browse");
 
-  if (!imported) return <WakeToList pool={pool} actions={actions} />;
+  if (!imported) return <WakeToList pool={pool} actions={actions} what="datasets" />;
   if (query.isPending) return <PageLoading label="Loading datasets…" />;
   if (query.isError) return <PageError title="Couldn't load the datasets" error={query.error} onRetry={() => void query.refetch()} />;
 

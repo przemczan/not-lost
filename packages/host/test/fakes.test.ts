@@ -165,7 +165,7 @@ describe("FakeZfsHost", () => {
     host.addDataset("tank", { name: "legacy", mountpoint: null });
     host.addSnapshot({ dataset: "tank/data/child", name: "autosnap_2026-01-01_00:00:00_daily", createdAtEpochSeconds: 1767225600 });
     const space = { usedBytes: 0, availableBytes: FAKE_POOL_FREE_BYTES };
-    const defaults = { compression: "off", quotaBytes: null, readOnly: false };
+    const defaults = { compression: "off", quotaBytes: null, readOnly: false, sizeBytes: null, sparse: null };
     expect(await fileSystem.listDatasets("tank")).toEqual([
       { name: "tank", type: "filesystem", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false, ...space, ...defaults },
       {
@@ -199,7 +199,18 @@ describe("FakeZfsHost", () => {
         ...space,
         ...defaults,
       },
-      { name: "tank/vm", type: "zvol", mounted: false, mountpoint: null, canMount: null, encrypted: false, ...space, ...defaults },
+      {
+        name: "tank/vm",
+        type: "zvol",
+        mounted: false,
+        mountpoint: null,
+        canMount: null,
+        encrypted: false,
+        ...space,
+        ...defaults,
+        sizeBytes: 1048576,
+        sparse: false,
+      },
     ]);
     expect(await zfs.listSnapshots("tank")).toEqual([
       expect.objectContaining({
@@ -208,6 +219,26 @@ describe("FakeZfsHost", () => {
         createdAtEpochSeconds: 1767225600,
       }),
     ]);
+  });
+
+  it("seeds a zvol's size and thinness, and fails a thick create or grow beyond the free space with out of space", async () => {
+    const host = new FakeZfsHost();
+    const { fileSystem } = host;
+    host.addPool({ name: "tank", imported: true, datasets: [{ name: "thin", type: "zvol", sizeBytes: 4194304, sparse: true }] });
+    const thin = (await fileSystem.listDatasets("tank")).find((dataset) => dataset.name === "tank/thin");
+    expect(thin).toMatchObject({ sizeBytes: 4194304, sparse: true });
+    const tooBig = FAKE_POOL_FREE_BYTES + 1048576 - (FAKE_POOL_FREE_BYTES % 1048576);
+    await expect(fileSystem.createZvol("tank/thick", tooBig, { sparse: false })).rejects.toMatchObject({
+      name: "ZfsOperationFailed",
+      message: expect.stringContaining("out of space"),
+    });
+    await fileSystem.createZvol("tank/sparse", tooBig, { sparse: true });
+    await fileSystem.createZvol("tank/small", 1048576, { sparse: false });
+    await expect(fileSystem.resizeZvol("tank/small", tooBig + 1048576)).rejects.toMatchObject({
+      message: expect.stringContaining("out of space"),
+    });
+    await fileSystem.resizeZvol("tank/sparse", 1048576);
+    await expect(fileSystem.createZvol("tank/thin/child", 1048576, { sparse: true })).rejects.toMatchObject({ reason: "not-found" });
   });
 
   it("runs a scrub on its clock, moved on by advanceScan, and lists each seeded member in the status", async () => {

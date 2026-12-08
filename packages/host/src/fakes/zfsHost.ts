@@ -1,4 +1,4 @@
-import type { PoolLayout, PoolMember, PoolScan } from "../ports/fileSystem.ts";
+import { MEBIBYTE, type PoolLayout, type PoolMember, type PoolScan } from "../ports/fileSystem.ts";
 import type { ZfsVersion } from "../ports/zfs.ts";
 import { FakeFileSystem } from "./fileSystem.ts";
 import { FakeZfsPort } from "./zfs.ts";
@@ -79,6 +79,8 @@ export class FakeZfsHost {
       canMount: type === "zvol" ? null : (seed.canMount ?? "on"),
       encrypted: seed.encrypted ?? false,
       usedBytes: seed.usedBytes ?? 0,
+      sizeBytes: type === "zvol" ? (seed.sizeBytes ?? MEBIBYTE) : null,
+      sparse: type === "zvol" ? (seed.sparse ?? false) : null,
     };
     pool.datasets.set(name, dataset);
     dataset.mounted = pool.imported && mountsOnImport(pool.datasets, name);

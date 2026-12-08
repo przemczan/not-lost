@@ -11,6 +11,7 @@ import {
   snapshotLabelSchema,
   snapshotNameSchema,
   uuidSchema,
+  zvolSizeBytesSchema,
 } from "./names.ts";
 import { smartReadingSchema } from "../smart.ts";
 import { confirmationArgument } from "./confirmation.ts";
@@ -162,6 +163,10 @@ const datasetSchema = z.strictObject({
   /** Null for none, and for a zvol. */
   quotaBytes: z.number().int().nonnegative().nullable(),
   readOnly: z.boolean(),
+  /** A zvol's `volsize`; null for a filesystem. */
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  /** A zvol's `refreservation` is below its `volsize` (devices 0010); null for a filesystem. */
+  sparse: z.boolean().nullable(),
 });
 
 /** Every Dataset, Zvol and snapshot a destroy takes, grouped by kind, each by its full name, the target included. */
@@ -173,12 +178,15 @@ export const destroyGoesSchema = z.strictObject({
 export type DestroyGoes = z.infer<typeof destroyGoesSchema>;
 
 /** The operations `confirmation.issue` issues for (platform 0016). Later Tasks add theirs here and a preview below. */
-export const confirmationOperationSchema = z.enum(["dataset.destroy"]);
+export const confirmationOperationSchema = z.enum(["dataset.destroy", "zvol.destroy", "zvol.resize"]);
 export type ConfirmationOperation = z.infer<typeof confirmationOperationSchema>;
 
 /** The target each confirmed operation takes, keyed by operation. */
 export const confirmationRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("dataset.destroy"), target: datasetNameSchema }),
+  z.strictObject({ operation: z.literal("zvol.destroy"), target: datasetNameSchema }),
+  /** A shrink only: a confirmation for a grow or the same size is refused (devices 0010). */
+  z.strictObject({ operation: z.literal("zvol.resize"), target: datasetNameSchema, sizeBytes: zvolSizeBytesSchema }),
 ]);
 export type ConfirmationRequestArguments = z.infer<typeof confirmationRequestSchema>;
 
@@ -190,8 +198,31 @@ export const datasetDestroyPreviewSchema = z.strictObject({
 });
 export type DatasetDestroyPreview = z.infer<typeof datasetDestroyPreviewSchema>;
 
+export const zvolDestroyPreviewSchema = z.strictObject({
+  operation: z.literal("zvol.destroy"),
+  zvol: z.string(),
+  /** The zvol's snapshots, by full name, which go with it. */
+  snapshots: z.array(z.string()).readonly(),
+  reclaimBytes: z.number().nonnegative(),
+});
+export type ZvolDestroyPreview = z.infer<typeof zvolDestroyPreviewSchema>;
+
+export const zvolResizePreviewSchema = z.strictObject({
+  operation: z.literal("zvol.resize"),
+  zvol: z.string(),
+  sizeBytesNow: z.number().int().nonnegative(),
+  sizeBytesAfter: z.number().int().nonnegative(),
+  /** The bytes past the new size, whose data is lost. */
+  bytesLost: z.number().int().nonnegative(),
+});
+export type ZvolResizePreview = z.infer<typeof zvolResizePreviewSchema>;
+
 /** What the helper shows of a confirmed operation's target, keyed by operation. */
-export const confirmationPreviewSchema = z.discriminatedUnion("operation", [datasetDestroyPreviewSchema]);
+export const confirmationPreviewSchema = z.discriminatedUnion("operation", [
+  datasetDestroyPreviewSchema,
+  zvolDestroyPreviewSchema,
+  zvolResizePreviewSchema,
+]);
 export type ConfirmationPreview = z.infer<typeof confirmationPreviewSchema>;
 
 export const issuedConfirmationSchema = z.strictObject({
@@ -309,6 +340,35 @@ export const helperOperations = {
     "unary",
     true,
     z.strictObject({ dataset: datasetNameSchema, confirmation: confirmationArgument.optional() }),
+    z.strictObject({ ok: z.boolean(), message: z.string().nullable(), goes: destroyGoesSchema, reclaimBytes: z.number().nonnegative() }),
+  ),
+  /** A zvol inside a known filesystem; never `-p` or `-b`, `-s` when sparse (helper spec, zvol.create). */
+  "zvol.create": operation(
+    "unary",
+    true,
+    z.strictObject({ zvol: datasetNameSchema, sizeBytes: zvolSizeBytesSchema, sparse: z.boolean() }),
+    nothing,
+  ),
+  /**
+   * `zfs set volsize`; a shrink needs a typed confirmation, a grow none (devices 0010). Answers once the command ran,
+   * `ok: false` with the host's message when it failed; a refusal before any command is an error instead.
+   */
+  "zvol.resize": operation(
+    "unary",
+    true,
+    z.strictObject({ zvol: datasetNameSchema, sizeBytes: zvolSizeBytesSchema, confirmation: confirmationArgument.optional() }),
+    z.strictObject({
+      ok: z.boolean(),
+      message: z.string().nullable(),
+      sizeBytesBefore: z.number().int().nonnegative(),
+      sizeBytesAfter: z.number().int().nonnegative(),
+    }),
+  ),
+  /** `zfs destroy -r` of a zvol and its snapshots, after a typed confirmation; answers as `dataset.destroy`. */
+  "zvol.destroy": operation(
+    "unary",
+    true,
+    z.strictObject({ zvol: datasetNameSchema, confirmation: confirmationArgument.optional() }),
     z.strictObject({ ok: z.boolean(), message: z.string().nullable(), goes: destroyGoesSchema, reclaimBytes: z.number().nonnegative() }),
   ),
   /** Runs the operation's target checks and a dry run, then issues a confirmation with its preview (platform 0016). */

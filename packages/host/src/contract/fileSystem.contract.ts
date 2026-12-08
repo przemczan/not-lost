@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { InvalidBlockDevice, InvalidDatasetProperty, InvalidDatasetTarget, PoolInUseElsewhere, ZfsOperationFailed } from "../errors.ts";
+import {
+  InvalidBlockDevice,
+  InvalidDatasetProperty,
+  InvalidDatasetTarget,
+  InvalidZvolSize,
+  PoolInUseElsewhere,
+  ZfsOperationFailed,
+} from "../errors.ts";
 import type { Dataset, DatasetPropertyChanges, DeviceRef, FileSystemPort } from "../ports/fileSystem.ts";
 
 export interface FileSystemHarness {
@@ -162,7 +169,10 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
         compression: expect.any(String),
         quotaBytes: null,
         readOnly: false,
+        sizeBytes: expect.any(Number),
+        sparse: expect.any(Boolean),
       });
+      expect(filesystems.every((dataset) => dataset.sizeBytes === null && dataset.sparse === null)).toBe(true);
 
       await port.unmountDataset(`${pool}/data/child`);
       await port.unmountDataset(`${pool}/data`);
@@ -298,6 +308,80 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
           expect(outcome.message).toMatch(/dependent clones/);
         }
         expect(await names(pool)).toEqual(before);
+      });
+    });
+
+    describe("zvols: create and resize", () => {
+      const MIB = 1024 * 1024;
+
+      it("creates a thick and a sparse zvol, listed with their size and whether they are thin", async () => {
+        const pool = await importedPool();
+        await port.createZvol(`${pool}/data/thick`, 8 * MIB, { sparse: false });
+        await port.createZvol(`${pool}/thin`, 16 * MIB, { sparse: true });
+        const datasets = await byName(pool);
+        expect(datasets.get(`${pool}/data/thick`)).toMatchObject({
+          type: "zvol",
+          mounted: false,
+          mountpoint: null,
+          canMount: null,
+          sizeBytes: 8 * MIB,
+          sparse: false,
+        });
+        expect(datasets.get(`${pool}/thin`)).toMatchObject({ type: "zvol", sizeBytes: 16 * MIB, sparse: true });
+      });
+
+      it("refuses a zvol whose name is taken or whose parent is missing, never making the parent", async () => {
+        const pool = await importedPool();
+        const before = await names(pool);
+        await expect(port.createZvol(`${pool}/vol`, MIB, { sparse: true })).rejects.toMatchObject({
+          name: "ZfsOperationFailed",
+          reason: "exists",
+        });
+        await expect(port.createZvol(`${pool}/data`, MIB, { sparse: true })).rejects.toMatchObject({ reason: "exists" });
+        await expect(port.createZvol(`${pool}/missing/vol`, MIB, { sparse: true })).rejects.toMatchObject({
+          name: "ZfsOperationFailed",
+          reason: "not-found",
+        });
+        expect(await names(pool)).toEqual(before);
+      });
+
+      it("refuses a size that is not a positive whole number of MiB before running anything", async () => {
+        const pool = await importedPool();
+        const before = await names(pool);
+        for (const sizeBytes of [0, -MIB, MIB + 1, MIB / 2, Number.NaN, 1.5 * MIB]) {
+          await expect(port.createZvol(`${pool}/bad`, sizeBytes, { sparse: true })).rejects.toBeInstanceOf(InvalidZvolSize);
+          await expect(port.resizeZvol(`${pool}/vol`, sizeBytes)).rejects.toBeInstanceOf(InvalidZvolSize);
+        }
+        expect(await names(pool)).toEqual(before);
+      });
+
+      it("grows and shrinks a zvol", async () => {
+        const pool = await importedPool();
+        await port.createZvol(`${pool}/resized`, 8 * MIB, { sparse: true });
+        const sizeOf = async () => (await byName(pool)).get(`${pool}/resized`)?.sizeBytes;
+        await port.resizeZvol(`${pool}/resized`, 16 * MIB);
+        expect(await sizeOf()).toBe(16 * MIB);
+        await port.resizeZvol(`${pool}/resized`, 4 * MIB);
+        expect(await sizeOf()).toBe(4 * MIB);
+      });
+
+      it("refuses to resize a filesystem or a missing dataset, changing nothing", async () => {
+        const pool = await importedPool();
+        const before = await byName(pool);
+        await expect(port.resizeZvol(`${pool}/data`, MIB)).rejects.toBeInstanceOf(InvalidDatasetTarget);
+        await expect(port.resizeZvol(`${pool}/missing`, MIB)).rejects.toBeInstanceOf(ZfsOperationFailed);
+        expect(await byName(pool)).toEqual(before);
+      });
+
+      it("destroys a zvol with its snapshots", async () => {
+        const pool = await importedPool();
+        await port.createZvol(`${pool}/gone`, MIB, { sparse: true });
+        await harness.createSnapshot(`${pool}/gone`, "s");
+        const outcome = await port.destroy(`${pool}/gone`, { dryRun: false });
+        expect(outcome).toMatchObject({ ok: true });
+        expect(outcome.candidates.map((candidate) => candidate.name).toSorted()).toEqual([`${pool}/gone`, `${pool}/gone@s`]);
+        expect(await names(pool)).not.toContain(`${pool}/gone`);
+        expect(await port.destroy(`${pool}/gone`, { dryRun: true })).toMatchObject({ ok: false });
       });
     });
 

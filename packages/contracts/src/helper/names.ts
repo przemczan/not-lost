@@ -74,3 +74,14 @@ export const sizeBytesSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEG
 export const fileViewSchema = z.union([z.literal("live"), z.strictObject({ snapshot: snapshotNameSchema })]);
 
 export type FileView = z.infer<typeof fileViewSchema>;
+
+/** A zvol's size is a whole number of MiB (devices 0010). */
+export const MEBIBYTE = 1024 * 1024;
+
+/** A size in bytes as a request carries it; whether it is a whole MiB is the helper's rule (`invalid-size`). */
+export const zvolSizeBytesSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+/** Whether `sizeBytes` is a zvol size: a whole number of MiB, at least 1 MiB. */
+export function isZvolSize(sizeBytes: number): boolean {
+  return Number.isSafeInteger(sizeBytes) && sizeBytes >= MEBIBYTE && sizeBytes % MEBIBYTE === 0;
+}

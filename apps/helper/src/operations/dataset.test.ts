@@ -121,10 +121,23 @@ describe("dataset.rename", () => {
     expect(await refusalOf(handlers()["dataset.rename"]({ dataset: "tank", newName: "tank/b" }, call))).toBe("NotAllowed/root-dataset");
   });
 
-  it("refuses a zvol, which zvol.* operations take", async () => {
+  it("renames a zvol, checking no folder, as it mounts nowhere", async () => {
+    // A folder with files where a filesystem of the new name would mount doesn't matter to a zvol.
+    const folder = join(setup.root, "tank/other/vm");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "a.txt"), "x");
+    expect(await refusalOf(handlers()["dataset.rename"]({ dataset: "tank/data/vm", newName: "tank/other/vm" }, call))).toBe("none");
+    expect(await datasetNames()).toContain("tank/other/vm");
+    expect(await datasetNames()).not.toContain("tank/data/vm");
+  });
+
+  it("refuses a zvol with holders, and a new parent that is a zvol", async () => {
+    expect(await refusalOf(handlers()["dataset.rename"]({ dataset: "tank/other", newName: "tank/data/vm/x" }, call))).toBe("NotFound");
+    rebuild({ tree: { zvols: [{ zvol: "tank/data/vm", device: { name: "zd0", majorMinor: "230:0", holders: ["dm-0"] } }] } });
     expect(await refusalOf(handlers()["dataset.rename"]({ dataset: "tank/data/vm", newName: "tank/data/vm2" }, call))).toBe(
-      "InvalidArguments",
+      "NotAllowed/target-in-use",
     );
+    expect(await datasetNames()).toContain("tank/data/vm");
   });
 
   it("is Busy while the pool is in use", async () => {

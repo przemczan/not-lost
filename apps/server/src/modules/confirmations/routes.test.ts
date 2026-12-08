@@ -5,6 +5,8 @@ import { startTestServer, type TestServer } from "../../test-support.ts";
 import { seedDisk } from "../disks/test-kit.ts";
 import { createFakeHelperClient, type FakeHelperClient } from "../disks/testing.ts";
 
+const MiB = 1024 * 1024;
+
 let server: TestServer;
 let usb: FakeUsbPort;
 let zfsHost: FakeZfsHost;
@@ -30,6 +32,8 @@ afterEach(async () => {
 
 const issue = (target = "tank/docs") =>
   server.request({ method: "POST", url: "/api/confirmations", payload: { operation: "dataset.destroy", target } });
+
+const post = (payload: object) => server.request({ method: "POST", url: "/api/confirmations", payload });
 
 describe("POST /api/confirmations", () => {
   it("answers the helper's confirmation", async () => {
@@ -79,6 +83,52 @@ describe("POST /api/confirmations", () => {
     const asleep = await issue("sleepy/docs");
     expect([asleep.statusCode, asleep.json()]).toEqual([409, { code: "asleep", message: "Pool sleepy is not imported." }]);
     expect(helper.callsTo("confirmation.issue")).toEqual([]);
+  });
+
+  it("issues a zvol destroy's and a zvol shrink's confirmation, passing the size on", async () => {
+    zfsHost.addDataset("tank", { name: "vm", type: "zvol", sizeBytes: 8 * MiB });
+
+    const destroy = await post({ operation: "zvol.destroy", target: "tank/vm" });
+    expect([destroy.statusCode, destroy.json()]).toEqual([
+      200,
+      expect.objectContaining({
+        phrase: "tank/vm",
+        preview: { operation: "zvol.destroy", zvol: "tank/vm", snapshots: [], reclaimBytes: 0 },
+      }),
+    ]);
+    const shrink = await post({ operation: "zvol.resize", target: "tank/vm", sizeBytes: 4 * MiB });
+    expect([shrink.statusCode, shrink.json()]).toEqual([
+      200,
+      expect.objectContaining({
+        preview: { operation: "zvol.resize", zvol: "tank/vm", sizeBytesNow: 8 * MiB, sizeBytesAfter: 4 * MiB, bytesLost: 4 * MiB },
+      }),
+    ]);
+    expect(helper.callsTo("confirmation.issue")).toEqual([
+      `confirmation.issue {"operation":"zvol.destroy","target":"tank/vm"}`,
+      `confirmation.issue {"operation":"zvol.resize","target":"tank/vm","sizeBytes":${4 * MiB}}`,
+    ]);
+  });
+
+  it("maps a zvol's refusals, and refuses a sleeping or unknown Pool for the zvol operations without asking the helper", async () => {
+    for (const reason of ["not-a-zvol", "invalid-size", "same-size"] as const) {
+      helper.failNext("confirmation.issue", new HelperError("NotAllowed", "Refused.", { reason }));
+      const response = await post({ operation: "zvol.resize", target: "tank/vm", sizeBytes: 4 * MiB });
+      expect([response.statusCode, response.json<{ code: string }>().code]).toEqual([409, reason]);
+    }
+    const calls = helper.callsTo("confirmation.issue").length;
+
+    usb.addDevice({ busId: "2-2", vendor: "0781", product: "5583", serial: "S2", bound: false, blockDevices: ["sdc"] });
+    const guid = zfsHost.addPool({ name: "sleepy", imported: false, devices: ["sdc"] });
+    seedDisk(server.app.database.db, { id: "d2", serial: "S2", busId: "2-2", poolName: "sleepy", guid, poolId: "p2" });
+    const asleep = await post({ operation: "zvol.destroy", target: "sleepy/vm" });
+    expect([asleep.statusCode, asleep.json()]).toEqual([409, { code: "asleep", message: "Pool sleepy is not imported." }]);
+    const resizeAsleep = await post({ operation: "zvol.resize", target: "sleepy/vm", sizeBytes: MiB });
+    expect(resizeAsleep.json<{ code: string }>().code).toBe("asleep");
+    const unknown = await post({ operation: "zvol.resize", target: "other/vm", sizeBytes: MiB });
+    expect([unknown.statusCode, unknown.json<{ code: string }>().code]).toEqual([404, "not-found"]);
+    expect(helper.callsTo("confirmation.issue")).toHaveLength(calls);
+    const noSize = await post({ operation: "zvol.resize", target: "tank/vm" });
+    expect([noSize.statusCode, noSize.json<{ code: string }>().code]).toEqual([400, "invalid-request"]);
   });
 
   it("refuses a body outside the contract", async () => {

@@ -4,3 +4,4 @@ export { NoticeAlert, type NoticeAlertProps, type NoticeKind } from "./notice-al
 export { PageError, type PageErrorProps } from "./page-error.tsx";
 export { PageLoading, type PageLoadingProps } from "./page-loading.tsx";
 export { RouterButtonLink, type RouterButtonLinkProps } from "./router-button-link.tsx";
+export { bytesTyped, SIZE_UNITS, SizeInput, sizeAmountOf, type SizeAmount, type SizeInputProps, type SizeUnit } from "./size-input.tsx";

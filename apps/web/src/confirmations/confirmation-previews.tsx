@@ -1,4 +1,10 @@
-import type { ConfirmationOperation, ConfirmationPreview, DatasetDestroyPreview } from "@notlost/contracts";
+import type {
+  ConfirmationOperation,
+  ConfirmationPreview,
+  DatasetDestroyPreview,
+  ZvolDestroyPreview,
+  ZvolResizePreview,
+} from "@notlost/contracts";
 import type * as React from "react";
 import { formatSize } from "../disks/index.ts";
 
@@ -42,10 +48,48 @@ function DatasetDestroyBody({ preview }: { readonly preview: DatasetDestroyPrevi
       <GoesGroup title="Datasets" names={goes.datasets} noun="datasets" />
       <GoesGroup title="Zvols" names={goes.zvols} noun="zvols" />
       <GoesGroup title="Snapshots" names={goes.snapshots} noun="snapshots" />
-      <p className="m-0 flex justify-between border-t border-solid border-border-subtle pt-2 type-body-sm">
-        <span className="text-fg-2">Space freed</span>
-        <strong className="text-fg-1">{formatSize(preview.reclaimBytes)}</strong>
-      </p>
+      <TotalLine label="Space freed" bytes={preview.reclaimBytes} />
+    </>
+  );
+}
+
+/** One line of a total: its label and its size, above a rule. */
+function TotalLine({ label, bytes }: { readonly label: string; readonly bytes: number }) {
+  return (
+    <p className="m-0 flex justify-between border-t border-solid border-border-subtle pt-2 type-body-sm">
+      <span className="text-fg-2">{label}</span>
+      <strong className="text-fg-1">{formatSize(bytes)}</strong>
+    </p>
+  );
+}
+
+/** A Zvol destroy: the Zvol, its snapshots, then the space freed. */
+function ZvolDestroyBody({ preview }: { readonly preview: ZvolDestroyPreview }) {
+  return (
+    <>
+      <GoesGroup title="Zvols" names={[preview.zvol]} noun="zvols" />
+      <GoesGroup title="Snapshots" names={preview.snapshots} noun="snapshots" />
+      <TotalLine label="Space freed" bytes={preview.reclaimBytes} />
+    </>
+  );
+}
+
+/** A Zvol shrink: its size now and after, then the bytes past the new end, whose data is lost. */
+function ZvolResizeBody({ preview }: { readonly preview: ZvolResizePreview }) {
+  return (
+    <>
+      <p className="m-0 type-body-sm font-mono break-all text-fg-1">{preview.zvol}</p>
+      <dl className="m-0 flex flex-col gap-1 type-body-sm">
+        <div className="flex justify-between">
+          <dt className="text-fg-2">Size now</dt>
+          <dd className="m-0 text-fg-1">{formatSize(preview.sizeBytesNow)}</dd>
+        </div>
+        <div className="flex justify-between">
+          <dt className="text-fg-2">Size after</dt>
+          <dd className="m-0 text-fg-1">{formatSize(preview.sizeBytesAfter)}</dd>
+        </div>
+      </dl>
+      <TotalLine label="Lost past the new end" bytes={preview.bytesLost} />
     </>
   );
 }
@@ -53,10 +97,13 @@ function DatasetDestroyBody({ preview }: { readonly preview: DatasetDestroyPrevi
 /** What goes for each operation, as its preview says it; a later operation adds its entry here. */
 export const confirmationPreviews: { readonly [Operation in ConfirmationOperation]: (preview: PreviewOf<Operation>) => React.ReactNode } = {
   "dataset.destroy": (preview) => <DatasetDestroyBody preview={preview} />,
+  "zvol.destroy": (preview) => <ZvolDestroyBody preview={preview} />,
+  "zvol.resize": (preview) => <ZvolResizeBody preview={preview} />,
 };
 
 /** Renders the preview by its operation. */
 export function renderConfirmationPreview(preview: ConfirmationPreview): React.ReactNode {
-  const render = confirmationPreviews[preview.operation] as (preview: ConfirmationPreview) => React.ReactNode;
-  return render(preview);
+  if (preview.operation === "dataset.destroy") return confirmationPreviews["dataset.destroy"](preview);
+  if (preview.operation === "zvol.destroy") return confirmationPreviews["zvol.destroy"](preview);
+  return confirmationPreviews["zvol.resize"](preview);
 }

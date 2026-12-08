@@ -10,4 +10,6 @@ export const auditActionLabels: Record<AuditAction, string> = {
   "sync-job-delete": "Delete sync job",
   "mirror-delete": "Delete mirrored files",
   "dataset-destroy": "Destroy dataset",
+  "zvol-destroy": "Destroy zvol",
+  "zvol-shrink": "Shrink zvol",
 };

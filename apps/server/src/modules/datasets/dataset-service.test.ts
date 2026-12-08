@@ -147,6 +147,20 @@ describe("renaming a dataset", () => {
     expect(h.audit).toEqual([]);
   });
 
+  it("renames a zvol as a dataset, moving its retention, with nothing to mount", async () => {
+    const disk = await tank();
+    seedRetention(disk);
+    saveDatasetRetention(h.database.db, disk.poolId, "vm", policy, NOW);
+
+    await datasets().rename(disk.poolId, { dataset: "tank/vm", newName: "tank/docs/vm" });
+
+    expect(h.client.callsTo("dataset.rename")).toEqual([`dataset.rename {"dataset":"tank/vm","newName":"tank/docs/vm"}`]);
+    expect(h.client.callsTo("dataset.mount")).toEqual([]);
+    expect((await h.zfsHost.fileSystem.listDatasets("tank")).find((row) => row.name === "tank/docs/vm")).toMatchObject({ type: "zvol" });
+    expect(paths(disk)).toEqual(["docs", "docs-old", "docs/a", "docs/a/b", "docs/vm"]);
+    expect(h.audit).toEqual([]);
+  });
+
   it("keeps the retention when the host refuses", async () => {
     const disk = await tank();
     seedRetention(disk);
