@@ -13,6 +13,7 @@ export * from "./components/DataTable/index.ts";
 export * from "./components/DescriptionList/index.ts";
 export * from "./components/Disclosure/index.ts";
 export * from "./components/Dialog/index.ts";
+export * from "./components/DiskLayoutBar/index.ts";
 export * from "./components/Drawer/index.ts";
 export * from "./components/DropZone/index.ts";
 export * from "./components/EmptyState/index.ts";

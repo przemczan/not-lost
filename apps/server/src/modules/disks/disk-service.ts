@@ -3,6 +3,7 @@ import type {
   DestroyPoolResponse,
   DiskAddition,
   DiskDetail,
+  DiskLayout,
   DiskState,
   DiskSummary,
   PoolDetail,
@@ -18,6 +19,7 @@ import { DevicesCore, type DiskDevicesOptions } from "./devices-core.ts";
 import { DiskSide } from "./disk-side.ts";
 import { toSummary } from "./disk-state.ts";
 import { HealthReads } from "./health-reads.ts";
+import { readDiskLayout } from "./layout.ts";
 import { poolsOfDisk, requireDisk, requirePool } from "./links.ts";
 import { MirrorDiskChanges } from "./mirror-disk.ts";
 import { PoolSide } from "./pool-side.ts";
@@ -115,6 +117,12 @@ class DevicesService implements DiskDevices {
   get(diskId: string): DiskDetail | null {
     const disk = getDisk(this.#core.db, diskId);
     return disk === undefined ? null : this.#core.disk(disk);
+  }
+
+  async layout(diskId: string, options: { readonly onUnreadable?: (error: unknown) => void } = {}): Promise<DiskLayout | null> {
+    const disk = getDisk(this.#core.db, diskId);
+    if (disk === undefined) return null;
+    return readDiskLayout(this.#core, disk, options.onUnreadable ?? (() => undefined));
   }
 
   state(diskId: string): DiskState {

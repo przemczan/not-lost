@@ -82,7 +82,9 @@ function notExposed(reason: string): Exposure {
 }
 
 function colorExposure(token: Token): Exposure {
-  if (token.name.startsWith("chart-")) return notExposed("Charts are not ported yet; the first chart exposes these.");
+  // The DiskLayoutBar draws free space in the track colour, so chart-track is exposed ahead of the charts.
+  if (token.name.startsWith("chart-") && token.name !== "chart-track")
+    return notExposed("Charts are not ported yet; the first chart exposes these.");
   // A literal value is a ramp step; aliases are references or per-theme values.
   if (!isThemed(token.value) && !token.value.startsWith("{")) return notExposed("A ramp: use it through the semantic aliases.");
   return themeVariable(`--color-${colorRenames[token.name] ?? token.name}`);

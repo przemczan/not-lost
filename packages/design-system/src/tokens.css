@@ -72,6 +72,7 @@
   --fg-disabled: var(
     --gray-400
   ); /* Disabled labels only (3.5:1 light, 2.2:1 dark on surface: below 4.5:1, which WCAG exempts for disabled controls). */
+  --fg-on-category: var(--white); /* Text on the category-* fills, such as sizes inside a DiskLayoutBar (4.9:1 or more). */
   --fg-inverse: var(--white); /* Text on surface-inverse. */
   --fg-on-accent: var(
     --white
@@ -138,6 +139,14 @@
   --chart-grid: var(--gray-100); /* Dashed chart gridlines. */
   --chart-axis: var(--gray-500); /* Chart axis labels, 11px (5.4:1 light, 5.1:1 dark on surface). */
   --chart-track: var(--gray-100); /* Donut and progress tracks behind the value. */
+  --category-1: #2563c9; /* Categorical colours for things that are told apart by colour only (partitions, Pools), never status or meaning; fixed order. 4.9:1 or more on surface in both themes. Category 1 (blue). */
+  --category-2: #a3600c; /* Category 2 (ochre). */
+  --category-3: #0b7d6b; /* Category 3 (teal). */
+  --category-4: #8456d2; /* Category 4 (violet). */
+  --category-5: #bd3a89; /* Category 5 (magenta). */
+  --category-6: #527a18; /* Category 6 (olive). */
+  --category-7: #157793; /* Category 7 (cyan). */
+  --category-8: #86654a; /* Category 8 (brown). */
   --space-0: 0; /* No gap. */
   --space-px: 1px; /* 1px step. */
   --space-0-5: 2px; /* 2px step. */
@@ -263,6 +272,7 @@
   --fg-2: var(--gray-300);
   --fg-3: var(--gray-400);
   --fg-disabled: var(--gray-600);
+  --fg-on-category: var(--gray-950);
   --fg-inverse: var(--gray-950);
   --border: var(--gray-800);
   --border-subtle: #1e1e1c;
@@ -300,6 +310,14 @@
   --chart-grid: var(--gray-800);
   --chart-axis: var(--gray-400);
   --chart-track: var(--gray-800);
+  --category-1: #6e9bf0;
+  --category-2: #e8a04a;
+  --category-3: #3cc4a8;
+  --category-4: #a98beb;
+  --category-5: #e77dba;
+  --category-6: #94c255;
+  --category-7: #4eb8d8;
+  --category-8: #bf9c7a;
   --shadow-1: 0 0 0 1px rgba(255, 255, 255, 0.04);
   --shadow-2: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-3: 0 16px 40px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);

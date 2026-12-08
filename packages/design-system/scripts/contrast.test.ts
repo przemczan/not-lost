@@ -37,6 +37,14 @@ const pairs = [
   { foreground: "accent", background: "bg", minimum: 3 },
   { foreground: "accent", background: "sidebar-bg", minimum: 3 },
   { foreground: "accent", background: "surface-sunken", minimum: 3 },
+  // The categorical palette fills DiskLayoutBar segments on cards (WCAG 1.4.11).
+  ...([1, 2, 3, 4, 5, 6, 7, 8] as const).flatMap(
+    (index) =>
+      [
+        { foreground: `category-${index}`, background: "surface", minimum: 3 },
+        { foreground: "fg-on-category", background: `category-${index}`, minimum: 4.5 },
+      ] as const,
+  ),
 ] as const;
 
 describe("token contrast (WCAG)", () => {

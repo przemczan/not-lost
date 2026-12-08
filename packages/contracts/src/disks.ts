@@ -390,6 +390,39 @@ export const listDisksRoute = { method: "GET", path: "/api/disks", response: dis
 /** `GET /api/disks/:diskId`; 404 `not-found`. */
 export const getDiskRoute = { method: "GET", path: "/api/disks/:diskId", response: diskDetailSchema } as const;
 
+/** A partition on the Disk as the host reads it, and the Pool whose member it is. */
+export const diskLayoutPartitionSchema = z.strictObject({
+  number: z.number().int().positive(),
+  sizeBytes: z.number().int().nonnegative(),
+  poolId: z.string().nullable(),
+});
+
+export type DiskLayoutPartition = z.infer<typeof diskLayoutPartitionSchema>;
+
+/** Why a Disk's layout wasn't read: it isn't awake, isn't plugged in, or the host couldn't read it. */
+export const diskLayoutUnreadReasonSchema = z.enum(["asleep", "not-found", "unreadable"]);
+
+export type DiskLayoutUnreadReason = z.infer<typeof diskLayoutUnreadReasonSchema>;
+
+/**
+ * A Disk's partitions and the Pool on each, read from the host only while the Disk is awake (reading
+ * would wake it). `wholeDiskPoolId` is the Pool using the Whole disk, with no partitions of its own.
+ */
+export const diskLayoutSchema = z.discriminatedUnion("read", [
+  z.strictObject({
+    read: z.literal(true),
+    sizeBytes: z.number().int().nonnegative(),
+    partitions: z.array(diskLayoutPartitionSchema),
+    wholeDiskPoolId: z.string().nullable(),
+  }),
+  z.strictObject({ read: z.literal(false), reason: diskLayoutUnreadReasonSchema }),
+]);
+
+export type DiskLayout = z.infer<typeof diskLayoutSchema>;
+
+/** `GET /api/disks/:diskId/layout`; 404 `not-found` for an unknown Disk. */
+export const getDiskLayoutRoute = { method: "GET", path: "/api/disks/:diskId/layout", response: diskLayoutSchema } as const;
+
 export const updateDiskBodySchema = z.strictObject({
   label: z.string().optional(),
   sleepWhenIdle: z.boolean().optional(),

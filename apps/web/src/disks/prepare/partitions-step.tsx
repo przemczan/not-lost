@@ -1,5 +1,17 @@
 import { MAX_NEW_PARTITIONS, type DiskPreparation, type WritePartitionsBody } from "@notlost/contracts";
-import { Alert, Button, DataTable, Icon, IconButton, QuotaMeter, RadioGroup, type DataTableColumn } from "@notlost/design-system";
+import {
+  Alert,
+  Button,
+  CategorySwatch,
+  categoryOfPartition,
+  DataTable,
+  DiskLayoutBar,
+  Icon,
+  IconButton,
+  RadioGroup,
+  type DataTableColumn,
+  type DiskLayoutSegment,
+} from "@notlost/design-system";
 import { useId, useState } from "react";
 import { ApiError } from "../requests.ts";
 import { bytesTyped, SizeInput, type SizeAmount } from "../../ui/index.ts";
@@ -18,6 +30,30 @@ export function partitionBytes(size: SizeAmount): number | null {
   return rounded > 0 ? rounded : null;
 }
 
+/**
+ * The partitions to be written, in the disk's order: each fixed size typed so far, then the rest of the disk, which
+ * isn't drawn once the fixed sizes leave nothing for it.
+ */
+export function layoutSegments(bytes: readonly (number | null)[], diskBytes: number): DiskLayoutSegment[] {
+  const fixed = bytes.flatMap((sizeBytes, index) =>
+    sizeBytes === null
+      ? []
+      : [{ key: `p${index + 1}`, name: `Partition ${index + 1}`, sizeBytes, category: categoryOfPartition(index + 1) }],
+  );
+  const restBytes = diskBytes - fixed.reduce((sum, segment) => sum + segment.sizeBytes, 0);
+  if (restBytes <= 0) return fixed;
+  const restNumber = bytes.length + 1;
+  return [
+    ...fixed,
+    {
+      key: "rest",
+      name: `Partition ${restNumber} · rest of the disk`,
+      sizeBytes: restBytes,
+      category: categoryOfPartition(restNumber),
+    },
+  ];
+}
+
 type Row = { readonly kind: "fixed"; readonly index: number } | { readonly kind: "rest" };
 
 const emptySize: SizeAmount = { amount: "", unit: "TB" };
@@ -29,7 +65,7 @@ export interface PartitionsStepProps {
 
 /**
  * Partitions: Whole disk, where `zpool create` makes its own table, or a table of sizes whose last row is the rest of
- * the disk, with the fixed sizes as a meter against the disk's size.
+ * the disk, drawn as the disk's layout: every partition with a size, and the rest of the disk.
  */
 export function PartitionsStep({ preparation, backOut }: PartitionsStepProps) {
   const baseId = useId();
@@ -70,7 +106,12 @@ export function PartitionsStep({ preparation, backOut }: PartitionsStepProps) {
     {
       key: "number",
       header: "Partition",
-      render: (row) => <span id={labelId(row)}>{`Partition ${numberOf(row)}`}</span>,
+      render: (row) => (
+        <span className="inline-flex items-center gap-2">
+          <CategorySwatch category={categoryOfPartition(numberOf(row))} />
+          <span id={labelId(row)}>{`Partition ${numberOf(row)}`}</span>
+        </span>
+      ),
     },
     {
       key: "size",
@@ -159,7 +200,7 @@ export function PartitionsStep({ preparation, backOut }: PartitionsStepProps) {
             </Button>
             <span className="type-body-sm text-fg-3">Sizes are rounded down to whole MiB.</span>
           </div>
-          {diskBytes !== null && <QuotaMeter label="Fixed sizes" usedBytes={fixedBytes} limitBytes={diskBytes} />}
+          {diskBytes !== null && <DiskLayoutBar label="Disk layout" sizeBytes={diskBytes} segments={layoutSegments(bytes, diskBytes)} />}
           {over && <Alert tone="danger">The sizes add up to the disk's size or more, so nothing is left for the rest of the disk.</Alert>}
         </>
       )}

@@ -1,4 +1,4 @@
-import type { DiskDetail, DiskLease } from "@notlost/contracts";
+import type { DiskDetail, DiskLayout, DiskLease } from "@notlost/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
@@ -23,6 +23,12 @@ const lease = (overrides: Partial<DiskLease>): DiskLease => ({
   ...overrides,
 });
 const awake = { power: "awake", poolImported: true } as const;
+/** A Partitions and pools row's first three cells: Partition, Size and Pool. */
+const partitionSizeAndPool = (row: HTMLElement) =>
+  within(row)
+    .getAllByRole("cell")
+    .slice(0, 3)
+    .map((cell) => cell.textContent);
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 
 describe("Disk › Overview", () => {
@@ -169,6 +175,93 @@ describe("Disk › Overview", () => {
     expect(screen.getByText("Resilvering while it runs")).toBeTruthy();
   });
 
+  it("draws an awake disk's layout, with the Pool on each partition and free space, above the table", async () => {
+    const [tank, media] = makeTwoPools();
+    const layout: DiskLayout = {
+      read: true,
+      sizeBytes: 4_000_000_000_000,
+      partitions: [
+        { number: 1, sizeBytes: 2_000_000_000_000, poolId: "p1" },
+        { number: 2, sizeBytes: 1_500_000_000_000, poolId: "p2" },
+        { number: 3, sizeBytes: 400_000_000_000, poolId: null },
+      ],
+      wholeDiskPoolId: null,
+    };
+    mockApi({ ...serve(makeDisk({ state: awake, pools: [tank, media] })), "GET /api/disks/d1/layout": () => Response.json(layout) });
+    renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
+    const bar = await card.findByRole("img", {
+      name: "Disk layout: Partition 1, 2 TB; Partition 2, 1.5 TB; Partition 3, 400 GB; Free, 100 GB",
+    });
+    expect([...bar.children].map((segment) => segment.getAttribute("data-category"))).toEqual(["1", "2", "3", "free"]);
+    const legend = within(card.getByRole("list"));
+    expect(legend.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Partition 12 TBtank",
+      "Partition 21.5 TBmedia",
+      "Partition 3400 GBNo pool",
+      "Free100 GB",
+    ]);
+    const table = within(card.getByRole("table", { name: "Partitions and pools on this disk" }));
+    expect(table.getAllByRole("row").slice(1).map(partitionSizeAndPool)).toEqual([
+      ["Partition 1", "2.0 TB", "tank"],
+      ["Partition 2", "1.5 TB", "media"],
+      ["Partition 3", "400 GB", "No pool"],
+    ]);
+    expect(card.queryByText("Sizes are read when the disk wakes.")).toBeNull();
+  });
+
+  it("lists an asleep disk's stored Pools with their Partition, without reading its layout", async () => {
+    const [tank, media] = makeTwoPools();
+    const calls = mockApi(serve(makeDisk({ pools: [media, tank] })));
+    renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
+    expect(card.getByText("Sizes are read when the disk wakes.")).toBeTruthy();
+    expect(card.queryByRole("img", { name: /Disk layout/ })).toBeNull();
+    const table = within(card.getByRole("table", { name: "Partitions and pools on this disk" }));
+    expect(table.getAllByRole("row").slice(1).map(partitionSizeAndPool)).toEqual([
+      ["Partition 1", "—", "tank"],
+      ["Partition 2", "—", "media"],
+    ]);
+    expect(calls.some((call) => call.url.endsWith("/layout"))).toBe(false);
+  });
+
+  it("reads the layout once the disk's events say it woke", async () => {
+    const layout: DiskLayout = { read: true, sizeBytes: 2_000_000_000_000, partitions: [], wholeDiskPoolId: "p1" };
+    mockApi({ ...serve(makeDisk()), "GET /api/disks/d1/layout": () => Response.json(layout) });
+    renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
+    expect(card.getByText("Sizes are read when the disk wakes.")).toBeTruthy();
+    act(() => MockEventSource.at("/api/disks/events").emit("disk.state", { type: "disk.state", disk: makeDisk({ state: awake }) }));
+    expect(await card.findByRole("img", { name: "Disk layout: Whole disk, 2 TB" })).toBeTruthy();
+    expect(card.queryByText("Sizes are read when the disk wakes.")).toBeNull();
+  });
+
+  it("keeps a Whole-disk Pool on its one row, with Open pool", async () => {
+    const layout: DiskLayout = { read: true, sizeBytes: 2_000_000_000_000, partitions: [], wholeDiskPoolId: "p1" };
+    mockApi({ ...serve(makeDisk({ state: awake })), "GET /api/disks/d1/layout": () => Response.json(layout) });
+    renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
+    expect(await card.findByRole("img", { name: "Disk layout: Whole disk, 2 TB" })).toBeTruthy();
+    expect(card.getAllByRole("row")).toHaveLength(2);
+    expect(card.getByRole("link", { name: "Open pool tank" }).getAttribute("href")).toBe("/pools/p1");
+  });
+
+  it("says why an awake disk's layout wasn't read", async () => {
+    mockApi({
+      ...serve(makeDisk({ state: awake })),
+      "GET /api/disks/d1/layout": () => Response.json({ read: false, reason: "unreadable" } satisfies DiskLayout),
+    });
+    renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
+    expect(await card.findByText("The disk's partitions couldn't be read.")).toBeTruthy();
+    expect(card.getByRole("link", { name: "Open pool tank" })).toBeTruthy();
+  });
+
   it("lists the disk's Pools, each with Open pool", async () => {
     mockApi(
       serve(
@@ -180,7 +273,7 @@ describe("Disk › Overview", () => {
     );
     renderApp("/disks/d1");
 
-    const card = within(await screen.findByRole("region", { name: "Pools" }));
+    const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
     expect(card.getByRole("link", { name: "Open pool tank" }).getAttribute("href")).toBe("/pools/p1");
     expect(card.getByRole("link", { name: "Open pool media" }).getAttribute("href")).toBe("/pools/p2");
     expect(card.getByRole("link", { name: "media" }).getAttribute("href")).toBe("/pools/p2");

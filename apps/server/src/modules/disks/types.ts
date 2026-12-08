@@ -7,6 +7,7 @@ import type {
   DiskAddition,
   DiskPreparation,
   DiskDetail,
+  DiskLayout,
   DiskProblemCode,
   DiskState,
   DiskSummary,
@@ -157,6 +158,11 @@ export interface DiskDevices {
   // Disks
   list(): DiskSummary[];
   get(diskId: string): DiskDetail | null;
+  /**
+   * The Disk's partitions and the Pool on each, read from the host only while it is awake; null for an unknown Disk. A
+   * failed read is `unreadable`, its error handed to `onUnreadable`.
+   */
+  layout(diskId: string, options?: { readonly onUnreadable?: (error: unknown) => void }): Promise<DiskLayout | null>;
   /** Throws `DiskError("unknown-disk")`. */
   state(diskId: string): DiskState;
   /** Called on every change of a Disk's state, settings or Pools, and when a Disk is added. Returns the unsubscribe. */

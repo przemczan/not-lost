@@ -19,6 +19,7 @@ import {
   Button,
   ButtonLink,
   Card,
+  CategorySwatch,
   Checkbox,
   CodeInput,
   Combobox,
@@ -26,6 +27,7 @@ import {
   DataTable,
   DescriptionList,
   Dialog,
+  DiskLayoutBar,
   Disclosure,
   Drawer,
   DropZone,
@@ -476,6 +478,19 @@ const cases: Readonly<Record<string, Case>> = {
   PublicLayout: { element: <PublicLayout>Content</PublicLayout> },
   ProgressBar: { element: <ProgressBar label="Upload of report.pdf" value={40} /> },
   QuotaMeter: { element: <QuotaMeter usedBytes={4_200_000_000} limitBytes={10_000_000_000} /> },
+  DiskLayoutBar: {
+    element: (
+      <DiskLayoutBar
+        label="Disk layout"
+        sizeBytes={4_000_000_000_000}
+        segments={[
+          { key: "1", name: "Partition 1", sizeBytes: 3_000_000_000_000, category: 1 },
+          { key: "free", name: "Free", sizeBytes: 1_000_000_000_000, category: "free" },
+        ]}
+      />
+    ),
+  },
+  CategorySwatch: { element: <CategorySwatch category={2} /> },
   DropZone: {
     element: <DropZone onFiles={() => undefined} description="Into Photos" />,
     interact: async () => {

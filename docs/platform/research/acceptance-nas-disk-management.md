@@ -153,7 +153,7 @@ Each was fixed in this change, with a test. The NAS runs 1.16.0, which has none 
 - **Helper exposure 5.1** (`systemd-analyze security`, systemd 257, NotLost 1.16.0), up from 4.9 on 0.1.0: the helper now also runs disk preparation. Recorded in the [deployment spec](../deployment-spec.md#sandbox-the-helper-unit).
 - **Polling noise.** The helper's journal logs `usb.list` and `pool.listImported` about every 5 s while a page is open.
 - **The user's notes, for later Tasks:**
-  - The Partitions meter shows only the partitions with a fixed size; the one that takes the rest isn't drawn, so it isn't clear it will be made. Each partition should have its own colour and size on the bar. The design system has no categorical palette yet, so it wasn't fixed here.
+  - The Partitions meter shows only the partitions with a fixed size; the one that takes the rest isn't drawn, so it isn't clear it will be made. Each partition should have its own colour and size on the bar. The design system has no categorical palette yet, so it wasn't fixed here. **Fixed** by the Task "Show a disk's layout": the design system's categorical palette and `DiskLayoutBar` draw every partition, the rest of the disk included, each in its own colour with its size.
   - No way to add a Pool to a Disk already added ([platform README](../README.md#open-questions), open question 2).
   - No way to remove a Disk.
-  - A visual layout of a disk: its partitions and Pools.
+  - A visual layout of a disk: its partitions and Pools. **Fixed** by the same Task: Disk › Overview's Partitions and pools card draws the `DiskLayoutBar` while the disk is awake.

@@ -1,19 +1,9 @@
-import type { DiskDetail, PoolSummary } from "@notlost/contracts";
-import {
-  Alert,
-  Button,
-  Card,
-  DataTable,
-  DescriptionList,
-  QuotaMeter,
-  RadioGroup,
-  type DataTableColumn,
-  type DescriptionItem,
-} from "@notlost/design-system";
+import type { DiskDetail } from "@notlost/contracts";
+import { Alert, Button, Card, DescriptionList, QuotaMeter, RadioGroup, type DescriptionItem } from "@notlost/design-system";
 import type { UseMutationResult } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import { poolLayoutLine, poolPath, poolStateBadge, PoolStateBadge } from "../pools/index.ts";
+import { poolPath, poolStateBadge } from "../pools/index.ts";
 import { DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
 import { AskDialog } from "./ask-dialog.tsx";
@@ -23,6 +13,7 @@ import { diskUrl } from "./disk-queries.ts";
 import { useDisk } from "./disk-layout.tsx";
 import { DiskStateBadge } from "./disk-state-badge.tsx";
 import { formatSize } from "./format-bytes.ts";
+import { PartitionsAndPoolsCard } from "./partitions-and-pools-card.tsx";
 import { StepList } from "./step-list.tsx";
 import { errorMessage, useAskingWrite, useDiskWrite, type WriteAsk } from "./use-disk-action.ts";
 import { WakingPanel } from "./waking-panel.tsx";
@@ -205,53 +196,6 @@ function PowerCard({ disk, wake }: { readonly disk: DiskDetail; readonly wake: W
   );
 }
 
-const poolColumns: DataTableColumn<PoolSummary>[] = [
-  {
-    key: "pool",
-    header: "Pool",
-    render: (pool) => (
-      <Link to={poolPath(pool.id)} className="type-mono text-fg-1 hover:underline">
-        {pool.name}
-      </Link>
-    ),
-  },
-  { key: "layout", header: "Layout", render: (pool) => poolLayoutLine(pool) },
-  { key: "state", header: "State", render: (pool) => <PoolStateBadge pool={pool} /> },
-  {
-    key: "space",
-    header: "Space",
-    render: (pool) =>
-      pool.space === null || pool.space.sizeBytes <= 0 ? (
-        MISSING_VALUE
-      ) : (
-        <QuotaMeter label={`Space of ${pool.name}`} usedBytes={pool.space.allocatedBytes} limitBytes={pool.space.sizeBytes} />
-      ),
-  },
-  {
-    key: "open",
-    header: <span className="sr-only">Open</span>,
-    align: "right",
-    render: (pool) => (
-      <Link to={poolPath(pool.id)} aria-label={`Open pool ${pool.name}`} className="type-label text-fg-1 underline">
-        Open pool
-      </Link>
-    ),
-  },
-];
-
-/** The Pools on the Disk, each with Open pool. */
-function PoolsCard({ disk }: { readonly disk: DiskDetail }) {
-  return (
-    <Card title="Pools" padding={disk.pools.length > 0 ? "none" : "md"}>
-      {disk.pools.length === 0 ? (
-        <p className="m-0 type-body text-fg-3">No pool on this disk.</p>
-      ) : (
-        <DataTable columns={poolColumns} rows={[...disk.pools]} rowKey="id" density="compact" caption="Pools on this disk" />
-      )}
-    </Card>
-  );
-}
-
 function SpaceAndHealthCard({ disk }: { readonly disk: DiskDetail }) {
   const space = disk.state.space;
   return (
@@ -301,7 +245,10 @@ export function DiskOverviewPage() {
       <div className="grid gap-4 md:grid-cols-2">
         <PowerCard disk={disk} wake={wake} />
         <DiskQueueCard diskId={disk.id} />
-        <PoolsCard disk={disk} />
+        {/* Seven columns and the layout bar need the page's whole width. */}
+        <div className="md:col-span-2">
+          <PartitionsAndPoolsCard disk={disk} />
+        </div>
         <SpaceAndHealthCard disk={disk} />
         <DiskRecentRuns diskId={disk.id} />
         <DetailsCard disk={disk} />

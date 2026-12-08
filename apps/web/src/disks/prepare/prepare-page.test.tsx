@@ -234,7 +234,7 @@ describe("Prepare a disk", () => {
       expect(steps().getByText("Whole disk")).toBeTruthy();
     });
 
-    it("writes the sizes typed, rounded to whole MiB, with the rest of the disk last, and meters the fixed sizes", async () => {
+    it("writes the sizes typed, rounded to whole MiB, with the rest of the disk last, and draws the disk's layout", async () => {
       const calls = mockApi({ ...base, [`GET ${PREP}`]: serve(wiped()), [`POST ${PREP}/partitions`]: serve(atPools()) });
       renderApp("/disks/prepare?busId=2-1");
 
@@ -247,8 +247,10 @@ describe("Prepare a disk", () => {
       fireEvent.change(sizes[0] ?? document.body, { target: { value: "1" } });
       fireEvent.change(sizes[1] ?? document.body, { target: { value: "500" } });
       fireEvent.change(screen.getAllByRole("combobox", { name: /unit/ })[1] ?? document.body, { target: { value: "GB" } });
-      expect(screen.getByRole("progressbar", { name: "Fixed sizes" })).toBeTruthy();
-      expect(screen.getByText("1.5 / 4 TB")).toBeTruthy();
+      const layout = screen.getByRole("img", {
+        name: "Disk layout: Partition 1, 1 TB; Partition 2, 500 GB; Partition 3 · rest of the disk, 2.5 TB",
+      });
+      expect([...layout.children].map((segment) => segment.getAttribute("data-category"))).toEqual(["1", "2", "3"]);
 
       fireEvent.click(screen.getByRole("button", { name: "Write partitions" }));
       await screen.findByRole("textbox", { name: "Pool name for Partition 1" });
@@ -265,8 +267,10 @@ describe("Prepare a disk", () => {
       fireEvent.click(screen.getByRole("button", { name: "Write partitions" }));
       expect(screen.getByText("Enter a size above 0.")).toBeTruthy();
 
+      expect(screen.getByRole("img", { name: "Disk layout: Partition 2 · rest of the disk, 4 TB" })).toBeTruthy();
       fireEvent.change(screen.getByRole("textbox", { name: "Partition 1" }), { target: { value: "5" } });
       expect(screen.getByText(/nothing is left for the rest of the disk/)).toBeTruthy();
+      expect(screen.getByRole("img", { name: "Disk layout: Partition 1, 5 TB" })).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Write partitions" }));
       expect(calls.some((call) => call.method === "POST")).toBe(false);
     });

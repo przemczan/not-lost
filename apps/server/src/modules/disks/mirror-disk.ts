@@ -28,6 +28,7 @@ import type { DevicesCore } from "./devices-core.ts";
 import { isPoolImported, isPoolReadOnly } from "./disk-state.ts";
 import { commandRan } from "./errors.ts";
 import { poolsOfDisk } from "./links.ts";
+import { isWholeDiskMember, partitionOfMember } from "./member-partition.ts";
 import { degradedMessageOf, memberLabel } from "./mirror-problems.ts";
 import { poolKey } from "./operation-queue.ts";
 import type { PoolStatusReads } from "./pool-status.ts";
@@ -415,13 +416,8 @@ export class MirrorDiskChanges implements MirrorDiskFlows {
     } catch {
       return null;
     }
-    if (row.wholeDisk === true || (row.partitionUuid === null && row.partitionNumber === null)) return layout.sizeBytes;
-    const partition = layout.partitions.find((candidate) =>
-      row.partitionUuid !== null
-        ? candidate.uuid.toLowerCase() === row.partitionUuid.toLowerCase()
-        : candidate.number === row.partitionNumber,
-    );
-    return partition?.sizeBytes ?? null;
+    if (isWholeDiskMember(row)) return layout.sizeBytes;
+    return partitionOfMember(row, layout.partitions)?.sizeBytes ?? null;
   }
 
   async #devices(): Promise<UsbDevice[]> {

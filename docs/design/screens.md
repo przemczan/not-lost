@@ -264,9 +264,11 @@ em dash. Sizes are decimal (GB, TB), as disk makers print them.
   3. **Partitions:** a `RadioGroup`: **Whole disk** (one Pool; NotLost writes no partition table,
      as `zpool create` makes its own) or **Several partitions**. Several shows a table of
      partitions, each with its number, a size (`Input` with a GB or TB `Select`) and a remove
-     button, the last one "Rest of the disk"; **Add partition** up to 16; a `QuotaMeter`, **Fixed
-     sizes**, of the sizes typed against the disk's size. Rest of the disk isn't counted, so the
-     meter's warning and danger tones mean the last partition is getting small. Sizes are rounded
+     button, the last one "Rest of the disk", each number with its colour's swatch; **Add partition**
+     up to 16; a `DiskLayoutBar`, **Disk layout**, drawing every partition with a valid size and
+     the rest of the disk ("Partition 3 · rest of the disk", the disk's size less the fixed sizes),
+     each in its own colour with its size. When the sizes reach the disk's size the rest isn't
+     drawn and the danger `Alert` says nothing is left for it. Sizes are rounded
      down to whole MiB, as the hint says. Errors: a size of 0, the sizes over the disk's size. **Write partitions** runs
      `disk.writePartitionTable`, with the steps and a `ProgressBar`; Whole disk goes straight to
      Pools. Failed: the host's message and Try again. Back out: **Cancel**; the disk keeps the
@@ -327,7 +329,9 @@ badge, and its model and size. Its Pools have their own page, [Pool](#pool).
 - **Shows:**
   - **Power** card: the state, and **What keeps it awake**: each leased Pool on it with its lease
     (a run, a browse session, a wake by hand, a resilver or a scrub), each with until when;
-  - **Partitions and pools:** a `DataTable` of Partition ("Partition 1", or "Whole disk"), Size,
+  - **Partitions and pools:** while the layout is read, a `DiskLayoutBar` of the Disk's partitions,
+    each with its Pool (or "No pool") in the legend, and free space; under it a `DataTable` of
+    Partition ("Partition 1", or "Whole disk", with its colour's swatch), Size,
     Pool (its name as a link, or "No pool"), Layout (Single, or "Mirror with Backup B"), State
     (Not imported, Imported, Degraded, or the Pool's problem) and Space (`QuotaMeter`). Partitions
     are read from the host while the Disk is awake; asleep, the card shows the Pools from what is
@@ -1020,7 +1024,6 @@ Each screen above uses only `@notlost/design-system` exports. Where one is missi
 | Grouped or nested `DataTable` rows       | Disks (the Pools of a Disk)                 | one line per Pool inside the Pools, Space and run cells                |
 | A tree in `DataTable`                    | Datasets, Zvols                             | the Name cell's `render` indents by level; `Tooltip` has the full name |
 | A size input with units                  | Partitions, Quota, Reservation, Zvol size   | `Input` (number) beside a GB or TB `Select`                            |
-| A segmented bar of a disk's partitions   | Prepare a disk › Partitions                 | the partitions table and a `QuotaMeter` of the fixed sizes             |
 | A second line in a `LaneTimeline` label  | Schedule timeline (a Pool's Disks)          | the Pool's name alone; its Disks in a `Tooltip`                        |
 | A countdown                              | Typed confirmation dialog                   | the expiry as a time in the footnote ("expires at 14:35")              |
 | An icon for a Pool, a Dataset and a Zvol | nowhere yet                                 | Pools aren't in the sidebar; tables and menus need none                |

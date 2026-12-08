@@ -2,6 +2,7 @@ import {
   diskDetailSchema,
   diskAdditionSchema,
   diskListSchema,
+  getDiskLayoutRoute,
   listUsbDisksRoute,
   type DiskAddition,
   type DiskDetail,
@@ -15,6 +16,7 @@ import { fetchJson } from "../fetch-json.ts";
 
 export const disksQueryKey = ["disks"] as const;
 export const diskQueryKey = (diskId: string) => ["disks", diskId] as const;
+export const diskLayoutQueryKey = (diskId: string) => ["disks", diskId, "layout"] as const;
 export const additionQueryKey = (additionId: string) => ["disk-additions", additionId] as const;
 export const usbDisksQueryKey = ["usb-disks"] as const;
 export const poolsQueryKey = ["pools"] as const;
@@ -61,6 +63,18 @@ export function useDiskQuery(diskId: string) {
   });
 }
 
+/**
+ * The Disk's partitions and the Pool on each, asked for only while the Disk is awake: reading the layout spins the
+ * disk up. `writeDisk` reads it again when the Disk wakes or its Pools change.
+ */
+export function useDiskLayoutQuery(diskId: string, awake: boolean) {
+  return useQuery({
+    queryKey: diskLayoutQueryKey(diskId),
+    queryFn: () => fetchJson(getDiskLayoutRoute.response, diskUrl(diskId, "/layout")),
+    enabled: awake,
+  });
+}
+
 export function useAdditionQuery(additionId: string) {
   const refetchInterval = usePollInterval();
   return useQuery({
@@ -80,6 +94,7 @@ export function useUsbDisksQuery() {
 /** NotLost forgot the Disk, as its last Pool was destroyed (devices 0011): it leaves the lists, and so do its Pools. */
 export function forgetDisk(queryClient: QueryClient, diskId: string): void {
   queryClient.removeQueries({ queryKey: diskQueryKey(diskId), exact: true });
+  queryClient.removeQueries({ queryKey: diskLayoutQueryKey(diskId), exact: true });
   queryClient.setQueryData<DiskList>(disksQueryKey, (list) => list && { disks: list.disks.filter((item) => item.id !== diskId) });
   void queryClient.invalidateQueries({ queryKey: poolsQueryKey, exact: true });
   void queryClient.invalidateQueries({ queryKey: usbDisksQueryKey });
@@ -87,7 +102,11 @@ export function forgetDisk(queryClient: QueryClient, diskId: string): void {
 
 /** Writes a disk the server pushed into the list and the detail the screens read. */
 export function writeDisk(queryClient: QueryClient, disk: DiskDetail): void {
+  const previous = queryClient.getQueryData<DiskDetail>(diskQueryKey(disk.id));
   queryClient.setQueryData<DiskDetail>(diskQueryKey(disk.id), disk);
+  if (previous !== undefined && layoutInputsChanged(previous, disk)) {
+    void queryClient.invalidateQueries({ queryKey: diskLayoutQueryKey(disk.id), exact: true });
+  }
   queryClient.setQueryData<DiskList>(disksQueryKey, (list) => {
     if (list === undefined) return list;
     const summary = { id: disk.id, label: disk.label, model: disk.model, poolName: disk.poolName, state: disk.state, pools: disk.pools };
@@ -102,6 +121,14 @@ export function writeDisk(queryClient: QueryClient, disk: DiskDetail): void {
     // The detail's own fields, such as why Destroy pool is refused, follow the state the server derives them from.
     if (detailInputsChanged(detail, pool)) void queryClient.invalidateQueries({ queryKey: poolQueryKey(pool.id), exact: true });
   }
+}
+
+const poolIds = (detail: DiskDetail): string => detail.pools.map((pool) => pool.id).join(" ");
+
+/** Whether the Disk woke, or a Pool came onto it or left it, so its layout is read again. */
+function layoutInputsChanged(previous: DiskDetail, disk: DiskDetail): boolean {
+  const woke = previous.state.power !== "awake" && disk.state.power === "awake";
+  return woke || poolIds(previous) !== poolIds(disk);
 }
 
 const runHolders = (summary: PoolSummary): number => summary.leases.filter((lease) => lease.kind === "run").length;

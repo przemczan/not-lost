@@ -29,6 +29,7 @@ import {
   diskListSchema,
   exportPoolRoute,
   getAdditionRoute,
+  getDiskLayoutRoute,
   getDiskRoute,
   getPoolRoute,
   getPoolStatusRoute,
@@ -291,6 +292,23 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
     handler: (request, reply) => {
       const disk = disks.get(request.params.diskId);
       if (disk !== null) return disk;
+      void reply.code(404).send(notFoundBody);
+      return undefined;
+    },
+  });
+
+  typed.route({
+    method: getDiskLayoutRoute.method,
+    url: getDiskLayoutRoute.path,
+    schema: { params: diskIdParamsSchema, response: { 200: getDiskLayoutRoute.response, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      const layout = await disks.layout(request.params.diskId, {
+        onUnreadable: (error) => {
+          request.log.warn({ err: error }, "A disk's layout could not be read.");
+        },
+      });
+      if (layout !== null) return layout;
       void reply.code(404).send(notFoundBody);
       return undefined;
     },

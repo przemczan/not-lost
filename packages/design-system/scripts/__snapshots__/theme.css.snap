@@ -56,6 +56,7 @@
   --color-fg-2: var(--fg-2);
   --color-fg-3: var(--fg-3);
   --color-fg-disabled: var(--fg-disabled);
+  --color-fg-on-category: var(--fg-on-category);
   --color-fg-inverse: var(--fg-inverse);
   --color-fg-on-accent: var(--fg-on-accent);
   --color-border: var(--border);
@@ -103,6 +104,15 @@
   --color-overlay: var(--overlay);
   --color-positive: var(--positive);
   --color-negative: var(--negative);
+  --color-chart-track: var(--chart-track);
+  --color-category-1: var(--category-1);
+  --color-category-2: var(--category-2);
+  --color-category-3: var(--category-3);
+  --color-category-4: var(--category-4);
+  --color-category-5: var(--category-5);
+  --color-category-6: var(--category-6);
+  --color-category-7: var(--category-7);
+  --color-category-8: var(--category-8);
   --spacing: var(--space-1);
   --spacing-control-xs: var(--control-xs);
   --spacing-control-sm: var(--control-sm);
