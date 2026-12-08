@@ -15,7 +15,7 @@ import {
 } from "@notlost/design-system";
 import { useId } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
-import { ADD_DISK_PATH, errorMessage, formatSize, ImportAnyway, partitionLabel } from "../disks/index.ts";
+import { ADD_DISK_PATH, errorMessage, formatSize, ImportAnyway, partitionLabel, WakingPanel } from "../disks/index.ts";
 import { diskPath, DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
 import {
@@ -160,7 +160,7 @@ function PoolProblem({ pool, actions }: { readonly pool: PoolDetail; readonly ac
           title="Something went wrong"
           action={
             isPoolImported(pool.state) ? null : (
-              <Button variant="secondary" size="sm" loading={actions.wake.isPending} onClick={() => actions.wake.mutate()}>
+              <Button variant="secondary" size="sm" loading={actions.waking} onClick={() => actions.wake.mutate()}>
                 Try again
               </Button>
             )
@@ -597,6 +597,11 @@ export function PoolOverviewPage() {
       {pool.readOnly !== null && <ReadOnlyPool pool={pool} readOnly={pool.readOnly} actions={actions} />}
       <PoolProblem pool={pool} actions={actions} />
       <ActionErrors actions={actions} />
+      {actions.wakingProgress !== null && (
+        <Card title="Waking">
+          <WakingPanel progress={actions.wakingProgress} />
+        </Card>
+      )}
       <div className="grid items-start gap-4 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
           <StatusCard pool={pool} actions={actions} />

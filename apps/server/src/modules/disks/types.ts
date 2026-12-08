@@ -308,6 +308,8 @@ export interface DiskPreparations {
   get(busId: string): Promise<DiskPreparation>;
   wipe(busId: string, body: WipeDiskBody): Promise<DiskPreparation>;
   writePartitions(busId: string, body: WritePartitionsBody): Promise<DiskPreparation>;
+  /** Back on Pools: Partitions again, while no pool is created and nothing was written (Whole disk). */
+  backToPartitions(busId: string): Promise<DiskPreparation>;
   createPools(busId: string, body: CreatePoolsBody): Promise<DiskPreparation>;
   destroyPool(busId: string, body: DestroyPreparedPoolBody): Promise<DiskPreparation>;
   /** Starts Add disk; its progress is the preparation's `addition`. */

@@ -344,6 +344,22 @@ describe("ZFS file system argv", () => {
       expect(runner.argvs).toEqual([[...GET_PROPERTIES, "tank/data/child", "tank/data"]]);
     });
 
+    it("reads a pool's root alone, its default compression from zfs version, which it reads only once", async () => {
+      const root = { stdout: readFixture("zfs/get-properties-root.txt") };
+      const runner = new RecordingRunner()
+        .reply(root)
+        .reply({ stdout: readFixture("zfs/version-pve.txt") })
+        .reply(root);
+      const port = new ZfsFileSystem({ runner });
+      expect((await port.getProperties("tank")).compression).toMatchObject({ value: "lz4", valueIfInherited: "on" });
+      expect((await port.getProperties("tank")).compression).toMatchObject({ valueIfInherited: "on" });
+      expect(runner.argvs).toEqual([
+        [...GET_PROPERTIES, "tank"],
+        ["zfs", "version"],
+        [...GET_PROPERTIES, "tank"],
+      ]);
+    });
+
     it("sets every value in one zfs set and inherits each property in its own zfs inherit, never -r", async () => {
       const runner = new RecordingRunner().reply({ stdout: "filesystem\n" });
       await new ZfsFileSystem({ runner }).setProperties("tank/data", {
@@ -622,6 +638,25 @@ describe("ZFS file system argv", () => {
       });
     });
 
+    it("reads both trees again when the pool's devices change between them, as when a replace ends", async () => {
+      // The replace's old leaf is detached after the -P -L read: three leaves, then two.
+      const runner = new RecordingRunner()
+        .reply(statusOf("replacing-missing"))
+        .reply(guidStatusOf("degraded-missing"))
+        .reply(statusOf("degraded-missing"))
+        .reply(guidStatusOf("degraded-missing"));
+      const status = await new ZfsFileSystem({ runner, blockDevices }).poolStatus("vault");
+      expect(runner.argvs).toHaveLength(4);
+      expect(status.members.map((member) => member.vdevGuid)).toEqual(["111222333444555666", "222333444555666777"]);
+    });
+
+    it("gives up on a pool whose devices keep changing after three reads of both trees", async () => {
+      const runner = new RecordingRunner();
+      for (let read = 0; read < 3; read++) runner.reply(statusOf("replacing-missing")).reply(guidStatusOf("degraded-missing"));
+      await expect(new ZfsFileSystem({ runner, blockDevices }).poolStatus("vault")).rejects.toThrow(ZfsOperationFailed);
+      expect(runner.argvs).toHaveLength(6);
+    });
+
     it("marks the old and new leaf of a missing side being replaced, the old one with no device", async () => {
       const runner = new RecordingRunner().reply(statusOf("replacing-missing")).reply(guidStatusOf("replacing-missing"));
       const status = await new ZfsFileSystem({ runner, blockDevices }).poolStatus("vault");
@@ -632,11 +667,6 @@ describe("ZFS file system argv", () => {
         { vdevGuid: "333444555666777888", device: "/dev/sdd1", state: "online", replacing: "new" },
       ]);
       expect(status.scan).toMatchObject({ kind: "resilver", state: "running" });
-    });
-
-    it("fails when the two trees differ, as when a device changed in between", async () => {
-      const runner = new RecordingRunner().reply(statusOf("scrub-running")).reply(guidStatusOf("online-never-scrubbed"));
-      await expect(new ZfsFileSystem({ runner, blockDevices }).poolStatus("vault")).rejects.toBeInstanceOf(ZfsOperationFailed);
     });
 
     it("fails with not-found for a pool that isn't imported", async () => {

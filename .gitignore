@@ -6,5 +6,8 @@ coverage/
 .env
 .env.*
 
+# Agents' scratch files, such as host outputs before they're checked for serials and made fixtures.
+.scratch/
+
 # pnpm puts its store here when the run environment has no other place for it.
 .pnpm-store/

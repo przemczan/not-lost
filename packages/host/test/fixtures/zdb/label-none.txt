@@ -1,5 +1,5 @@
-# source: `zdb -l /dev/sdb` on OpenZFS 2.1, a disk whose pool is on its first partition (exit code 2)
-# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+# source: `zdb -l /dev/sdb` (exit code 2), a 16 TB USB disk whose pool `zpool create` made on the whole disk, so it is on partition 1
+# Recorded on the NAS (NotLost 1.16.0, OpenZFS 2.4.4-pve1, Debian 13.8) on 2026-12-08.
 failed to unpack label 0
 failed to unpack label 1
 failed to unpack label 2

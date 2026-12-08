@@ -79,6 +79,41 @@ describe("parseZdbLabel", () => {
   it("marks a log device", () => {
     expect(label("label-log.txt")).toMatchObject({ vdevChildren: 2, topLevel: { isLog: true } });
   });
+
+  describe("on labels recorded on the NAS", () => {
+    it("reads a whole-disk pool's label from its partition 1, whole_disk set", () => {
+      expect(label("nas-whole-disk-pool-partition.txt")).toEqual({
+        poolName: "external-backup",
+        poolGuid: "3032090019527456019",
+        vdevGuid: "14683171593281509298",
+        vdevChildren: 1,
+        wholeDisk: true,
+        topLevel: {
+          type: "disk",
+          guid: "14683171593281509298",
+          path: "/dev/disk/by-id/usb-WDC_WUH_721816ALE6L4_000000000000-0:0-part1",
+          wholeDisk: true,
+          isLog: false,
+          children: [],
+        },
+      });
+    });
+
+    it("reads a pool Prepare a disk made on a partition, named by its partition UUID", () => {
+      expect(label("nas-partition-single.txt")).toMatchObject({
+        poolName: "accept-b",
+        poolGuid: "8695454736328299250",
+        vdevGuid: "8181961632506193830",
+        wholeDisk: false,
+        topLevel: { type: "disk", path: "/dev/disk/by-partuuid/fea75610-cfdf-41d5-a3ed-1dc4df0226bd", wholeDisk: false },
+      });
+    });
+
+    it("reads the last partition's damaged label 2 off a partitioned disk's whole device, which zdb fails on and readLabel skips", () => {
+      // zdb exits 1 here, so ZfsFileSystem never parses it; a pool GUID check guards the partitions it reads next.
+      expect(label("nas-partitioned-disk-device.txt")).toMatchObject({ poolName: "accept-c", wholeDisk: false });
+    });
+  });
 });
 
 describe("layoutFromLabel", () => {

@@ -250,6 +250,26 @@ export class Preparations implements DiskPreparations {
     });
   }
 
+  /**
+   * Back from Pools to Partitions while no pool is created. Whole disk wrote nothing, so only the choice goes; written
+   * partitions stay on the disk until a wipe, so they are refused.
+   */
+  backToPartitions(busId: string): Promise<DiskPreparation> {
+    const preparation = this.#preparation(busId);
+    return this.#step(preparation, "partitions", async () => {
+      const read = await this.#refresh(preparation);
+      const layout = requirePrepared(read);
+      if (read.createdPools.length > 0) {
+        throw new PreparationError("not-prepared", "A pool is created on the disk already. Back out destroys it first.");
+      }
+      if (!isEmpty(layout)) {
+        throw new PreparationError("not-prepared", "The partitions are written on the disk. Wipe it again to choose others.");
+      }
+      preparation.wholeDisk = null;
+      preparation.rows = null;
+    });
+  }
+
   createPools(busId: string, body: CreatePoolsBody): Promise<DiskPreparation> {
     const preparation = this.#preparation(busId);
     const names = body.pools.map((pool) => pool.name);

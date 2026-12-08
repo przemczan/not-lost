@@ -1,0 +1,4 @@
+# source: `zfs version` on the NAS host (Proxmox VE, Debian 13), recorded by the disk management acceptance
+# (docs/platform/research/acceptance-nas-disk-management.md).
+zfs-2.4.4-pve1
+zfs-kmod-2.4.4-pve1

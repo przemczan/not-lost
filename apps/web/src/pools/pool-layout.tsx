@@ -93,7 +93,7 @@ function PoolHeaderActions({ pool, actions }: { readonly pool: PoolDetail; reado
             Sleep pool
           </Button>
         ) : (
-          <Button loading={actions.wake.isPending} disabled={actions.wakeBlocked} onClick={() => actions.wake.mutate()}>
+          <Button loading={actions.waking} disabled={actions.wakeBlocked} onClick={() => actions.wake.mutate()}>
             Wake pool
           </Button>
         )}

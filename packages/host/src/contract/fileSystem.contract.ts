@@ -479,8 +479,9 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
         const datasets = await byName(pool);
         const data = datasets.get(`${pool}/data`);
         const properties = await port.getProperties(`${pool}/data`);
+        const fileSystemDefault = (await port.getProperties(pool)).compression.valueIfInherited;
         expect(properties).toEqual({
-          compression: { value: "off", source: "default", inheritedFrom: null, valueIfInherited: "off" },
+          compression: { value: fileSystemDefault, source: "default", inheritedFrom: null, valueIfInherited: fileSystemDefault },
           readOnly: { value: false, source: "default", inheritedFrom: null, valueIfInherited: false },
           quotaBytes: { value: null, source: "default", inheritedFrom: null, valueIfInherited: null },
           reservationBytes: { value: null, source: "default", inheritedFrom: null, valueIfInherited: null },
@@ -500,8 +501,10 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       it("gives a pool's root dataset the file system's defaults as its values if inherited", async () => {
         const pool = await importedPool();
         const properties = await port.getProperties(pool);
+        // The pool's root keeps the file system's default compression, which differs between OpenZFS versions.
+        expect(properties.compression.source).toBe("default");
         expect(properties).toMatchObject({
-          compression: { valueIfInherited: "off", inheritedFrom: null },
+          compression: { valueIfInherited: properties.compression.value, inheritedFrom: null },
           readOnly: { valueIfInherited: false, inheritedFrom: null },
           quotaBytes: { valueIfInherited: null },
           mountpoint: { valueIfInherited: `/${pool}`, inheritedFrom: null },
@@ -513,6 +516,7 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       it("sets each property on a dataset, which its child inherits where ZFS inherits, and inherits it again", async () => {
         const pool = await importedPool();
         const data = `${pool}/data`;
+        const fileSystemDefault = (await port.getProperties(pool)).compression.valueIfInherited;
         await port.setProperties(data, {
           compression: "lz4",
           readOnly: true,
@@ -522,7 +526,7 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
         });
         const set = await port.getProperties(data);
         expect(set).toMatchObject({
-          compression: { value: "lz4", source: "local", valueIfInherited: "off" },
+          compression: { value: "lz4", source: "local", valueIfInherited: fileSystemDefault },
           readOnly: { value: true, source: "local" },
           quotaBytes: { value: 64 * MIB, source: "local" },
           reservationBytes: { value: 16 * MIB, source: "local" },
@@ -548,7 +552,7 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
         await port.setProperties(data, { quotaBytes: 32 * MIB });
         await port.setProperties(data, inheritAll);
         expect(await port.getProperties(data)).toMatchObject({
-          compression: { value: "off", source: "default" },
+          compression: { value: fileSystemDefault, source: "default" },
           readOnly: { value: false, source: "default" },
           quotaBytes: { value: null },
           reservationBytes: { value: null },

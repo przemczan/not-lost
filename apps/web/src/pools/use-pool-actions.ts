@@ -1,5 +1,16 @@
-import type { PoolDetail } from "@notlost/contracts";
-import { poolUrl, useAskingWrite, useDiskWrite, type WriteAsk } from "../disks/index.ts";
+import type { DiskProgress, PoolDetail } from "@notlost/contracts";
+import { poolUrl, useAskingWrite, useDisksQuery, useDiskWrite, type WriteAsk } from "../disks/index.ts";
+
+/**
+ * The wake under way on one of the Pool's Disks, or null. Wake pool answers once the wake has started; the wake itself
+ * goes on in the background as the Disk's progress, which the disk event stream keeps live.
+ */
+function useWakingProgress(pool: PoolDetail): DiskProgress | null {
+  const disks = useDisksQuery().data?.disks ?? [];
+  const memberDiskIds = new Set(pool.members.map((member) => member.diskId));
+  const waking = disks.find((disk) => memberDiskIds.has(disk.id) && disk.state.progress?.kind === "waking");
+  return waking?.state.progress ?? null;
+}
 
 /**
  * The Pool's actions, shared by its header and its Overview so each has one busy state and one error: Wake pool,
@@ -22,6 +33,7 @@ export function usePoolActions(pool: PoolDetail) {
     () => wake.mutate(),
   );
   const scrub = useDiskWrite((action: "start" | "stop") => ({ url: poolUrl(pool.id, "/scrub"), body: { action } }));
+  const wakingProgress = useWakingProgress(pool);
 
   const problemCode = pool.problem?.code;
   const sleepReason = runActive
@@ -36,6 +48,10 @@ export function usePoolActions(pool: PoolDetail) {
     exportPool,
     closeAndWake,
     scrub,
+    /** A member Disk's wake under way, for the Overview's progress panel; null when none wakes. */
+    wakingProgress,
+    /** Wake pool is sent or its Disk still wakes: every Wake pool button shows it loading until the wake ends. */
+    waking: wake.isPending || wakingProgress !== null,
     runActive,
     resilvering,
     /** Open read-only (devices 0012): writes to it are disabled with `READ_ONLY_REASON`. */

@@ -1,11 +1,20 @@
-import type { DiskList } from "@notlost/contracts";
+import type { DiskList, PoolDetail } from "@notlost/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { additionQueryKey, diskQueryKey, disksQueryKey, usePollInterval, DiskConnectionContext } from "./disk-queries.ts";
+import { additionQueryKey, diskQueryKey, disksQueryKey, poolQueryKey, usePollInterval, DiskConnectionContext } from "./disk-queries.ts";
 import { preparationQueryKey } from "./prepare/prepare-queries.ts";
-import { installEventSource, makeAddition, makeDisk, makePreparation, MockEventSource, summaryOf } from "./test-helpers.ts";
+import {
+  installEventSource,
+  makeAddition,
+  makeDisk,
+  makePool,
+  makePoolDetail,
+  makePreparation,
+  MockEventSource,
+  summaryOf,
+} from "./test-helpers.ts";
 import { RECONNECT_MS, useDiskEvents } from "./use-disk-events.ts";
 
 function setup() {
@@ -45,6 +54,21 @@ describe("useDiskEvents", () => {
       ["d1", "New", "awake"],
       ["d2", "Other", "asleep"],
     ]);
+  });
+
+  it("asks for an open Pool again once its state changes, so Destroy pool follows a wake", () => {
+    const { queryClient } = setup();
+    const stale = makePoolDetail({ destroy: { blocked: "asleep", jobCount: 0, disksForgotten: [] } });
+    queryClient.setQueryData<PoolDetail>(poolQueryKey("p1"), stale);
+
+    const asleep = makeDisk({ id: "d1", pools: [makePool({ state: "not-imported" })] });
+    act(() => MockEventSource.latest().emit("disk.state", { type: "disk.state", disk: asleep }));
+    expect(queryClient.getQueryState(poolQueryKey("p1"))?.isInvalidated).toBe(false);
+
+    const awake = makeDisk({ id: "d1", state: { power: "awake", poolImported: true }, pools: [makePool({ state: "imported" })] });
+    act(() => MockEventSource.latest().emit("disk.state", { type: "disk.state", disk: awake }));
+    expect(queryClient.getQueryData<PoolDetail>(poolQueryKey("p1"))?.state).toBe("imported");
+    expect(queryClient.getQueryState(poolQueryKey("p1"))?.isInvalidated).toBe(true);
   });
 
   it("adds a disk it has not seen to the list", () => {

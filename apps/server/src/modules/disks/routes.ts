@@ -9,6 +9,7 @@ import {
   startMirrorDiskRoute,
   type MirrorDiskErrorCode,
   additionIdParamsSchema,
+  backToPartitionsRoute,
   createPoolsRoute,
   destroyPoolRoute,
   destroyPreparedPoolRoute,
@@ -745,6 +746,25 @@ function registerPreparationRoutes(app: FastifyInstance, disks: DiskDevices): vo
     handler: async (request, reply) => {
       try {
         return await preparations.writePartitions(request.params.busId, request.body);
+      } catch (error) {
+        refusePreparation(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: backToPartitionsRoute.method,
+    url: backToPartitionsRoute.path,
+    schema: {
+      params: preparationParamsSchema,
+      body: backToPartitionsRoute.body,
+      response: { 200: backToPartitionsRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await preparations.backToPartitions(request.params.busId);
       } catch (error) {
         refusePreparation(reply, error);
         return undefined;

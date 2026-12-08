@@ -50,6 +50,31 @@ describe("parseLsblkLayout", () => {
     ]);
   });
 
+  it("reads a whole-disk pool's partition 1 and its reserved partition 9, recorded on the NAS", () => {
+    const layout = parseLsblkLayout(readFixture("lsblk/nas-whole-disk-pool.txt"), "sdb");
+    expect(layout).toMatchObject({ sizeBytes: 16000900661248, tableType: "gpt" });
+    expect(layout.partitions).toEqual([
+      expect.objectContaining({ device: "sdb1", number: 1, sizeBytes: 16000890175488, fileSystem: "zfs_member", label: "external-backup" }),
+      expect.objectContaining({
+        device: "sdb9",
+        number: 9,
+        sizeBytes: 8388608,
+        typeGuid: "6A945A3B-1DD2-11B2-99A6-080020736631",
+        fileSystem: null,
+      }),
+    ]);
+  });
+
+  it("reads the three partitions Prepare a disk wrote, recorded on the NAS", () => {
+    const layout = parseLsblkLayout(readFixture("lsblk/nas-three-partitions.txt"), "sdb");
+    expect(layout).toMatchObject({ sizeBytes: 123983626240, tableType: "gpt" });
+    expect(layout.partitions.map(({ number, uuid, sizeBytes, label }) => ({ number, uuid, sizeBytes, label }))).toEqual([
+      { number: 1, uuid: "d3350ca1-6aed-4fe6-8829-b6eca30ead97", sizeBytes: 59999518720, label: "accept-a" },
+      { number: 2, uuid: "fea75610-cfdf-41d5-a3ed-1dc4df0226bd", sizeBytes: 58999177216, label: "accept-b" },
+      { number: 3, uuid: "a2cb7aa5-e427-4894-b40f-e75a217fc6e9", sizeBytes: 4983864832, label: "accept-c" },
+    ]);
+  });
+
   it("gives a table type other than GPT or MBR as none", () => {
     const output = JSON.stringify({ blockdevices: [{ name: "sdb", size: 1024, pttype: "atari" }] });
     expect(parseLsblkLayout(output, "sdb").tableType).toBeNull();
@@ -82,6 +107,14 @@ describe("partitionNumber", () => {
 describe("parseWipefsSignatures", () => {
   it("lists a GPT disk's primary and backup headers and the protective MBR", () => {
     expect(parseWipefsSignatures(readFixture("wipefs/disk-gpt.txt"), "sdb")).toEqual([
+      { device: "sdb", type: "gpt" },
+      { device: "sdb", type: "gpt" },
+      { device: "sdb", type: "PMBR" },
+    ]);
+  });
+
+  it("lists the same three signatures on a partitioned flash drive, recorded on the NAS", () => {
+    expect(parseWipefsSignatures(readFixture("wipefs/nas-disk-gpt.txt"), "sdb")).toEqual([
       { device: "sdb", type: "gpt" },
       { device: "sdb", type: "gpt" },
       { device: "sdb", type: "PMBR" },

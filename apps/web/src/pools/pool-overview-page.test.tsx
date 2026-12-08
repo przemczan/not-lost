@@ -33,6 +33,15 @@ const lease = (overrides: Partial<DiskLease>): DiskLease => ({
   ...overrides,
 });
 const imported = { state: "imported" } as const;
+/** A Disk as `GET /api/disks` lists it. */
+const diskSummary = ({ id, label, model, poolName, state, pools }: ReturnType<typeof makeDisk>) => ({
+  id,
+  label,
+  model,
+  poolName,
+  state,
+  pools,
+});
 const statusMember = (overrides: Partial<PoolStatusView["members"][number]>) => ({ ...makePoolStatus().members[0]!, ...overrides });
 
 function serve(pool: PoolDetail, status: PoolStatusView | null = null, extra: Answers = {}) {
@@ -262,6 +271,39 @@ describe("Pool › Overview", () => {
     await waitFor(() => expect(sentTo(calls, "/api/pools/p1/wake")).toHaveLength(1));
   });
 
+  it("keeps Wake pool loading and shows the wake's progress until its Disk has woken, not only while the request runs", async () => {
+    let detail = makePoolDetail();
+    serve(detail, null, {
+      "GET /api/pools/p1": () => Response.json(detail),
+      "GET /api/disks": () => Response.json({ disks: [diskSummary(makeDisk())] }),
+      "POST /api/pools/p1/wake": accepted,
+    });
+    renderApp("/pools/p1");
+    await header();
+    fireEvent.click(button("Wake pool"));
+    await waitFor(() => expect(button("Wake pool").getAttribute("aria-busy")).toBeNull());
+
+    const progress = { kind: "waking", step: "importing", startedAt: new Date().toISOString(), limitMs: 120_000 } as const;
+    act(() =>
+      MockEventSource.at("/api/disks/events").emit("disk.state", {
+        type: "disk.state",
+        disk: makeDisk({ state: { power: "waking", progress } }),
+      }),
+    );
+    await waitFor(() => expect(button("Wake pool").getAttribute("aria-busy")).toBe("true"));
+    expect(within(screen.getByRole("region", { name: "Waking" })).getByRole("progressbar", { name: "Waking the disk" })).toBeTruthy();
+
+    detail = makePoolDetail(imported);
+    act(() =>
+      MockEventSource.at("/api/disks/events").emit("disk.state", {
+        type: "disk.state",
+        disk: makeDisk({ state: { power: "awake", poolImported: true }, pools: [makePool({ state: "imported" })] }),
+      }),
+    );
+    expect(await screen.findByRole("button", { name: "Sleep pool" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Waking" })).toBeNull();
+  });
+
   it("sleeps an imported pool, and can't while a run is queued or running", async () => {
     const calls = serve(makePoolDetail(imported), makePoolStatus(), { "POST /api/pools/p1/sleep": accepted });
     renderApp("/pools/p1");
@@ -456,12 +498,15 @@ describe("Pool › Overview", () => {
   });
 
   it("follows the Pool from the disk event stream and reads its status again when it is imported", async () => {
-    const calls = serve(makePoolDetail(), makePoolStatus());
+    // The server's detail follows the host, so it answers the Pool imported once it is.
+    let detail = makePoolDetail();
+    const calls = serve(detail, makePoolStatus(), { "GET /api/pools/p1": () => Response.json(detail) });
     renderApp("/pools/p1");
     await header();
     expect(button("Wake pool")).toBeTruthy();
     const before = calls.filter((call) => call.url === "/api/pools/p1/status").length;
 
+    detail = makePoolDetail(imported);
     act(() =>
       MockEventSource.at("/api/disks/events").emit("disk.state", {
         type: "disk.state",

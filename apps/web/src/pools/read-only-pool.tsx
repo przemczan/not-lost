@@ -105,7 +105,7 @@ export function ReadOnlyPool({
       </Alert>
     );
   }
-  const { closeAndWake, wake } = actions;
+  const { closeAndWake, waking } = actions;
   return (
     <>
       <Alert
@@ -115,7 +115,7 @@ export function ReadOnlyPool({
           <Button
             variant="secondary"
             size="sm"
-            loading={(closeAndWake.write.isPending && closeAndWake.ask === null) || wake.isPending}
+            loading={(closeAndWake.write.isPending && closeAndWake.ask === null) || waking}
             onClick={closeAndWake.start}
           >
             Close and wake

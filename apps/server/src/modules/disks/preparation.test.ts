@@ -313,6 +313,38 @@ describe("Partitions", () => {
     expect([failed.statusCode, failed.json()]).toEqual([502, { code: "partitions-failed", message: "sgdisk: could not write" }]);
     expect((await view()).activity).toEqual({ step: "partitions", status: "failed", message: "sgdisk: could not write" });
   });
+
+  it("goes back from Pools to Partitions after Whole disk, which wrote nothing, and then takes other partitions", async () => {
+    plug();
+    await wipe();
+    await post("/partitions", { layout: "whole" });
+
+    const back = await post("/partitions/back", {});
+
+    expect(back.statusCode).toBe(200);
+    expect(back.json()).toMatchObject({ step: "partitions", wholeDisk: false, pools: [], activity: null });
+    expect(await view()).toMatchObject({ step: "partitions", pools: [] });
+    const partitions = await post("/partitions", { partitions: [{ sizeBytes: 10 * 1024 * MiB }, { sizeBytes: "rest" }] });
+    expect(partitions.json()).toMatchObject({ step: "pools", wholeDisk: false, pools: [{ partition: 1 }, { partition: 2 }] });
+  });
+
+  it("refuses to go back once the partitions are written or a pool is created, changing nothing", async () => {
+    plug();
+    await wipe();
+    await post("/partitions", { partitions: [{ sizeBytes: 10 * 1024 * MiB }, { sizeBytes: "rest" }] });
+
+    const written = await post("/partitions/back", {});
+    expect([written.statusCode, written.json<{ code: string }>().code]).toEqual([409, "not-prepared"]);
+    expect(written.json<{ message: string }>().message).toMatch(/Wipe it again/);
+    expect(await view()).toMatchObject({ step: "pools", activity: null, pools: [{ partition: 1 }, { partition: 2 }] });
+
+    await wipe();
+    await post("/partitions", { layout: "whole" });
+    await post("/pools", { pools: [{ partition: "whole", name: "backup" }] });
+    const created = await post("/partitions/back", {});
+    expect([created.statusCode, created.json<{ code: string }>().code]).toEqual([409, "not-prepared"]);
+    expect(await view()).toMatchObject({ step: "add", wholeDisk: true });
+  });
 });
 
 describe("Wipe and its audit", () => {

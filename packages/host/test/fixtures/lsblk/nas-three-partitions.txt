@@ -1,0 +1,42 @@
+# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE /dev/sdb, a 124 GB USB flash drive Prepare a disk partitioned in three, a pool on each
+# Recorded on the NAS (NotLost 1.16.0, OpenZFS 2.4.4-pve1, Debian 13.8) on 2026-12-08; disk serials replaced by zeros.
+{
+   "blockdevices": [
+      {
+         "name": "sdb",
+         "partuuid": null,
+         "parttype": null,
+         "size": 123983626240,
+         "fstype": null,
+         "label": null,
+         "pttype": "gpt",
+         "children": [
+            {
+               "name": "sdb1",
+               "partuuid": "d3350ca1-6aed-4fe6-8829-b6eca30ead97",
+               "parttype": "6a898cc3-1dd2-11b2-99a6-080020736631",
+               "size": 59999518720,
+               "fstype": "zfs_member",
+               "label": "accept-a",
+               "pttype": "gpt"
+            },{
+               "name": "sdb2",
+               "partuuid": "fea75610-cfdf-41d5-a3ed-1dc4df0226bd",
+               "parttype": "6a898cc3-1dd2-11b2-99a6-080020736631",
+               "size": 58999177216,
+               "fstype": "zfs_member",
+               "label": "accept-b",
+               "pttype": "gpt"
+            },{
+               "name": "sdb3",
+               "partuuid": "a2cb7aa5-e427-4894-b40f-e75a217fc6e9",
+               "parttype": "6a898cc3-1dd2-11b2-99a6-080020736631",
+               "size": 4983864832,
+               "fstype": "zfs_member",
+               "label": "accept-c",
+               "pttype": "gpt"
+            }
+         ]
+      }
+   ]
+}

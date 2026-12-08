@@ -5,13 +5,14 @@ import type * as React from "react";
 import { useBeforeUnload, useBlocker, useNavigate, useSearchParams } from "react-router";
 import { TypedConfirmationDialog } from "../../confirmations/index.ts";
 import { PageError, PageLoading } from "../../ui/index.ts";
+import { errorMessage } from "../use-disk-action.ts";
 import { AddStep } from "./add-step.tsx";
 import { PartitionsStep } from "./partitions-step.tsx";
 import { PickStep } from "./pick-step.tsx";
 import { PoolsStep } from "./pools-step.tsx";
 import { stepActivity } from "./prepare-activity.ts";
 import { diskLine, diskName, plural, stepLabels, steps, wipedLine } from "./prepare-labels.ts";
-import { usePreparationQuery, useDestroyPreparedPool, useWipeDisk } from "./prepare-queries.ts";
+import { useBackToPartitions, usePreparationQuery, useDestroyPreparedPool, useWipeDisk } from "./prepare-queries.ts";
 import { type BackOut, StepCard } from "./step-card.tsx";
 import { WipeStep } from "./wipe-step.tsx";
 
@@ -212,7 +213,10 @@ function Preparation({ busId, onPickAnother }: { readonly busId: string; readonl
   const query = usePreparationQuery(busId);
   const wipe = useWipeDisk(busId);
   const destroy = useDestroyPreparedPool(busId);
+  const backToPartitions = useBackToPartitions(busId);
   const [wipeOpen, setWipeOpen] = useState(false);
+  /** The wipe is Back on Pools: the partitions are written, so only a wipe takes them away. */
+  const [wipeGoesBack, setWipeGoesBack] = useState(false);
   const [startOver, setStartOver] = useState(false);
   const [goOn, setGoOn] = useState(false);
   /** Back out after Pools: the created pools still to destroy, the first one's confirmation open. */
@@ -299,8 +303,21 @@ function Preparation({ busId, onPickAnother }: { readonly busId: string; readonl
       />
     );
   } else if (shown === "partitions") card = <PartitionsStep preparation={preparation} backOut={backOut} />;
-  else if (shown === "pools") card = <PoolsStep preparation={preparation} backOut={backOut} />;
-  else card = <AddStep preparation={preparation} backOut={backOut} />;
+  else if (shown === "pools") {
+    // Whole disk wrote nothing, so Back only drops the choice; written partitions go only with a wipe.
+    const onBack = preparation.wholeDisk
+      ? () => backToPartitions.mutate({})
+      : () => {
+          setWipeGoesBack(true);
+          setWipeOpen(true);
+        };
+    const back = {
+      onBack,
+      running: backToPartitions.isPending || wipe.isPending,
+      failure: backToPartitions.isError ? errorMessage(backToPartitions.error) : null,
+    };
+    card = <PoolsStep preparation={preparation} backOut={backOut} back={back} />;
+  } else card = <AddStep preparation={preparation} backOut={backOut} />;
 
   const destroying = destroyQueue[0];
   const timeline = timelineOf({
@@ -317,7 +334,11 @@ function Preparation({ busId, onPickAnother }: { readonly busId: string; readonl
         <TypedConfirmationDialog
           request={{ operation: "disk.wipe", target: busId }}
           title={`Wipe ${name}?`}
-          description="Its partition table and every signature are removed, so the data on it can't be used. The data is removed, not destroyed beyond recovery: it isn't a secure erase. This can't be undone."
+          description={
+            wipeGoesBack
+              ? "The partitions are written on the disk, so going back to Partitions wipes it again. No pool is on it yet. This can't be undone."
+              : "Its partition table and every signature are removed, so the data on it can't be used. The data is removed, not destroyed beyond recovery: it isn't a secure erase. This can't be undone."
+          }
           action="Wipe disk"
           busyAction="Wiping…"
           noun="wipe"
@@ -326,10 +347,14 @@ function Preparation({ busId, onPickAnother }: { readonly busId: string; readonl
           }}
           onDone={() => {
             setWipeOpen(false);
+            setWipeGoesBack(false);
             setStartOver(false);
             toast.show({ tone: "success", title: `${name} wiped` });
           }}
-          onClose={() => setWipeOpen(false)}
+          onClose={() => {
+            setWipeOpen(false);
+            setWipeGoesBack(false);
+          }}
         />
       )}
       {destroying !== undefined && (

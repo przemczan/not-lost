@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isSupportedZfsVersion } from "../../src/ports/zfs.ts";
 import {
+  defaultCompression,
   destroyCandidateTypesArgv,
   getPropertiesArgv,
   parseDatasetDestroyPlan,
@@ -106,7 +107,7 @@ describe("parseDatasets", () => {
 
 describe("parseProperties", () => {
   it("reads a dataset's properties, each with its source and its parent's value, the mountpoint followed down", () => {
-    expect(parseProperties(readFixture("zfs/get-properties-dataset.txt"), "tank/data/child")).toEqual({
+    expect(parseProperties(readFixture("zfs/get-properties-dataset.txt"), "tank/data/child", null)).toEqual({
       compression: { value: "lz4", source: "inherited", inheritedFrom: "tank/data", valueIfInherited: "lz4" },
       readOnly: { value: true, source: "local", inheritedFrom: null, valueIfInherited: false },
       // ZFS never inherits a quota or a reservation: without its own, a dataset has none.
@@ -118,14 +119,14 @@ describe("parseProperties", () => {
   });
 
   it("answers only compression and readOnly of a zvol, a received value as its own", () => {
-    expect(parseProperties(readFixture("zfs/get-properties-zvol.txt"), "tank/vm")).toEqual({
+    expect(parseProperties(readFixture("zfs/get-properties-zvol.txt"), "tank/vm", null)).toEqual({
       compression: { value: "zstd", source: "local", inheritedFrom: null, valueIfInherited: "lz4" },
       readOnly: { value: false, source: "default", inheritedFrom: null, valueIfInherited: false },
     });
   });
 
   it("gives a pool's root dataset OpenZFS's defaults as its values if inherited", () => {
-    expect(parseProperties(readFixture("zfs/get-properties-root.txt"), "tank")).toEqual({
+    expect(parseProperties(readFixture("zfs/get-properties-root.txt"), "tank", "off")).toEqual({
       compression: { value: "lz4", source: "local", inheritedFrom: null, valueIfInherited: "off" },
       readOnly: { value: false, source: "default", inheritedFrom: null, valueIfInherited: false },
       quotaBytes: { value: null, source: "default", inheritedFrom: null, valueIfInherited: null },
@@ -134,6 +135,12 @@ describe("parseProperties", () => {
       // A temporary value (a mount option) is the dataset's own.
       accessTime: { value: false, source: "local", inheritedFrom: null, valueIfInherited: true },
     });
+  });
+
+  it("gives a pool's root dataset the default compression it is given, and refuses a root without one", () => {
+    const root = readFixture("zfs/get-properties-root.txt");
+    expect(parseProperties(root, "tank", "on").compression).toMatchObject({ value: "lz4", valueIfInherited: "on" });
+    expect(() => parseProperties(root, "tank", null)).toThrow(/needs the default compression/);
   });
 
   it("reads none and legacy mountpoints as none, followed down as none, and a - source as default", () => {
@@ -151,7 +158,7 @@ describe("parseProperties", () => {
       "tank/a\tatime\ton\tdefault",
       "tank/a\tmountpoint\tnone\tlocal",
     ].join("\n");
-    expect(parseProperties(output, "tank/a/b")).toMatchObject({
+    expect(parseProperties(output, "tank/a/b", null)).toMatchObject({
       compression: { source: "default" },
       quotaBytes: { value: null },
       mountpoint: { value: null, source: "local", valueIfInherited: null },
@@ -160,10 +167,10 @@ describe("parseProperties", () => {
 
   it("refuses output without the dataset, its parent or a property, and an unknown source", () => {
     const root = readFixture("zfs/get-properties-root.txt");
-    expect(() => parseProperties(root, "tank/data")).toThrow(/No properties of tank\/data/);
-    expect(() => parseProperties(readFixture("zfs/get-properties-dataset.txt"), "tank/data/child/x")).toThrow(/No properties/);
-    expect(() => parseProperties(root.replace(/^tank\tatime.*$/m, ""), "tank")).toThrow(/No atime of tank/);
-    expect(() => parseProperties(root.replace("off\ttemporary", "off\tsomewhere"), "tank")).toThrow(/Unknown property source/);
+    expect(() => parseProperties(root, "tank/data", null)).toThrow(/No properties of tank\/data/);
+    expect(() => parseProperties(readFixture("zfs/get-properties-dataset.txt"), "tank/data/child/x", null)).toThrow(/No properties/);
+    expect(() => parseProperties(root.replace(/^tank\tatime.*$/m, ""), "tank", "off")).toThrow(/No atime of tank/);
+    expect(() => parseProperties(root.replace("off\ttemporary", "off\tsomewhere"), "tank", "off")).toThrow(/Unknown property source/);
   });
 
   it("reads the dataset and its parent in one zfs get, and a pool's root alone", () => {
@@ -262,6 +269,14 @@ describe("parseZfsVersion", () => {
   it("reads the userland version", () => {
     expect(parseZfsVersion(readFixture("zfs/version.txt"))).toEqual({ major: 2, minor: 1, patch: 11, raw: "2.1.11-1" });
     expect(parseZfsVersion(readFixture("zfs/version-ubuntu.txt"))).toMatchObject({ major: 2, minor: 1, patch: 5 });
+  });
+
+  it("reads the version of a Proxmox VE host (the NAS acceptance)", () => {
+    expect(parseZfsVersion(readFixture("zfs/version-pve.txt"))).toEqual({ major: 2, minor: 4, patch: 4, raw: "2.4.4-pve1" });
+  });
+
+  it("knows OpenZFS turned compression on by default in 2.2", () => {
+    expect([version(2, 1), version(2, 2), version(2, 4), version(3, 0)].map(defaultCompression)).toEqual(["off", "on", "on", "on"]);
   });
 
   it("knows what is supported", () => {

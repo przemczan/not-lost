@@ -1,0 +1,39 @@
+# source: `zdb -l /dev/sdb1`, partition 1 of a 16 TB USB disk whose pool `zpool create` made on the whole disk (whole_disk 1)
+# Recorded on the NAS (NotLost 1.16.0, OpenZFS 2.4.4-pve1, Debian 13.8) on 2026-12-08; disk serials replaced by zeros.
+------------------------------------
+LABEL 0
+------------------------------------
+    version: 5000
+    name: 'external-backup'
+    state: 0
+    txg: 8946426
+    pool_guid: 3032090019527456019
+    errata: 0
+    min_alloc: 4096
+    max_alloc: 4096
+    hostid: 68742937
+    hostname: 'pve-nas'
+    top_guid: 14683171593281509298
+    guid: 14683171593281509298
+    vdev_children: 1
+    vdev_tree:
+        type: 'disk'
+        id: 0
+        guid: 14683171593281509298
+        path: '/dev/disk/by-id/usb-WDC_WUH_721816ALE6L4_000000000000-0:0-part1'
+        devid: 'ata-WDC_WUH721816ALE6L4_00000000-part1'
+        phys_path: 'pci-0000:00:14.0-usb-0:2:1.0-scsi-0:0:0:0'
+        whole_disk: 1
+        metaslab_array: 132
+        metaslab_shift: 34
+        ashift: 12
+        asize: 16000885456896
+        min_alloc: 4096
+        is_log: 0
+        DTL: 10866
+        create_txg: 4
+    features_for_read:
+        com.delphix:hole_birth
+        com.delphix:embedded_data
+        com.klarasystems:vdev_zaps_v2
+    labels = 0 1 2 3

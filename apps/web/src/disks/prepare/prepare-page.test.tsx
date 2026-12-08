@@ -404,6 +404,56 @@ describe("Prepare a disk", () => {
       act(() => MockEventSource.at("/api/disks/events").emit("disk.preparation", { type: "disk.preparation", preparation: next }));
       expect(await screen.findByText("Created")).toBeTruthy();
     });
+
+    it("Back after Whole disk goes to Partitions again without a wipe, as nothing was written", async () => {
+      const calls = mockApi({
+        ...base,
+        [`GET ${PREP}`]: serve(
+          atPools({ wholeDisk: true, partitions: [], pools: [makePreparationPool({ partition: "whole", sizeBytes: 4e12 })] }),
+        ),
+        [`POST ${PREP}/partitions/back`]: serve(wiped()),
+      });
+      renderApp("/disks/prepare?busId=2-1");
+
+      await screen.findByRole("textbox", { name: "Pool name for Whole disk" });
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+      expect(await screen.findByRole("radio", { name: /Whole disk/ })).toBeTruthy();
+      expect(bodyOf(calls, `${PREP}/partitions/back`)).toEqual({});
+      expect(calls.some((call) => call.url === "/api/confirmations" || call.url === `${PREP}/wipe`)).toBe(false);
+    });
+
+    it("Back after writing partitions wipes the disk through the typed confirmation, then shows Partitions", async () => {
+      const calls = mockApi({
+        ...base,
+        [`GET ${PREP}`]: serve(atPools()),
+        "POST /api/confirmations": json(wipeConfirmation),
+        [`POST ${PREP}/wipe`]: serve(wiped()),
+      });
+      renderApp("/disks/prepare?busId=2-1");
+
+      await screen.findByRole("textbox", { name: "Pool name for Partition 1" });
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      expect(await dialog().findByText(/going back to Partitions wipes it again/)).toBeTruthy();
+      await confirmTyped("WD Elements 25A3", "Wipe disk");
+
+      expect(await screen.findByRole("radio", { name: /Whole disk/ })).toBeTruthy();
+      expect(bodyOf(calls, `${PREP}/wipe`)).toEqual({ confirmation: { id: wipeConfirmation.confirmationId, typed: "WD Elements 25A3" } });
+      expect(calls.some((call) => call.url === `${PREP}/partitions/back`)).toBe(false);
+    });
+
+    it("offers no Back once a pool is created", async () => {
+      mockApi({
+        ...base,
+        [`GET ${PREP}`]: serve(
+          atPools({ pools: [created(1, "media"), makePreparationPool({ partition: 2 })], createdPools: [{ name: "media", guid: "100" }] }),
+        ),
+      });
+      renderApp("/disks/prepare?busId=2-1");
+
+      await screen.findByRole("textbox", { name: "Pool name for Partition 2" });
+      expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    });
   });
 
   describe("Back out", () => {

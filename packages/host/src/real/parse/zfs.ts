@@ -127,12 +127,21 @@ interface GetCell {
 }
 
 /**
+ * OpenZFS's default `compression`: `on` from 2.2, which turned compression on by default, `off` before. A pool's root
+ * dataset inherits it, so `zfs get` can't tell it once the root has its own value.
+ */
+export function defaultCompression(version: ZfsVersion): string {
+  return version.major > 2 || (version.major === 2 && version.minor >= 2) ? "on" : "off";
+}
+
+/**
  * Parses `getPropertiesArgv(name)`'s output: `name<TAB>property<TAB>value<TAB>source` lines of the dataset and of its
  * parent. A Zvol answers only `compression` and `readOnly`. `valueIfInherited` is the parent's value, the mountpoint
- * followed down to the dataset; on a pool's root dataset, OpenZFS's default. Quota and reservation are never inherited
- * in ZFS (`zfs inherit` refuses them), so theirs is none.
+ * followed down to the dataset; on a pool's root dataset, OpenZFS's default, its compression `rootCompression`, the
+ * host version's (`defaultCompression`), which only a root dataset needs. Quota and reservation are never inherited in
+ * ZFS (`zfs inherit` refuses them), so theirs is none.
  */
-export function parseProperties(output: string, name: string): DatasetProperties {
+export function parseProperties(output: string, name: string, rootCompression: string | null): DatasetProperties {
   const byDataset = new Map<string, Map<string, GetCell>>();
   for (const [dataset, property, value, source] of tabRows(output, 4)) {
     const cells = byDataset.get(required(dataset)) ?? new Map<string, GetCell>();
@@ -159,11 +168,9 @@ export function parseProperties(output: string, name: string): DatasetProperties
   const parentValue = <Value>(property: string, parse: (text: string) => Value, fallback: Value): Value =>
     parent === null ? fallback : parse(parent(property).value);
 
-  const compression = reading(
-    "compression",
-    (text) => text,
-    parentValue("compression", (text) => text, "off"),
-  );
+  const compressionIfInherited = parent === null ? rootCompression : parent("compression").value;
+  if (compressionIfInherited === null) throw new Error(`Reading ${name}, a pool's root dataset, needs the default compression.`);
+  const compression = reading("compression", (text) => text, compressionIfInherited);
   const readOnly = reading("readonly", parseOnOff, parentValue("readonly", parseOnOff, false));
   if (parseDatasetType(own("type").value) === "zvol") return { compression, readOnly };
   const mountpointIfInherited =

@@ -1,0 +1,11 @@
+# source: `zpool status -g -p accept-b`, the -g twin of nas-partition-never-scrubbed.txt
+# Recorded on the NAS (NotLost 1.16.0, OpenZFS 2.4.4-pve1, Debian 13.8) on 2026-12-08; disk serials replaced by zeros.
+  pool: accept-b
+ state: ONLINE
+config:
+
+	NAME                   STATE     READ WRITE CKSUM
+	accept-b               ONLINE       0     0     0
+	  8181961632506193830  ONLINE       0     0     0
+
+errors: No known data errors

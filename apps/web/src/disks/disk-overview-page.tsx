@@ -5,7 +5,6 @@ import {
   Card,
   DataTable,
   DescriptionList,
-  ProgressBar,
   QuotaMeter,
   RadioGroup,
   type DataTableColumn,
@@ -18,7 +17,7 @@ import { poolLayoutLine, poolPath, poolStateBadge, PoolStateBadge } from "../poo
 import { DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
 import { AskDialog } from "./ask-dialog.tsx";
-import { leaseLabel, leaseUntil, sleepStepLabels, sleepSteps, wakeStepLabels, wakeSteps } from "./disk-labels.ts";
+import { leaseLabel, leaseUntil, sleepStepLabels, sleepSteps } from "./disk-labels.ts";
 import { DiskHealthSection } from "./disk-health.tsx";
 import { diskUrl } from "./disk-queries.ts";
 import { useDisk } from "./disk-layout.tsx";
@@ -26,25 +25,7 @@ import { DiskStateBadge } from "./disk-state-badge.tsx";
 import { formatSize } from "./format-bytes.ts";
 import { StepList } from "./step-list.tsx";
 import { errorMessage, useAskingWrite, useDiskWrite, type WriteAsk } from "./use-disk-action.ts";
-import { useNow } from "./use-now.ts";
-
-function WakingPanel({ disk }: { readonly disk: DiskDetail }) {
-  const progress = disk.state.progress;
-  const now = useNow(progress?.kind === "waking");
-  if (progress?.kind !== "waking") return null;
-  const elapsed = Math.min(Math.max(0, now - Date.parse(progress.startedAt)), progress.limitMs);
-  const text = `${Math.floor(elapsed / 1000)} s of ${Math.round(progress.limitMs / 1000)} s`;
-  return (
-    <div className="flex flex-col gap-3">
-      <ProgressBar label="Waking the disk" valueText={text} />
-      {/* The bar's valueText already says it to screen readers. */}
-      <p className="m-0 type-body-sm text-fg-3" aria-hidden="true">
-        {text}
-      </p>
-      <StepList label="Waking the disk" steps={wakeSteps.map((key) => ({ key, label: wakeStepLabels[key] }))} current={progress.step} />
-    </div>
-  );
-}
+import { WakingPanel } from "./waking-panel.tsx";
 
 function SleepingPanel({ disk }: { readonly disk: DiskDetail }) {
   const progress = disk.state.progress;
@@ -173,7 +154,7 @@ function PowerCard({ disk, wake }: { readonly disk: DiskDetail; readonly wake: W
     <Card title="Power">
       <div className="flex flex-col gap-4">
         <DiskStateBadge state={state} />
-        <WakingPanel disk={disk} />
+        <WakingPanel progress={state.progress} />
         <SleepingPanel disk={disk} />
         <div>
           <h3 className="m-0 mb-1.5 type-label text-fg-1">What keeps it awake</h3>

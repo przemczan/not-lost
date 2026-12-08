@@ -9,6 +9,7 @@ How the app runs on the NAS host, root access, users, secrets and stack. Read it
 - [Install guide](install.md): installing, upgrading, rolling back, and the maintainer's release checklist.
 - [Helper spec](helper-spec.md): the root helper's protocol, allow-list and argument rules.
 - [Research: nas-sync](research/nas-sync.md)
+- [Acceptance on the NAS host: v1](research/acceptance-nas.md) and [Manage disk](research/acceptance-nas-disk-management.md)
 - [Design system](../design/design-system.md)
 
 ## Decisions
@@ -34,7 +35,7 @@ How the app runs on the NAS host, root access, users, secrets and stack. Read it
 
 Each question names the Task expected to settle it, or says it is deferred.
 
-1. "Record disk management acceptance on the NAS host": check on the real host that the helper unit's sandbox lets `lsblk`, `wipefs`, `sgdisk`, `udevadm settle` and `zpool labelclear` run. The host tools are in the [deployment spec](deployment-spec.md) and the [install guide](install.md), and a read of the unit settings found nothing that blocks them ([0016](decisions/0016-guards-for-destructive-operations.md)).
+1. Partly settled by "Record disk management acceptance on the NAS host": on the real host, `lsblk`, `wipefs`, `sgdisk` and `udevadm settle` ran under the helper unit's sandbox ([acceptance](research/acceptance-nas-disk-management.md#5-prepare-a-disk)). `zpool labelclear` is still unchecked live: the wiped disk had no ZFS partition, and the real test of it is skipped. Check it on the next wipe of a disk that holds a Pool, or on Destroy pool of a Pool made during a preparation ([0016](decisions/0016-guards-for-destructive-operations.md)).
 2. Deferred: writing a partition into free space on a Disk NotLost already manages; v1 partitions only a disk being prepared ([0016](decisions/0016-guards-for-destructive-operations.md)).
 3. Deferred: a secure erase of a disk; a wipe removes signatures and the partition table only ([0015](decisions/0015-file-system-port.md)).
 

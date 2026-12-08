@@ -31,9 +31,18 @@ function PoolStatus({ pool }: { readonly pool: PreparationPool }) {
   );
 }
 
+/** Back to Partitions, offered while no pool is created. */
+export interface PoolsBack {
+  readonly onBack: () => void;
+  readonly running: boolean;
+  /** Why going back failed, or null. */
+  readonly failure: string | null;
+}
+
 export interface PoolsStepProps {
   readonly preparation: DiskPreparation;
   readonly backOut: BackOut;
+  readonly back: PoolsBack;
 }
 
 /**
@@ -41,7 +50,7 @@ export interface PoolsStepProps {
  * rules and the pools on this host. Create pools makes each in turn; a row shows how its creation went, and Try again
  * sends only the ones not created yet.
  */
-export function PoolsStep({ preparation, backOut }: PoolsStepProps) {
+export function PoolsStep({ preparation, backOut, back }: PoolsStepProps) {
   const create = useCreatePools(preparation.busId);
   const activity = stepActivity(preparation, "pools", create);
   const [names, setNames] = useState<Record<string, string>>(() =>
@@ -61,6 +70,7 @@ export function PoolsStep({ preparation, backOut }: PoolsStepProps) {
   };
   const failed = preparation.pools.some((pool) => pool.status === "failed");
   const started = failed || create.isPending || preparation.pools.some((pool) => pool.status !== "waiting");
+  const canGoBack = !activity.running && preparation.pools.every((pool) => pool.status === "waiting" || pool.status === "failed");
 
   const submit = () => {
     setTried(true);
@@ -114,9 +124,16 @@ export function PoolsStep({ preparation, backOut }: PoolsStepProps) {
       step="pools"
       backOut={backOut}
       actions={
-        <Button loading={activity.running} disabled={open.length === 0} onClick={submit}>
-          {failed ? "Try again" : "Create pools"}
-        </Button>
+        <>
+          {canGoBack && (
+            <Button variant="secondary" loading={back.running} onClick={back.onBack}>
+              Back
+            </Button>
+          )}
+          <Button loading={activity.running} disabled={open.length === 0 || back.running} onClick={submit}>
+            {failed ? "Try again" : "Create pools"}
+          </Button>
+        </>
       }
     >
       <DataTable columns={columns} rows={[...preparation.pools]} rowKey={keyOf} density="compact" caption="Pools" />
@@ -132,6 +149,11 @@ export function PoolsStep({ preparation, backOut }: PoolsStepProps) {
       {failed && !activity.running && (
         <Alert tone="danger" title="Some pools weren't created">
           Try again creates only the ones that failed; the pools already created stay.
+        </Alert>
+      )}
+      {back.failure !== null && (
+        <Alert tone="danger" title="Couldn't go back to Partitions">
+          {back.failure}
         </Alert>
       )}
       {refused && (

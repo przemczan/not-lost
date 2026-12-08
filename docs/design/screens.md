@@ -277,7 +277,10 @@ em dash. Sizes are decimal (GB, TB), as disk makers print them.
      "Pool defaults" says each Pool gets lz4 compression and access time off, and that they can be
      changed later in its root dataset's properties. **Create pools** runs `pool.create` for each in
      turn, each row showing Waiting, Creating, Created or Failed with the host's message; Try again
-     retries the failed ones. Back out: **Cancel** removes the new Pools first, through the typed
+     retries the failed ones. While no pool is created, **Back** returns to Partitions: after Whole
+     disk it only drops the choice, as nothing was written; after written partitions it goes
+     through the typed wipe confirmation, since only a wipe takes the table away. Back out:
+     **Cancel** removes the new Pools first, through the typed
      confirmation dialog for `pool.destroy` (its preview says they are empty), since a disk with
      imported Pools can't be wiped again.
   5. **Add disk:** a **Label** field and a summary of what is added: the disk, its Partitions and

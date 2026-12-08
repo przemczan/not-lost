@@ -43,12 +43,14 @@ import {
   DATASET_COLUMNS,
   DATASET_TYPES,
   datasetTypeArgv,
+  defaultCompression,
   destroyCandidateTypesArgv,
   getPropertiesArgv,
   parseDatasetDestroyPlan,
   parseDatasets,
   parseDatasetTypeValue,
   parseProperties,
+  parseZfsVersion,
   zfsPropertyChanges,
 } from "./parse/zfs.ts";
 import { parsePoolStatus, type ParsedStatusLeaf } from "./parse/zpoolStatus.ts";
@@ -56,6 +58,9 @@ import { ZPOOL_LIST_COLUMNS, parseImportablePools, parseImportedPools, parsePool
 import type { CommandRunner } from "./runner.ts";
 import { ZDB_LABEL_TIMEOUT_MS, ZFS_POOL_TIMEOUT_MS, ZFS_QUICK_TIMEOUT_MS } from "./timeouts.ts";
 import { executeZfs, type ZfsHostOptions } from "./zfsCommand.ts";
+
+/** How many times `readStatus` reads both status trees before it gives up on a pool whose devices keep changing. */
+const STATUS_READ_ATTEMPTS = 3;
 
 /** A pool's disks, layout, members and absent members, as both listings answer them. */
 type PoolTree = Pick<ImportedPool, "devices" | "layout" | "members" | "absentMembers">;
@@ -68,6 +73,8 @@ export class ZfsFileSystem implements FileSystemPort {
   private readonly blockDevices: BlockDeviceLocations;
   /** The trees of the imported pools by GUID, with the leaves they were read from (`importedTree`). */
   private readonly importedTrees = new Map<string, { leaves: string; tree: PoolTree }>();
+  /** The host's default `compression`, read once from `zfs version` (`defaultCompression`). */
+  private hostDefaultCompression: string | null = null;
 
   constructor({ runner, deviceDirectories = [], blockDevices = {} }: ZfsHostOptions) {
     this.runner = runner;
@@ -293,15 +300,21 @@ export class ZfsFileSystem implements FileSystemPort {
     return { state, members, scan, dataErrors, message };
   }
 
-  /** Both status trees, each leaf of the `-P -L` one with the vdev GUID at its position in the `-g` one. */
+  /**
+   * Both status trees, each leaf of the `-P -L` one with the vdev GUID at its position in the `-g` one. The tree can
+   * change between the two reads, such as when a replace's resilver ends and ZFS detaches the old leaf, so trees that
+   * disagree are read again, up to `STATUS_READ_ATTEMPTS` times.
+   */
   private async readStatus(pool: string) {
-    const byPath = parsePoolStatus(await this.execute(["zpool", "status", "-P", "-L", "-p", pool]));
-    const byGuid = parsePoolStatus(await this.execute(["zpool", "status", "-g", "-p", pool]));
-    if (byPath.leaves.length !== byGuid.leaves.length) {
-      throw new ZfsOperationFailed("unknown", `The devices of pool ${pool} changed while its status was read.`);
+    for (let attempt = 1; attempt <= STATUS_READ_ATTEMPTS; attempt++) {
+      const byPath = parsePoolStatus(await this.execute(["zpool", "status", "-P", "-L", "-p", pool]));
+      const byGuid = parsePoolStatus(await this.execute(["zpool", "status", "-g", "-p", pool]));
+      if (byPath.leaves.length === byGuid.leaves.length) {
+        const leaves = byPath.leaves.map((leaf, index) => ({ leaf, vdevGuid: byGuid.leaves[index]?.name ?? "" }));
+        return { ...byPath, leaves };
+      }
     }
-    const leaves = byPath.leaves.map((leaf, index) => ({ leaf, vdevGuid: byGuid.leaves[index]?.name ?? "" }));
-    return { ...byPath, leaves };
+    throw new ZfsOperationFailed("unknown", `The devices of pool ${pool} kept changing while its status was read.`);
   }
 
   /** A leaf's disk (`sdb`), or its path when it is a file; null when its device is gone. */
@@ -354,9 +367,18 @@ export class ZfsFileSystem implements FileSystemPort {
     await this.execute(["zfs", "create", ...options, name]);
   }
 
-  /** One `zfs get` of the dataset and its parent (`getPropertiesArgv`). */
+  /**
+   * One `zfs get` of the dataset and its parent (`getPropertiesArgv`); for a pool's root dataset, which has no parent,
+   * the host's default compression as well.
+   */
   async getProperties(name: string): Promise<DatasetProperties> {
-    return parseProperties(await this.execute(getPropertiesArgv(name)), name);
+    const output = await this.execute(getPropertiesArgv(name));
+    return parseProperties(output, name, name.includes("/") ? null : await this.defaultCompression());
+  }
+
+  private async defaultCompression(): Promise<string> {
+    this.hostDefaultCompression ??= defaultCompression(parseZfsVersion(await this.execute(["zfs", "version"])));
+    return this.hostDefaultCompression;
   }
 
   /**

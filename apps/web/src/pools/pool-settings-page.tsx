@@ -62,7 +62,7 @@ function DestroyBlockedReason({
           <Button
             variant="secondary"
             size="sm"
-            loading={actions.wake.isPending}
+            loading={actions.waking}
             disabled={actions.wakeBlocked}
             onClick={() => actions.wake.mutate()}
           >

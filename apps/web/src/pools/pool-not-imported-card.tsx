@@ -20,7 +20,7 @@ export function PoolNotImportedCard({ pool, actions, what }: PoolNotImportedCard
         description={`${pool.name} isn't imported, so its ${what} can't be read.`}
         action={
           <>
-            <Button loading={actions.wake.isPending} disabled={actions.wakeBlocked} onClick={() => actions.wake.mutate()}>
+            <Button loading={actions.waking} disabled={actions.wakeBlocked} onClick={() => actions.wake.mutate()}>
               Wake pool
             </Button>
             {actions.wake.isError && (

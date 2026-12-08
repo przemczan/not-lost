@@ -1,0 +1,39 @@
+# source: `zdb -l /dev/sdb` (exit code 1), the whole device of that flash drive: labels 0, 1 and 3 fail, and label 2 at the disk's end is its last partition's, with a bad checksum
+# Recorded on the NAS (NotLost 1.16.0, OpenZFS 2.4.4-pve1, Debian 13.8) on 2026-12-08; disk serials replaced by zeros.
+failed to unpack label 0
+failed to unpack label 1
+------------------------------------
+LABEL 2 (Bad label cksum)
+------------------------------------
+    version: 5000
+    name: 'accept-c'
+    state: 0
+    txg: 30
+    pool_guid: 3841433382710590869
+    errata: 0
+    min_alloc: 4096
+    max_alloc: 4096
+    hostid: 68742937
+    hostname: 'pve-nas'
+    top_guid: 5667254350904829391
+    guid: 5667254350904829391
+    vdev_children: 1
+    vdev_tree:
+        type: 'disk'
+        id: 0
+        guid: 5667254350904829391
+        path: '/dev/disk/by-partuuid/a2cb7aa5-e427-4894-b40f-e75a217fc6e9'
+        whole_disk: 0
+        metaslab_array: 128
+        metaslab_shift: 29
+        ashift: 12
+        asize: 4978900992
+        min_alloc: 4096
+        is_log: 0
+        create_txg: 4
+    features_for_read:
+        com.delphix:hole_birth
+        com.delphix:embedded_data
+        com.klarasystems:vdev_zaps_v2
+    labels = 2
+failed to unpack label 3

@@ -1,5 +1,6 @@
 import {
   addPreparedDiskRoute,
+  backToPartitionsRoute,
   createPoolsRoute,
   destroyPreparedPoolRoute,
   diskPreparationSchema,
@@ -75,6 +76,9 @@ function usePreparationWrite<Body>(busId: string, route: { readonly path: string
 export const useWipeDisk = (busId: string) => usePreparationWrite<WipeDiskBody>(busId, wipeDiskRoute);
 
 export const useWritePartitions = (busId: string) => usePreparationWrite<WritePartitionsBody>(busId, writePartitionsRoute);
+
+/** Back on Pools after Whole disk: Partitions again, as nothing was written. */
+export const useBackToPartitions = (busId: string) => usePreparationWrite<Record<string, never>>(busId, backToPartitionsRoute);
 
 export const useCreatePools = (busId: string) => usePreparationWrite<CreatePoolsBody>(busId, createPoolsRoute);
 

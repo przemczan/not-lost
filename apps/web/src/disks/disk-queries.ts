@@ -7,6 +7,7 @@ import {
   type DiskDetail,
   type DiskList,
   type PoolDetail,
+  type PoolSummary,
 } from "@notlost/contracts";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createContext, use } from "react";
@@ -95,8 +96,19 @@ export function writeDisk(queryClient: QueryClient, disk: DiskDetail): void {
   });
   // Each Pool on the Disk comes with it, so a Pool page open now follows its state, leases and scan too.
   for (const pool of disk.pools) {
-    queryClient.setQueryData<PoolDetail>(poolQueryKey(pool.id), (detail) => (detail === undefined ? detail : { ...detail, ...pool }));
+    const detail = queryClient.getQueryData<PoolDetail>(poolQueryKey(pool.id));
+    if (detail === undefined) continue;
+    queryClient.setQueryData<PoolDetail>(poolQueryKey(pool.id), { ...detail, ...pool });
+    // The detail's own fields, such as why Destroy pool is refused, follow the state the server derives them from.
+    if (detailInputsChanged(detail, pool)) void queryClient.invalidateQueries({ queryKey: poolQueryKey(pool.id), exact: true });
   }
+}
+
+const runHolders = (summary: PoolSummary): number => summary.leases.filter((lease) => lease.kind === "run").length;
+
+/** Whether the pushed Pool differs from the detail in what the server derives the detail's own fields from. */
+function detailInputsChanged(detail: PoolSummary, pool: PoolSummary): boolean {
+  return detail.state !== pool.state || (detail.readOnly === null) !== (pool.readOnly === null) || runHolders(detail) !== runHolders(pool);
 }
 
 export function writeAddition(queryClient: QueryClient, addition: DiskAddition): void {

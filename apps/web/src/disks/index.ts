@@ -22,3 +22,4 @@ export { ImportAnyway } from "./import-anyway.tsx";
 export { useDiskEvents } from "./use-disk-events.ts";
 export { errorCode, errorMessage, useAskingWrite, useDiskWrite, type AskingWrite, type WriteAsk } from "./use-disk-action.ts";
 export { useNow } from "./use-now.ts";
+export { WakingPanel } from "./waking-panel.tsx";

@@ -171,6 +171,18 @@ export const writePartitionsRoute = {
   response: diskPreparationSchema,
 } as const;
 
+/**
+ * `POST /api/disk-preparations/:busId/partitions/back`, Back on Pools: 200 with the preparation at Partitions again.
+ * Only Whole disk goes back this way, as it wrote nothing; written partitions need a wipe. 409 `not-prepared` once a
+ * pool is created or the partition table is written.
+ */
+export const backToPartitionsRoute = {
+  method: "POST",
+  path: "/api/disk-preparations/:busId/partitions/back",
+  body: z.strictObject({}),
+  response: diskPreparationSchema,
+} as const;
+
 export const createPoolsBodySchema = z.strictObject({
   pools: z
     .array(

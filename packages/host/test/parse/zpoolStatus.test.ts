@@ -153,6 +153,28 @@ describe("parsePoolStatus", () => {
     expect(status.leaves).toEqual([leaf("/dev/sdb1", { checksumErrors: 6 })]);
   });
 
+  it("reads the damaged files of a pool recorded on the NAS, its last scrub clean and long finished", () => {
+    const status = parsePoolStatus(readFixture("zpool-status/nas-data-errors.txt"));
+    expect(status).toMatchObject({ state: "online", dataErrors: 4, leaves: [leaf("/dev/sdb1")] });
+    expect(status.scan).toMatchObject({
+      kind: "scrub",
+      state: "finished",
+      errors: 0,
+      bytesRepaired: 0,
+      finishedAt: local(2025, 8, 14, 8, 22, 40),
+    });
+  });
+
+  it("reads a never-scrubbed pool on a partition, recorded on the NAS", () => {
+    expect(parsePoolStatus(readFixture("zpool-status/nas-partition-never-scrubbed.txt"))).toEqual({
+      state: "online",
+      leaves: [leaf("/dev/sdb2")],
+      scan: null,
+      dataErrors: 0,
+      message: null,
+    });
+  });
+
   it.each([
     "online-never-scrubbed",
     "scrub-running",
@@ -163,6 +185,8 @@ describe("parsePoolStatus", () => {
     "data-errors",
     "replacing-failing",
     "replacing-missing",
+    "nas-data-errors",
+    "nas-partition-never-scrubbed",
   ])("reads the -g twin of %s as the same tree with vdev GUIDs for names", (name) => {
     const byPath = parsePoolStatus(readFixture(`zpool-status/${name}.txt`));
     const byGuid = parsePoolStatus(readFixture(`zpool-status/${name}.g.txt`));

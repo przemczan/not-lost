@@ -1,0 +1,25 @@
+# source: wipefs --no-act --json /dev/sdb, that flash drive: the primary and backup GPT headers and the protective MBR
+# Recorded on the NAS (NotLost 1.16.0, OpenZFS 2.4.4-pve1, Debian 13.8) on 2026-12-08; disk serials replaced by zeros.
+{
+   "signatures": [
+      {
+         "device": "sdb",
+         "offset": "0x200",
+         "type": "gpt",
+         "uuid": null,
+         "label": null
+      },{
+         "device": "sdb",
+         "offset": "0x1cddfffe00",
+         "type": "gpt",
+         "uuid": null,
+         "label": null
+      },{
+         "device": "sdb",
+         "offset": "0x1fe",
+         "type": "PMBR",
+         "uuid": null,
+         "label": null
+      }
+   ]
+}
