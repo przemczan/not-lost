@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
 import { formatTime } from "../ui/index.ts";
-import { failingHealth, installEventSource, makeDisk, MockEventSource, unknownHealth } from "./test-helpers.ts";
+import { failingHealth, installEventSource, makeDisk, makePool, MockEventSource, unknownHealth } from "./test-helpers.ts";
 
 const base = {
   "GET /api/session": signedIn,
@@ -134,6 +134,80 @@ describe("Disk › Overview", () => {
     expect(screen.getByText(/^Browsing files until /)).toBeTruthy();
     expect(screen.getByText(/^Woken by hand until /)).toBeTruthy();
     expect(screen.getByText(/^Server restarted until /)).toBeTruthy();
+  });
+
+  it("lists a scrub and a resilver among what keeps the disk awake", async () => {
+    mockApi(
+      serve(
+        makeDisk({
+          state: {
+            ...awake,
+            leases: [lease({ id: "1", kind: "upkeep", holderId: "scrub" }), lease({ id: "2", kind: "upkeep", holderId: "resilver" })],
+          },
+        }),
+      ),
+    );
+    renderApp("/disks/d1");
+
+    expect(await screen.findByText("Scrubbing while it runs")).toBeTruthy();
+    expect(screen.getByText("Resilvering while it runs")).toBeTruthy();
+  });
+
+  it("lists the disk's Pools, each with Open pool", async () => {
+    mockApi(
+      serve(
+        makeDisk({
+          state: awake,
+          pools: [makePool({ state: "imported" }), makePool({ id: "p2", name: "media", guid: "2", layout: "mirror" })],
+        }),
+      ),
+    );
+    renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Pools" }));
+    expect(card.getByRole("link", { name: "Open pool tank" }).getAttribute("href")).toBe("/pools/p1");
+    expect(card.getByRole("link", { name: "Open pool media" }).getAttribute("href")).toBe("/pools/p2");
+    expect(card.getByRole("link", { name: "media" }).getAttribute("href")).toBe("/pools/p2");
+    expect(card.getByText("Imported")).toBeTruthy();
+    expect(card.getByText("Not imported")).toBeTruthy();
+  });
+
+  it("asks before it stops a scrub, then sleeps with stopScrub", async () => {
+    const calls = mockApi({
+      ...serve(
+        makeDisk({
+          state: awake,
+          pools: [makePool({ state: "imported", scan: { kind: "scrub", progress: 0.3, startedAt: AT } })],
+        }),
+      ),
+      "POST /api/disks/d1/sleep": accepted,
+    });
+    renderApp("/disks/d1");
+
+    await screen.findByRole("heading", { name: "Backup A" });
+    fireEvent.click(button("Sleep disk"));
+    expect(await screen.findByRole("dialog", { name: "Stop the scrub and sleep?" })).toBeTruthy();
+    expect(calls.some((call) => call.url === "/api/disks/d1/sleep")).toBe(false);
+
+    fireEvent.click(button("Stop the scrub and sleep"));
+    await waitFor(() => expect(calls.find((call) => call.url === "/api/disks/d1/sleep")?.body).toBe('{"stopScrub":true}'));
+  });
+
+  it("asks too when the server answers scrub-running", async () => {
+    const calls = mockApi({
+      ...serve(makeDisk({ state: awake })),
+      "POST /api/disks/d1/sleep": () => Response.json({ code: "scrub-running", message: "A scrub is running." }, { status: 409 }),
+    });
+    renderApp("/disks/d1");
+
+    await screen.findByRole("heading", { name: "Backup A" });
+    fireEvent.click(button("Sleep disk"));
+    expect(await screen.findByRole("dialog", { name: "Stop the scrub and sleep?" })).toBeTruthy();
+    expect(screen.queryByText("A scrub is running.")).toBeNull();
+    fireEvent.click(button("Stop the scrub and sleep"));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.url === "/api/disks/d1/sleep").map((call) => call.body)).toEqual(["{}", '{"stopScrub":true}']),
+    );
   });
 
   it("wakes the disk", async () => {
@@ -291,10 +365,17 @@ describe("Disk › Overview", () => {
     expect(screen.getByText("The helper is not running.")).toBeTruthy();
   });
 
-  it("imports a pool in use elsewhere only after the tick", async () => {
+  const inUseElsewhere = { code: "pool-in-use-elsewhere", message: "The pool was last used by nas-2.", at: AT } as const;
+
+  it("imports the pool in use elsewhere, not the Disk's first, only after the tick", async () => {
     const calls = mockApi({
-      ...serve(makeDisk({ state: { problem: { code: "pool-in-use-elsewhere", message: "The pool was last used by nas-2.", at: AT } } })),
-      "POST /api/pools/p1/import-anyway": accepted,
+      ...serve(
+        makeDisk({
+          pools: [makePool(), makePool({ id: "p2", name: "media", guid: "2", problem: inUseElsewhere })],
+          state: { problem: inUseElsewhere },
+        }),
+      ),
+      "POST /api/pools/p2/import-anyway": accepted,
     });
     renderApp("/disks/d1");
 
@@ -309,13 +390,13 @@ describe("Disk › Overview", () => {
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
 
-    await waitFor(() => expect(calls.find((call) => call.url === "/api/pools/p1/import-anyway")?.body).toBe('{"confirmed":true}'));
+    await waitFor(() => expect(calls.find((call) => call.url === "/api/pools/p2/import-anyway")?.body).toBe('{"confirmed":true}'));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("shows a failed Import anyway inside its dialog, and forgets it on Cancel", async () => {
     mockApi({
-      ...serve(makeDisk({ state: { problem: { code: "pool-in-use-elsewhere", message: "The pool was last used by nas-2.", at: AT } } })),
+      ...serve(makeDisk({ pools: [makePool({ problem: inUseElsewhere })], state: { problem: inUseElsewhere } })),
       "POST /api/pools/p1/import-anyway": () =>
         Response.json({ code: "not-applicable", message: "The pool is no longer in use elsewhere." }, { status: 409 }),
     });

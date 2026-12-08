@@ -1,6 +1,7 @@
 import { insertPool, setDiskProblem } from "@notlost/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DiskHarness, type KnownDisk } from "./test-kit.ts";
+import { runningScan } from "./testing.ts";
 
 let h: DiskHarness;
 
@@ -36,8 +37,8 @@ describe("a Disk and its Pool", () => {
     const disk = h.add({ imported: true, label: "Photos" });
     await h.disks.ready;
 
-    const pool = h.disks.getPool(disk.poolId);
-    expect(pool).toMatchObject({
+    const detail = h.disks.getPool(disk.poolId);
+    expect(detail).toMatchObject({
       id: disk.poolId,
       name: disk.poolName,
       guid: disk.guid,
@@ -47,7 +48,10 @@ describe("a Disk and its Pool", () => {
       problem: null,
       space: { sizeBytes: 1 << 30 },
       leases: [{ kind: "restart" }],
+      scan: null,
+      createdAt: h.poolRow(disk.poolId)?.createdAt,
     });
+    const { createdAt: _createdAt, ...pool } = detail ?? {};
     expect(h.disks.get(disk.id)).toMatchObject({ poolName: disk.poolName, poolGuid: disk.guid, pools: [pool] });
     expect(h.disks.list()[0]?.pools).toEqual([pool]);
     expect(h.disks.listPools()).toEqual([pool]);
@@ -228,6 +232,133 @@ describe("waking and sleeping a Pool", () => {
     h.disks.leases.acquireRun(other, { runId: "run-1", keepAwake: false });
 
     await expect(h.disks.sleep(disk.id)).rejects.toMatchObject({ code: "run-active" });
+  });
+});
+
+describe("a scrub or a resilver and a manual sleep", () => {
+  it("refuses a sleep while a scrub runs, unless told to stop it", async () => {
+    const disk = h.add({ imported: true });
+    await h.disks.ready;
+    await h.disks.scrubPool(disk.poolId, "start");
+
+    await expect(h.disks.sleepPool(disk.poolId)).rejects.toMatchObject({ code: "scrub-running" });
+    await expect(h.disks.sleep(disk.id)).rejects.toMatchObject({ code: "scrub-running" });
+    expect(h.client.callsTo("pool.export")).toEqual([]);
+
+    await h.disks.sleepPool(disk.poolId, { stopScrub: true });
+
+    const operations = h.client.calls.map((call) => call.split(" ", 1)[0]);
+    expect(operations.lastIndexOf("pool.scrub")).toBeLessThan(operations.indexOf("pool.export"));
+    expect(h.client.callsTo("pool.scrub").at(-1)).toContain('"action":"stop"');
+    expect(h.disks.getPool(disk.poolId)).toMatchObject({ state: "not-imported", leases: [], scan: null });
+    expect(h.disks.state(disk.id).power).toBe("asleep");
+  });
+
+  it("stops the scrub of each Pool when a Disk sleeps with stopScrub", async () => {
+    const disk = h.add({ imported: true });
+    await h.disks.ready;
+    await h.disks.scrubPool(disk.poolId, "start");
+
+    await h.disks.sleep(disk.id, { stopScrub: true });
+
+    expect(h.client.callsTo("pool.scrub")).toHaveLength(2);
+    expect(h.disks.state(disk.id).power).toBe("asleep");
+  });
+
+  it("refuses a sleep during a resilver, even with stopScrub", async () => {
+    const disk = h.add({ imported: true });
+    h.client.setScan(disk.poolName, runningScan("resilver"));
+    await h.disks.ready;
+    await tick(0);
+
+    await expect(h.disks.sleepPool(disk.poolId, { stopScrub: true })).rejects.toMatchObject({ code: "resilvering" });
+    await expect(h.disks.sleep(disk.id, { stopScrub: true })).rejects.toMatchObject({ code: "resilvering" });
+    expect(h.client.callsTo("pool.export")).toEqual([]);
+  });
+});
+
+describe("exporting a Pool by hand", () => {
+  it("is refused while a run, a browse, a scrub or a resilver uses it, or when it isn't imported", async () => {
+    const asleep = h.add();
+    const disk = h.add({ imported: true });
+    const resilvering = h.add({ imported: true });
+    h.client.setScan(resilvering.poolName, runningScan("resilver"));
+    await h.disks.ready;
+    await tick(0);
+
+    const run = h.disks.leases.acquireRun(disk.poolId, { runId: "run-1", keepAwake: false });
+    await expect(h.disks.exportPool(disk.poolId)).rejects.toMatchObject({ code: "run-active" });
+    h.disks.leases.release(run);
+    h.disks.leases.acquireBrowse(disk.poolId, { sessionId: "s1", onEnd: () => undefined });
+    await expect(h.disks.exportPool(disk.poolId)).rejects.toMatchObject({ code: "browse-open" });
+    await h.disks.scrubPool(disk.poolId, "start");
+    await expect(h.disks.exportPool(disk.poolId, { endBrowsing: true })).rejects.toMatchObject({ code: "scrub-running" });
+    await expect(h.disks.exportPool(resilvering.poolId, { stopScrub: true })).rejects.toMatchObject({ code: "resilvering" });
+    await expect(h.disks.exportPool(asleep.poolId)).rejects.toMatchObject({ code: "not-applicable" });
+    await expect(h.disks.exportPool("nope")).rejects.toMatchObject({ code: "unknown-pool" });
+    expect(h.client.callsTo("pool.export")).toEqual([]);
+  });
+
+  it("stops the scrub with stopScrub, ends browsing, and leaves a Disk awake whose setting says so", async () => {
+    const disk = h.add({ imported: true });
+    await h.disks.ready;
+    h.disks.updateSettings(disk.id, { sleepWhenIdle: false });
+    const reasons: string[] = [];
+    h.disks.leases.acquireBrowse(disk.poolId, { sessionId: "s1", onEnd: (reason) => reasons.push(reason) });
+    await h.disks.scrubPool(disk.poolId, "start");
+
+    await h.disks.exportPool(disk.poolId, { endBrowsing: true, stopScrub: true });
+    await tick(0);
+
+    expect(reasons).toEqual(["sleep"]);
+    expect(h.client.callsTo("pool.scrub").at(-1)).toContain('"action":"stop"');
+    expect(h.disks.getPool(disk.poolId)).toMatchObject({ state: "not-imported", leases: [], scan: null });
+    expect(h.client.callsTo("usb.unbind")).toEqual([]);
+    expect(h.disks.state(disk.id)).toMatchObject({ power: "awake", poolImported: false });
+  });
+
+  it("sleeps the Disk afterwards when its setting says so", async () => {
+    const disk = h.add({ imported: true });
+    await h.disks.ready;
+
+    await h.disks.exportPool(disk.poolId);
+    await tick(0);
+
+    expect(h.client.callsTo("pool.export")).toHaveLength(1);
+    expect(h.disks.state(disk.id).power).toBe("asleep");
+  });
+
+  it("keeps the Disk awake while another leased Pool holds it", async () => {
+    const disk = h.add({ imported: true });
+    const other = secondPool(disk, { imported: true });
+    await h.disks.ready;
+    h.disks.leases.acquireRun(other, { runId: "run-1", keepAwake: false });
+
+    await h.disks.exportPool(disk.poolId);
+    await tick(0);
+
+    expect(h.disks.getPool(disk.poolId)?.state).toBe("not-imported");
+    expect(h.disks.getPool(other)?.state).toBe("imported");
+    expect(h.client.callsTo("usb.unbind")).toEqual([]);
+  });
+
+  it("is imported again by Wake pool, whether its Disk stayed awake or slept", async () => {
+    const awake = h.add({ imported: true });
+    const asleep = h.add({ imported: true });
+    await h.disks.ready;
+    h.disks.updateSettings(awake.id, { sleepWhenIdle: false });
+    await h.disks.exportPool(awake.poolId);
+    await h.disks.exportPool(asleep.poolId);
+    await tick(0);
+    expect(h.disks.state(awake.id).power).toBe("awake");
+    expect(h.disks.state(asleep.id).power).toBe("asleep");
+
+    await h.disks.wakePool(awake.poolId);
+    await h.disks.wakePool(asleep.poolId);
+
+    expect(h.disks.getPool(awake.poolId)?.state).toBe("imported");
+    expect(h.disks.getPool(asleep.poolId)?.state).toBe("imported");
+    expect(h.client.callsTo("usb.bind")).toEqual([`usb.bind ${JSON.stringify({ busId: asleep.busId })}`]);
   });
 });
 

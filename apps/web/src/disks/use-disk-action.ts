@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { ApiError, sendJson, type WriteMethod } from "../fetch-json.ts";
-import { disksQueryKey } from "./disk-queries.ts";
+import { disksQueryKey, poolsQueryKey } from "./disk-queries.ts";
 
 /** What a failed write says: the server's message when it sent one. */
 export function errorMessage(error: unknown): string {
@@ -19,7 +20,7 @@ export interface DiskActionRequest {
   body?: unknown;
 }
 
-/** A write to the disk API; afterwards every disk query asks again. */
+/** A write to the disk or pool API; afterwards every disk and pool query asks again. */
 export function useDiskWrite<Input = void>(build: (input: Input) => DiskActionRequest) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -27,6 +28,70 @@ export function useDiskWrite<Input = void>(build: (input: Input) => DiskActionRe
       const request = build(input);
       await sendJson(request.method ?? "POST", request.url, request.body);
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: disksQueryKey }),
+    onSettled: () =>
+      Promise.all([queryClient.invalidateQueries({ queryKey: disksQueryKey }), queryClient.invalidateQueries({ queryKey: poolsQueryKey })]),
   });
 }
+
+/** What a sleep or an export asks before it goes on: ending a browse session, or stopping a scrub. */
+export type WriteAsk = "browse-open" | "scrub-running";
+
+/** What the asks the person agreed to add to the write's body. */
+export interface AskFlags {
+  endBrowsing?: true;
+  stopScrub?: true;
+}
+
+const flagOf = { "browse-open": "endBrowsing", "scrub-running": "stopScrub" } as const satisfies Record<WriteAsk, keyof AskFlags>;
+
+const isAsk = (code: string | undefined): code is WriteAsk => code === "browse-open" || code === "scrub-running";
+
+/**
+ * A sleep or an export that asks first while browsing or scrubbing: `known` are the asks the page already knows of
+ * (a browse lease, a scrub running). The server's refusal `browse-open` or `scrub-running` asks too, so an ask the
+ * page didn't know of still comes up; each agreed ask is sent again as its flag.
+ */
+export function useAskingWrite(build: (flags: AskFlags) => DiskActionRequest, known: readonly WriteAsk[]) {
+  const write = useDiskWrite(build);
+  const [ask, setAsk] = useState<WriteAsk | null>(null);
+  const [flags, setFlags] = useState<AskFlags>({});
+
+  const close = () => {
+    setAsk(null);
+    setFlags({});
+  };
+
+  const send = (next: AskFlags) => {
+    const pending = known.find((code) => next[flagOf[code]] !== true);
+    if (pending !== undefined) {
+      setFlags(next);
+      setAsk(pending);
+      return;
+    }
+    write.mutate(next, {
+      onSuccess: close,
+      onError: (error) => {
+        const code = errorCode(error);
+        if (isAsk(code) && next[flagOf[code]] !== true) {
+          // The ask takes over: the refusal is its question, not a failure to show once it is cancelled.
+          write.reset();
+          setFlags(next);
+          setAsk(code);
+        } else close();
+      },
+    });
+  };
+
+  return {
+    write,
+    /** The ask open now, or null. */
+    ask,
+    start: () => send({}),
+    confirm: () => {
+      if (ask !== null) send({ ...flags, [flagOf[ask]]: true });
+    },
+    cancel: close,
+  };
+}
+
+export type AskingWrite = ReturnType<typeof useAskingWrite>;

@@ -50,5 +50,15 @@ export function renderApp(path: string) {
 }
 
 // Shared by the screens of every module: a hand-driven EventSource and disk fixtures.
-export { installEventSource, makeDisk, MockEventSource, summaryOf, warningHealth } from "../src/disks/test-helpers.ts";
-export { makeEndedRun, makeRun, makeRunPage, makeScheduledRun, makeScheduleTimeline } from "../src/sync/test-helpers.ts";
+export {
+  installEventSource,
+  makeDisk,
+  makePool,
+  makePoolDetail,
+  makePoolStatus,
+  makeScan,
+  MockEventSource,
+  summaryOf,
+  warningHealth,
+} from "../src/disks/test-helpers.ts";
+export { makeEndedRun, makeQueue, makeRun, makeRunPage, makeScheduledRun, makeScheduleTimeline } from "../src/sync/test-helpers.ts";

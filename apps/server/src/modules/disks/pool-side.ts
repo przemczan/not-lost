@@ -15,10 +15,11 @@ import { isPoolImported } from "./disk-state.ts";
 import { isPoolProblem, toDiskError } from "./errors.ts";
 import type { HealthReads } from "./health-reads.ts";
 import { disksOfPool, poolsOfDisk, requirePool } from "./links.ts";
-import { lockKeys } from "./operation-queue.ts";
+import { lockKeys, poolKey } from "./operation-queue.ts";
+import type { PoolStatusReads } from "./pool-status.ts";
 import type { ImportedPool } from "./presence.ts";
 import { performExport } from "./sleep.ts";
-import { DiskError, type AwakePool } from "./types.ts";
+import { DiskError, type AwakePool, type ManualSleepOptions } from "./types.ts";
 import { performPoolWake } from "./wake.ts";
 
 const LOCKED_MESSAGE = "An encrypted dataset is locked. NotLost cannot unlock it yet, so that data stays out of reach.";
@@ -29,18 +30,22 @@ const poolSteps: ReadonlySet<WakeStep> = new Set<WakeStep>(["waiting-for-pool", 
 export interface PoolSideHooks {
   /** Puts the Disk to sleep now; the caller holds its queue and those of its Pools. */
   readonly sleepDiskNow: (diskId: string) => Promise<void>;
+  /** The Pool was exported by hand: each of its Disks sleeps if its setting says so and no other leased Pool holds it. */
+  readonly sleepIdleDisksAfterExport: (poolId: string) => void;
 }
 
-/** The Pool side of the devices service (devices 0007): wake, import, mount, export and sleep of a Pool. */
+/** The Pool side of the devices service (devices 0007): wake, import, mount, scrub, export and sleep of a Pool. */
 export class PoolSide {
   readonly #core: DevicesCore;
   readonly #health: HealthReads;
+  readonly #status: PoolStatusReads;
   readonly #hooks: PoolSideHooks;
   readonly #wakes = new Map<string, Promise<AwakePool>>();
 
-  constructor(core: DevicesCore, health: HealthReads, hooks: PoolSideHooks) {
+  constructor(core: DevicesCore, reads: { readonly health: HealthReads; readonly status: PoolStatusReads }, hooks: PoolSideHooks) {
     this.#core = core;
-    this.#health = health;
+    this.#health = reads.health;
+    this.#status = reads.status;
     this.#hooks = hooks;
   }
 
@@ -85,17 +90,62 @@ export class PoolSide {
     await this.#startWake(poolId, false).catch(() => undefined);
   }
 
-  checkManualSleep(poolId: string, endBrowsing: boolean): void {
+  /** A manual sleep or export: refused while a run, a browse, a scrub or a resilver uses the Pool, unless told to end it. */
+  checkManualSleep(poolId: string, options: ManualSleepOptions): void {
     const { leases } = this.#core;
     if (leases.has(poolId, "run")) throw new DiskError("run-active", "A run is using this pool.");
-    if (!endBrowsing && leases.has(poolId, "browse")) throw new DiskError("browse-open", "Someone is browsing this pool.");
+    if (options.endBrowsing !== true && leases.has(poolId, "browse")) throw new DiskError("browse-open", "Someone is browsing this pool.");
+    const scan = this.#status.runningKind(poolId);
+    if (scan === "scrub" && options.stopScrub !== true) throw new DiskError("scrub-running", "A scrub is checking this pool.");
+    // A resilver is never stopped by hand: the Pool stays awake until its Disks are back in step (devices 0007).
+    if (scan === "resilver") throw new DiskError("resilvering", "This pool is copying data back onto a returned disk.");
+  }
+
+  /** Stops the Pool's scrub when one runs; the caller holds the Pool's queue. */
+  async stopScrubNow(pool: PoolRow): Promise<void> {
+    if (this.#status.runningKind(pool.id) !== "scrub") return;
+    await this.#scrubCall(pool, "stop");
+  }
+
+  /** Starts or stops a scrub of an imported Pool, never during a resilver; no confirmation (devices 0007). */
+  async scrub(poolId: string, action: "start" | "stop"): Promise<void> {
+    const core = this.#core;
+    const pool = requirePool(core.db, poolId);
+    this.#checkScrub(pool);
+    await core.queue.run(poolKey(poolId), async () => {
+      // A sleep or an export may have come first.
+      this.#checkScrub(pool);
+      await this.#scrubCall(pool, action);
+      // At once, so the Pool's Disks don't sleep before the read shows the scrub.
+      if (action === "start") this.#status.holdUpkeep(poolId, "scrub");
+    });
+    await this.#status.read(poolId);
+  }
+
+  /**
+   * Exports only this Pool by hand and leaves its Disks bound; each then sleeps only as its own setting says. Import is
+   * the Pool's wake.
+   */
+  async exportByHand(poolId: string, options: ManualSleepOptions): Promise<void> {
+    const core = this.#core;
+    const pool = requirePool(core.db, poolId);
+    this.#checkExport(pool, options);
+    core.leases.endKinds(poolId, ["browse", "hand", "restart"], "sleep", { quiet: true });
+    const diskIds = this.diskIds(poolId);
+    await core.queue.runHolding(lockKeys([poolId], diskIds), async () => {
+      this.#checkExport(pool, options);
+      core.leases.endKinds(poolId, ["browse"], "sleep", { quiet: true });
+      if (options.stopScrub === true) await this.stopScrubNow(pool);
+      await this.exportNow(pool, diskIds);
+    });
+    this.#hooks.sleepIdleDisksAfterExport(poolId);
   }
 
   /** Exports the Pool, then sleeps each of its Disks that no other leased Pool holds (devices 0007). */
-  async sleepByHand(poolId: string, endBrowsing: boolean): Promise<void> {
+  async sleepByHand(poolId: string, options: ManualSleepOptions): Promise<void> {
     const core = this.#core;
     const pool = requirePool(core.db, poolId);
-    this.checkManualSleep(poolId, endBrowsing);
+    this.checkManualSleep(poolId, options);
     core.leases.endKinds(poolId, ["browse", "hand", "restart"], "sleep", { quiet: true });
     const disks = disksOfPool(core.db, poolId);
     const diskIds = disks.map((disk) => disk.id);
@@ -103,8 +153,9 @@ export class PoolSide {
     await core.queue.runHolding(lockKeys(poolIds, diskIds), async () => {
       // A run or a browse may have come in while this sleep waited its turn. A wake by hand since then is queued
       // behind this sleep and keeps its lease.
-      this.checkManualSleep(poolId, endBrowsing);
+      this.checkManualSleep(poolId, options);
       core.leases.endKinds(poolId, ["browse"], "sleep", { quiet: true });
+      if (options.stopScrub === true) await this.stopScrubNow(pool);
       // The Disks show going to sleep from the export to their own sleep, which ends their progress.
       const step = (sleepStep: SleepStep): void => {
         core.setProgress(diskIds, { kind: "going-to-sleep", step: sleepStep });
@@ -141,6 +192,8 @@ export class PoolSide {
       // Exported or already not imported, the Pool is out of use: what kept it from being used is over.
       await performExport({ ...core.env, step: show }, pool.guid);
       clearPoolProblem(core.db, pool.id);
+      // Its scrub or resilver stops with it; the caller sleeps the Disks or leaves them.
+      this.#status.forget(pool.id, { quiet: true });
     } catch (error) {
       const failure = toDiskError(error);
       // Devices 0006: a `failed` is kept on the record the operation acted on, and an export acts on the Pool.
@@ -191,6 +244,27 @@ export class PoolSide {
     }
   }
 
+  #checkScrub(pool: PoolRow): void {
+    if (!isPoolImported(pool, this.#core.presence.snapshot)) throw new DiskError("asleep", "The pool is asleep.");
+    if (this.#status.runningKind(pool.id) === "resilver") {
+      throw new DiskError("resilvering", "This pool is copying data back onto a returned disk.");
+    }
+  }
+
+  #checkExport(pool: PoolRow, options: ManualSleepOptions): void {
+    this.checkManualSleep(pool.id, options);
+    if (!isPoolImported(pool, this.#core.presence.snapshot)) throw new DiskError("not-applicable", "The pool is not imported.");
+  }
+
+  async #scrubCall(pool: PoolRow, action: "start" | "stop"): Promise<void> {
+    const { env } = this.#core;
+    try {
+      await env.mutate(() => env.helper.call("pool.scrub", { pool: pool.name, action }));
+    } catch (error) {
+      throw toDiskError(error);
+    }
+  }
+
   #startWake(poolId: string, force: boolean): Promise<AwakePool> {
     const running = this.#wakes.get(poolId);
     if (running !== undefined && !force) return running;
@@ -238,6 +312,7 @@ export class PoolSide {
       else clearPoolProblem(db, poolId);
       // Queued behind this wake: the wake reports awake first and never waits on the read.
       for (const diskId of diskIds) this.#health.read(diskId);
+      void this.#status.read(poolId);
       return { poolId, poolName: result.poolName, poolGuid: result.poolGuid, locked: result.locked };
     } catch (error) {
       const failure = toDiskError(error);

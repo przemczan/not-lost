@@ -1,0 +1,19 @@
+# source: `zpool status -g -p vault` of a mirror whose scrub repaired checksum errors
+# Hand-written from the OpenZFS 2.2 format; the Acceptance Task re-records it on the NAS.
+  pool: vault
+ state: ONLINE
+status: One or more devices has experienced an unrecoverable error.  An
+	attempt was made to correct the error.  Applications are unaffected.
+action: Determine if the device needs to be replaced, and clear the errors
+	using 'zpool clear' or replace the device with 'zpool replace'.
+   see: https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-9P
+  scan: scrub repaired 1.50M in 1 days 02:03:04 with 0 errors on Mon Dec  7 12:03:05 2026
+config:
+
+	NAME                        STATE     READ WRITE CKSUM
+	vault                          ONLINE      0     0     0
+	  7340912288134601123          ONLINE      0     0     0
+	    111222333444555666         ONLINE      0     0     0
+	    222333444555666777         ONLINE      0     0    14
+
+errors: No known data errors

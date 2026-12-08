@@ -1,0 +1,12 @@
+# source: `zpool status -g -p backup` of a pool on one partition, never scrubbed
+# Hand-written from the OpenZFS 2.2 format; the Acceptance Task re-records it on the NAS.
+  pool: backup
+ state: ONLINE
+  scan: none requested
+config:
+
+	NAME                        STATE     READ WRITE CKSUM
+	backup                         ONLINE      0     0     0
+	  1438765283947262410          ONLINE      0     0     0
+
+errors: No known data errors

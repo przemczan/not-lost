@@ -1,0 +1,3 @@
+# source: stderr of `zpool scrub -s` on a pool with no scrub running
+# Hand-written from libzfs's messages; the Acceptance Task re-records it on the NAS.
+cannot cancel scrubbing tank: there is no active scrub

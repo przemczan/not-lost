@@ -18,7 +18,7 @@ export { RunStatusBadge } from "./run-status-badge.tsx";
 export { ScheduleTimeline } from "./schedule-timeline.tsx";
 export { isActiveRun } from "./sync-cache.ts";
 export { errorMessage, syncErrorOf } from "./sync-errors.ts";
-export { runNotice } from "./sync-labels.ts";
+export { formatDuration, runNotice } from "./sync-labels.ts";
 export {
   dropNotice,
   UPCOMING_REFRESH_MS,

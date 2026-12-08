@@ -103,7 +103,10 @@ describe("the system-pool check", () => {
 
   it("runs before the stored-Disk, being-prepared and in-use checks", async () => {
     fakes.zfsHost.addPool({ name: "vault", imported: true, devices: ["sdx"] });
-    const host = hostWith({ protectedPools: ["vault"], tree: { mounts: [{ majorMinor: "8:17", mountPoint: "/srv", source: "/dev/sdx1" }] } });
+    const host = hostWith({
+      protectedPools: ["vault"],
+      tree: { mounts: [{ majorMinor: "8:17", mountPoint: "/srv", source: "/dev/sdx1" }] },
+    });
     host.seedDisk(STORED);
     expect(await refusalOf(host.context.diskTargets.diskForWipe(BUS_ID))).toBe("NotAllowed/target-system");
     expect(await refusalOf(host.context.diskTargets.diskBeingPrepared(BUS_ID))).toBe("NotAllowed/target-system");

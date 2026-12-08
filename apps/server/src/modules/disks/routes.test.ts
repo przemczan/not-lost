@@ -1,10 +1,10 @@
-import { diskDetailSchema, diskStateEventSchema, diskListSchema } from "@notlost/contracts";
+import { diskDetailSchema, diskStateEventSchema, diskListSchema, poolDetailSchema, poolStatusResponseSchema } from "@notlost/contracts";
 import { recordHealth, setPoolProblem } from "@notlost/core";
 import { FakeSmartPort, FakeUsbPort, FakeZfsHost, healthySmartReport } from "@notlost/host/fakes";
 import { afterEach, describe, expect, it } from "vitest";
 import { startTestServer, type TestServer } from "../../test-support.ts";
 import { seedDisk } from "./test-kit.ts";
-import { createFakeHelperClient, type FakeHelperClient } from "./testing.ts";
+import { createFakeHelperClient, runningScan, type FakeHelperClient } from "./testing.ts";
 
 let server: TestServer;
 let usb: FakeUsbPort;
@@ -21,7 +21,7 @@ async function start(options: { heartbeatMs?: number; signedIn?: boolean } = {})
   helper = createFakeHelperClient({ usb, zfsHost, smart: new FakeSmartPort() });
   server = await startTestServer({
     helper,
-    diskTimings: { presenceIntervalMs: 20, wakePollMs: 5 },
+    diskTimings: { presenceIntervalMs: 20, wakePollMs: 5, poolStatusFreshMs: 0 },
     ...(options.heartbeatMs === undefined ? {} : { diskEventsHeartbeatMs: options.heartbeatMs }),
   });
   if (options.signedIn !== false) await server.signIn();
@@ -251,6 +251,113 @@ describe("the disks routes", () => {
     await expect.poll(() => disks.state("d1").power).toBe("asleep");
     expect((await post("/api/pools/nope/sleep")).statusCode).toBe(404);
     expect((await post("/api/pools/p-d1/sleep", { colour: "red" })).statusCode).toBe(400);
+  });
+
+  it("shows a pool and its status, and answers 404 for an unknown one", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+    await server.app.services.disks.ready;
+
+    const pool = await server.request({ method: "GET", url: "/api/pools/p-d1" });
+    expect(pool.statusCode).toBe(200);
+    expect(poolDetailSchema.parse(pool.json())).toMatchObject({
+      id: "p-d1",
+      state: "not-imported",
+      scan: null,
+      createdAt: expect.any(String),
+    });
+    const asleep = await server.request({ method: "GET", url: "/api/pools/p-d1/status" });
+    expect(asleep.statusCode).toBe(200);
+    expect(asleep.json()).toEqual({ status: null });
+    expect(helper.callsTo("pool.status")).toEqual([]);
+
+    await server.app.services.disks.ensurePoolAwake("p-d1");
+    const status = await server.request({ method: "GET", url: "/api/pools/p-d1/status" });
+    expect(poolStatusResponseSchema.parse(status.json()).status).toMatchObject({ state: "online", members: [{ device: "sda" }] });
+
+    for (const url of ["/api/pools/nope", "/api/pools/nope/status"]) {
+      const missing = await server.request({ method: "GET", url });
+      expect(missing.statusCode).toBe(404);
+      expect(missing.json()).toMatchObject({ code: "not-found" });
+    }
+  });
+
+  it("starts and stops a scrub with a 204, and refuses one on a pool asleep or resilvering", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+    const { disks } = server.app.services;
+    await disks.ready;
+
+    const asleep = await post("/api/pools/p-d1/scrub", { action: "start" });
+    expect(asleep.statusCode).toBe(409);
+    expect(asleep.json()).toMatchObject({ code: "asleep" });
+
+    // Held by hand, so the Disk doesn't sleep when the scrub's lease ends.
+    await disks.wakePool("p-d1");
+    expect((await post("/api/pools/p-d1/scrub", { action: "start" })).statusCode).toBe(204);
+    expect(disks.getPool("p-d1")?.leases.map((lease) => lease.kind)).toContain("upkeep");
+    expect((await post("/api/pools/p-d1/scrub", { action: "stop" })).statusCode).toBe(204);
+    expect(disks.getPool("p-d1")?.leases.map((lease) => lease.kind)).not.toContain("upkeep");
+
+    helper.setScan("pool-d1", runningScan("resilver"));
+    await expect.poll(async () => (await disks.poolStatus("p-d1"))?.scan?.kind).toBe("resilver");
+    const resilvering = await post("/api/pools/p-d1/scrub", { action: "start" });
+    expect(resilvering.statusCode).toBe(409);
+    expect(resilvering.json()).toMatchObject({ code: "resilvering" });
+
+    expect((await post("/api/pools/nope/scrub", { action: "start" })).statusCode).toBe(404);
+    expect((await post("/api/pools/p-d1/scrub", { action: "pause" })).statusCode).toBe(400);
+  });
+
+  it("exports a pool with a 202, and refuses with a 409 as the contract says", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+    const { disks } = server.app.services;
+    await disks.ready;
+
+    const notImported = await post("/api/pools/p-d1/export");
+    expect(notImported.statusCode).toBe(409);
+    expect(notImported.json()).toMatchObject({ code: "not-applicable" });
+
+    await disks.ensurePoolAwake("p-d1");
+    const run = disks.leases.acquireRun("p-d1", { runId: "r1", keepAwake: false });
+    expect((await post("/api/pools/p-d1/export")).json()).toMatchObject({ code: "run-active" });
+    disks.leases.release(run);
+    disks.leases.acquireBrowse("p-d1", { sessionId: "b1", onEnd: () => undefined });
+    expect((await post("/api/pools/p-d1/export")).json()).toMatchObject({ code: "browse-open" });
+    await disks.scrubPool("p-d1", "start");
+    const scrubbing = await post("/api/pools/p-d1/export", { endBrowsing: true });
+    expect(scrubbing.statusCode).toBe(409);
+    expect(scrubbing.json()).toMatchObject({ code: "scrub-running" });
+    const sleeping = await post("/api/pools/p-d1/sleep", { endBrowsing: true });
+    expect(sleeping.statusCode).toBe(409);
+    expect(sleeping.json()).toMatchObject({ code: "scrub-running" });
+
+    expect((await post("/api/pools/p-d1/export", { endBrowsing: true, stopScrub: true })).statusCode).toBe(202);
+    await expect.poll(() => disks.getPool("p-d1")?.state).toBe("not-imported");
+    expect((await post("/api/pools/nope/export")).statusCode).toBe(404);
+    expect((await post("/api/pools/p-d1/export", { colour: "red" })).statusCode).toBe(400);
+  });
+
+  it("refuses a disk's sleep during a resilver", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+    const { disks } = server.app.services;
+    await disks.ensurePoolAwake("p-d1");
+    helper.setScan("pool-d1", runningScan("resilver"));
+    await expect.poll(async () => (await disks.poolStatus("p-d1"))?.scan?.kind).toBe("resilver");
+
+    const refused = await post("/api/disks/d1/sleep", { stopScrub: true });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: "resilvering" });
   });
 
   it("confirms a port only for a candidate", async () => {

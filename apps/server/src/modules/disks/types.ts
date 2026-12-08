@@ -4,6 +4,9 @@ import type {
   DiskProblemCode,
   DiskState,
   DiskSummary,
+  PoolDetail,
+  PoolScan,
+  PoolStatusView,
   PoolSummary,
   UpdateDiskBody,
   UsbDiskListing,
@@ -22,6 +25,8 @@ export type DiskErrorCode =
   | "unknown-pool"
   | "run-active"
   | "browse-open"
+  | "scrub-running"
+  | "resilvering"
   | "not-applicable"
   | "label-in-use"
   | "label-missing"
@@ -60,6 +65,12 @@ export interface PoolLeases {
   touchHand(poolId: string): void;
 }
 
+/** What a manual sleep or export may end on its way: browsing, and a scrub (never a resilver). */
+export interface ManualSleepOptions {
+  readonly endBrowsing?: boolean;
+  readonly stopScrub?: boolean;
+}
+
 export interface AdditionRequest {
   readonly busId: string;
   readonly label: string;
@@ -85,7 +96,7 @@ export interface DiskDevices {
 
   // Pools
   listPools(): PoolSummary[];
-  getPool(poolId: string): PoolSummary | null;
+  getPool(poolId: string): PoolDetail | null;
   /** The ids of the Disks the Pool sits on, by id. Throws `DiskError("unknown-pool")`. */
   poolDiskIds(poolId: string): string[];
   /** Whether one of the Pool's Disks is waking now. Throws `DiskError("unknown-pool")`. */
@@ -102,16 +113,31 @@ export interface DiskDevices {
   wakePool(poolId: string): Promise<void>;
   /**
    * Manual sleep of a Pool: exports it, then sleeps each of its Disks no other leased Pool holds. Throws
-   * `DiskError("run-active" | "browse-open")` before queuing; resolves when the sleep ended.
+   * `DiskError("run-active" | "browse-open" | "scrub-running" | "resilvering")` before queuing; resolves when the sleep
+   * ended.
    */
-  sleepPool(poolId: string, options?: { readonly endBrowsing?: boolean }): Promise<void>;
+  sleepPool(poolId: string, options?: ManualSleepOptions): Promise<void>;
+  /**
+   * Manual export of a Pool: exports only this Pool and leaves its Disks bound; each then sleeps only as its own setting
+   * says. Throws as `sleepPool` does, or `DiskError("not-applicable")` when the Pool isn't imported.
+   */
+  exportPool(poolId: string, options?: ManualSleepOptions): Promise<void>;
+  /**
+   * The imported Pool's status, read again when the last read is a few seconds old; null while the Pool isn't imported,
+   * which is never read. Throws `DiskError("unknown-pool")`.
+   */
+  poolStatus(poolId: string): Promise<PoolStatusView | null>;
+  /** Starts or stops a scrub. Throws `DiskError("asleep" | "resilvering" | "unknown-pool")`. */
+  scrubPool(poolId: string, action: "start" | "stop"): Promise<void>;
+  /** Called when a status read shows a Pool's scrub or resilver ended. Returns the unsubscribe. */
+  onScanEnded(listener: (poolId: string, scan: PoolScan) => void): () => void;
   /** Only with the Pool's problem `pool-in-use-elsewhere`; writes the `pool-import-anyway` audit entry. */
   importAnyway(poolId: string, options: { readonly confirmed: boolean }): Promise<void>;
 
   /** Manual wake of a Disk: wakes each of its Pools. */
   wake(diskId: string): Promise<void>;
   /** Manual sleep of a Disk: exports each of its Pools first. Refused as `sleepPool` is, for any of its Pools. */
-  sleep(diskId: string, options?: { readonly endBrowsing?: boolean }): Promise<void>;
+  sleep(diskId: string, options?: ManualSleepOptions): Promise<void>;
   /** Saves `usbPort` of the candidate the user picked, while the problem is `which-disk`. */
   confirmPort(diskId: string, busId: string): Promise<void>;
   /** Throws `DiskError("label-missing" | "label-in-use" | "unknown-disk")`. */

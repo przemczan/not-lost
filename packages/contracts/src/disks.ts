@@ -73,16 +73,16 @@ export type DiskProblem = z.infer<typeof diskProblemSchema>;
 
 /**
  * A lease holds a Pool, and so keeps its Disks awake (devices 0007). `hand` is "Woken by hand"; `restart` is what the
- * server takes for a Pool it finds imported after a restart.
+ * server takes for a Pool it finds imported after a restart; `upkeep` is held while a scrub or resilver runs.
  */
-export const leaseKindSchema = z.enum(["run", "browse", "hand", "restart"]);
+export const leaseKindSchema = z.enum(["run", "browse", "hand", "restart", "upkeep"]);
 
 export type LeaseKind = z.infer<typeof leaseKindSchema>;
 
 export const diskLeaseSchema = z.strictObject({
   id: z.string(),
   kind: leaseKindSchema,
-  /** The run id, browse session id, or a fixed word for `hand` and `restart`. */
+  /** The run id, browse session id, a fixed word for `hand` and `restart`, or the scan's kind for `upkeep`. */
   holderId: z.string(),
   /** ISO UTC; null while the holder keeps it (a run). */
   expiresAt: z.iso.datetime().nullable(),
@@ -180,6 +180,21 @@ export const poolStateSchema = z.enum(["not-imported", "imported"]);
 
 export type PoolState = z.infer<typeof poolStateSchema>;
 
+export const poolScanKindSchema = z.enum(["scrub", "resilver"]);
+
+export type PoolScanKind = z.infer<typeof poolScanKindSchema>;
+
+/** The scrub or resilver running on an imported Pool, as its last status read showed it. */
+export const runningPoolScanSchema = z.strictObject({
+  kind: poolScanKindSchema,
+  /** From 0 to 1. */
+  progress: z.number().min(0).max(1),
+  /** ISO UTC. */
+  startedAt: z.iso.datetime(),
+});
+
+export type RunningPoolScan = z.infer<typeof runningPoolScanSchema>;
+
 export const poolSummarySchema = z.strictObject({
   id: z.string(),
   name: z.string(),
@@ -191,9 +206,70 @@ export const poolSummarySchema = z.strictObject({
   problem: diskProblemSchema.nullable(),
   space: diskSpaceSchema.nullable(),
   leases: z.array(diskLeaseSchema),
+  /** The scrub or resilver running now; null when none runs or the Pool isn't imported. */
+  scan: runningPoolScanSchema.nullable(),
 });
 
 export type PoolSummary = z.infer<typeof poolSummarySchema>;
+
+export const poolDetailSchema = poolSummarySchema.extend({
+  /** ISO UTC; when the Pool was first stored. */
+  createdAt: z.iso.datetime(),
+});
+
+export type PoolDetail = z.infer<typeof poolDetailSchema>;
+
+/** A Pool's or one of its disks' state, in ZFS's words (platform 0015). */
+export const poolHealthStateSchema = z.enum(["online", "degraded", "faulted", "offline", "unavailable", "removed", "suspended"]);
+
+export type PoolHealthState = z.infer<typeof poolHealthStateSchema>;
+
+/** One of an imported Pool's disks, as its status shows it. */
+export const poolStatusMemberSchema = z.strictObject({
+  vdevGuid: z.string(),
+  /** The Disk whose stored member has this vdev GUID; null when none matches. */
+  diskId: z.string().nullable(),
+  diskLabel: z.string().nullable(),
+  /** The kernel name of the disk holding it, such as `sdb`; null when it is missing. */
+  device: z.string().nullable(),
+  state: poolHealthStateSchema,
+  readErrors: z.number().int().nonnegative(),
+  writeErrors: z.number().int().nonnegative(),
+  checksumErrors: z.number().int().nonnegative(),
+});
+
+export type PoolStatusMember = z.infer<typeof poolStatusMemberSchema>;
+
+/** The last or running scrub or resilver. */
+export const poolScanSchema = z.strictObject({
+  kind: poolScanKindSchema,
+  state: z.enum(["running", "finished", "canceled"]),
+  /** From 0 to 1; 1 once finished. */
+  progress: z.number().min(0).max(1),
+  /** ISO UTC. */
+  startedAt: z.iso.datetime(),
+  /** ISO UTC; null while running. */
+  finishedAt: z.iso.datetime().nullable(),
+  bytesRepaired: z.number().nonnegative(),
+  errors: z.number().int().nonnegative(),
+});
+
+export type PoolScan = z.infer<typeof poolScanSchema>;
+
+export const poolStatusViewSchema = z.strictObject({
+  state: poolHealthStateSchema,
+  members: z.array(poolStatusMemberSchema),
+  /** Null when the Pool was never scrubbed or resilvered. */
+  scan: poolScanSchema.nullable(),
+  /** The count of damaged files. */
+  dataErrors: z.number().int().nonnegative(),
+  /** The host's own explanation, or null. */
+  message: z.string().nullable(),
+  /** ISO UTC; when the status was read. */
+  readAt: z.iso.datetime(),
+});
+
+export type PoolStatusView = z.infer<typeof poolStatusViewSchema>;
 
 export const diskStateSchema = z.strictObject({
   diskId: z.string(),
@@ -355,19 +431,57 @@ export const getAdditionRoute = {
 /** `POST /api/disks/:diskId/wake`: 202. Wakes each of the Disk's Pools that can be woken (devices 0007). */
 export const wakeDiskRoute = { method: "POST", path: "/api/disks/:diskId/wake" } as const;
 
-export const sleepDiskBodySchema = z.strictObject({ endBrowsing: z.boolean().optional() });
+export const sleepDiskBodySchema = z.strictObject({ endBrowsing: z.boolean().optional(), stopScrub: z.boolean().optional() });
 
-/** `POST /api/disks/:diskId/sleep`: 202; 409 `run-active` or `browse-open`. Exports each of its Pools first. */
+export type SleepDiskBody = z.infer<typeof sleepDiskBodySchema>;
+
+/**
+ * `POST /api/disks/:diskId/sleep`: 202; 409 `run-active`, `browse-open` (unless `endBrowsing`), `scrub-running`
+ * (unless `stopScrub`) or `resilvering`. Exports each of its Pools first.
+ */
 export const sleepDiskRoute = { method: "POST", path: "/api/disks/:diskId/sleep", body: sleepDiskBodySchema } as const;
 
 /** `POST /api/pools/:poolId/wake`: 202. Wakes the Pool's Disks and imports only this Pool (devices 0007). */
 export const wakePoolRoute = { method: "POST", path: "/api/pools/:poolId/wake" } as const;
 
 /**
- * `POST /api/pools/:poolId/sleep`: 202; 409 `run-active` or `browse-open`. Exports the Pool, then sleeps each of its
- * Disks that no other leased Pool holds (devices 0007).
+ * `POST /api/pools/:poolId/sleep`: 202; 409 `run-active`, `browse-open`, `scrub-running` or `resilvering`, as for a
+ * Disk. Exports the Pool, then sleeps each of its Disks that no other leased Pool holds (devices 0007).
  */
 export const sleepPoolRoute = { method: "POST", path: "/api/pools/:poolId/sleep", body: sleepDiskBodySchema } as const;
+
+/** `GET /api/pools/:poolId`; 404 `not-found`. */
+export const getPoolRoute = { method: "GET", path: "/api/pools/:poolId", response: poolDetailSchema } as const;
+
+export const poolStatusResponseSchema = z.strictObject({
+  /** Null while the Pool isn't imported: its status is never read then, so reading it never wakes a Disk. */
+  status: poolStatusViewSchema.nullable(),
+});
+
+/** `GET /api/pools/:poolId/status`; 404 `not-found`. */
+export const getPoolStatusRoute = {
+  method: "GET",
+  path: "/api/pools/:poolId/status",
+  response: poolStatusResponseSchema,
+} as const;
+
+export const scrubPoolBodySchema = z.strictObject({ action: z.enum(["start", "stop"]) });
+
+export type ScrubPoolBody = z.infer<typeof scrubPoolBodySchema>;
+
+/** `POST /api/pools/:poolId/scrub`: 204; 409 `asleep` when the Pool isn't imported, `resilvering` during a resilver. */
+export const scrubPoolRoute = { method: "POST", path: "/api/pools/:poolId/scrub", body: scrubPoolBodySchema } as const;
+
+export const exportPoolBodySchema = z.strictObject({ endBrowsing: z.boolean().optional(), stopScrub: z.boolean().optional() });
+
+export type ExportPoolBody = z.infer<typeof exportPoolBodySchema>;
+
+/**
+ * `POST /api/pools/:poolId/export`: 202; 409 `run-active`, `browse-open` (unless `endBrowsing`), `scrub-running`
+ * (unless `stopScrub`), `resilvering`, or `not-applicable` when the Pool isn't imported. Exports only this Pool and
+ * leaves its Disks bound; each then sleeps only as its own setting says. Import is Wake pool.
+ */
+export const exportPoolRoute = { method: "POST", path: "/api/pools/:poolId/export", body: exportPoolBodySchema } as const;
 
 export const importAnywayBodySchema = z.strictObject({ confirmed: z.literal(true) });
 

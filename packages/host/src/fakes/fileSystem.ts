@@ -6,6 +6,7 @@ import {
   type FileSystemPort,
   type ImportablePool,
   type ImportedPool,
+  type PoolStatus,
 } from "../ports/fileSystem.ts";
 import { ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
 import { FailureInjector } from "./failure.ts";
@@ -69,6 +70,49 @@ export class FakeFileSystem implements FileSystemPort {
     const pool = this.state.requireImportedPool(name);
     for (const dataset of pool.datasets.values()) dataset.mounted = false;
     pool.imported = false;
+  }
+  /** Online, one member per seeded member with its vdev GUID and disk, and the pool's scan. */
+  async poolStatus(name: string): Promise<PoolStatus> {
+    this.failures.check("poolStatus");
+    const pool = this.state.requireImportedPool(name);
+    return {
+      state: "online",
+      members: pool.members.map(({ vdevGuid, disk }) => ({
+        vdevGuid,
+        device: disk,
+        state: "online",
+        readErrors: 0,
+        writeErrors: 0,
+        checksumErrors: 0,
+      })),
+      scan: pool.scan === null ? null : { ...pool.scan },
+      dataErrors: 0,
+      message: null,
+    };
+  }
+  async startScrub(name: string): Promise<void> {
+    this.failures.check("startScrub");
+    const pool = this.state.requireImportedPool(name);
+    if (pool.scan?.state === "running") {
+      if (pool.scan.kind === "resilver") throw failure("busy", `cannot scrub ${name}: currently resilvering`);
+      return;
+    }
+    pool.scan = {
+      kind: "scrub",
+      state: "running",
+      progress: 0,
+      startedAt: this.state.now(),
+      finishedAt: null,
+      bytesRepaired: 0,
+      errors: 0,
+    };
+  }
+  async stopScrub(name: string): Promise<void> {
+    this.failures.check("stopScrub");
+    const pool = this.state.requireImportedPool(name);
+    if (pool.scan?.state !== "running") return;
+    if (pool.scan.kind === "resilver") throw failure("busy", `cannot cancel scrubbing ${name}: currently resilvering`);
+    pool.scan = { ...pool.scan, state: "canceled", finishedAt: this.state.now() };
   }
   async listDatasets(name: string): Promise<Dataset[]> {
     this.failures.check("listDatasets");

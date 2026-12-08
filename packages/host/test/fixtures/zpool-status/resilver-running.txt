@@ -1,0 +1,19 @@
+# source: `zpool status -P -L -p vault` of a mirror resilvering a side attached back
+# Hand-written from the OpenZFS 2.2 format; the Acceptance Task re-records it on the NAS.
+  pool: vault
+ state: ONLINE
+status: One or more devices is currently being resilvered.  The pool will
+	continue to function, possibly in a degraded state.
+action: Wait for the resilver to complete.
+  scan: resilver in progress since Tue Dec  8 08:00:00 2026
+	500G / 1.80T scanned at 300M/s, 200G / 1.80T issued at 120M/s
+	200G resilvered, 10.85% done, 03:52:10 to go
+config:
+
+	NAME                        STATE     READ WRITE CKSUM
+	vault                          ONLINE      0     0     0
+	  mirror-0                     ONLINE      0     0     0
+	    /dev/sdb1                  ONLINE      0     0     0
+	    /dev/sdc1                  ONLINE      0     0     0  (resilvering)
+
+errors: No known data errors

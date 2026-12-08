@@ -1,4 +1,4 @@
-import type { PoolLayout, PoolMember } from "../ports/fileSystem.ts";
+import type { PoolLayout, PoolMember, PoolScan } from "../ports/fileSystem.ts";
 import type { ZfsVersion } from "../ports/zfs.ts";
 import { FakeFileSystem } from "./fileSystem.ts";
 import { FakeZfsPort } from "./zfs.ts";
@@ -59,6 +59,7 @@ export class FakeZfsHost {
       layout: layout ?? defaultLayout(poolMembers),
       members: poolMembers,
       datasets: new Map(),
+      scan: null,
     };
     this.state.pools.set(name, pool);
     for (const seed of [{ name: "" }, ...datasets]) this.addDataset(name, seed);
@@ -67,8 +68,7 @@ export class FakeZfsHost {
 
   /** Adds a dataset to a seeded pool, mounted when the pool is imported and it mounts by itself. `""` is the root. */
   addDataset(poolName: string, seed: FakeDatasetSeed): void {
-    const pool = this.state.pools.get(poolName);
-    if (pool === undefined) throw new Error(`No seeded pool ${poolName}.`);
+    const pool = this.requirePool(poolName);
     const name = seed.name === "" ? poolName : `${poolName}/${seed.name}`;
     const type = seed.type ?? "filesystem";
     const dataset: FakeDataset =
@@ -83,6 +83,30 @@ export class FakeZfsHost {
           };
     dataset.mounted = pool.imported && mountsOnImport(dataset);
     pool.datasets.set(name, dataset);
+  }
+
+  /** Sets a seeded pool's last or running scrub or resilver, such as a resilver running; null for none ever. */
+  seedScan(poolName: string, scan: PoolScan | null): void {
+    this.requirePool(poolName).scan = scan === null ? null : { ...scan };
+  }
+
+  /**
+   * Moves a seeded pool's running scan on: to `progress` (0 to 1), or to its end with `finish`, which sets progress 1
+   * and `finishedAt` to the clock's time. Throws when none runs.
+   */
+  advanceScan(poolName: string, { progress, finish = false }: { readonly progress?: number; readonly finish?: boolean }): void {
+    const pool = this.requirePool(poolName);
+    const scan = pool.scan;
+    if (scan?.state !== "running") throw new Error(`No scan runs on seeded pool ${poolName}.`);
+    pool.scan = finish
+      ? { ...scan, state: "finished", progress: 1, finishedAt: this.state.now() }
+      : { ...scan, progress: Math.min(1, Math.max(0, progress ?? scan.progress)) };
+  }
+
+  private requirePool(poolName: string): FakePool {
+    const pool = this.state.pools.get(poolName);
+    if (pool === undefined) throw new Error(`No seeded pool ${poolName}.`);
+    return pool;
   }
 
   addSnapshot(seed: FakeSnapshotSeed): void {

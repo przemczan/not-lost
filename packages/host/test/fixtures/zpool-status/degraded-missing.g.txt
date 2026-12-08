@@ -1,0 +1,19 @@
+# source: `zpool status -g -p vault` of a mirror with one side gone
+# Hand-written from the OpenZFS 2.2 format; the Acceptance Task re-records it on the NAS.
+  pool: vault
+ state: DEGRADED
+status: One or more devices could not be used because the label is missing or
+	invalid.  Sufficient replicas exist for the pool to continue
+	functioning in a degraded state.
+action: Replace the device using 'zpool replace'.
+   see: https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-4J
+  scan: scrub repaired 0B in 03:12:44 with 0 errors on Sun Oct 12 03:36:45 2025
+config:
+
+	NAME                        STATE     READ WRITE CKSUM
+	vault                          DEGRADED    0     0     0
+	  7340912288134601123          DEGRADED    0     0     0
+	    111222333444555666         ONLINE      0     0     0
+	    222333444555666777         UNAVAIL     0     0     0  was /dev/sdc1
+
+errors: No known data errors

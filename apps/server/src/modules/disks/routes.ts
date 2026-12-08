@@ -7,12 +7,16 @@ import {
   diskEventsRoute,
   errorBodySchema,
   diskListSchema,
+  exportPoolRoute,
   getAdditionRoute,
   getDiskRoute,
+  getPoolRoute,
+  getPoolStatusRoute,
   importAnywayRoute,
   listDisksRoute,
   listUsbDisksRoute,
   poolIdParamsSchema,
+  scrubPoolRoute,
   sleepDiskRoute,
   sleepPoolRoute,
   startAdditionRoute,
@@ -21,12 +25,13 @@ import {
   wakePoolRoute,
   type DiskEvent,
   type ErrorBody,
+  type SleepDiskBody,
 } from "@notlost/contracts";
 import type { FastifyInstance, FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { answerRequestError } from "../../request-error.ts";
-import { DiskError, type DiskDevices, type DiskErrorCode } from "./types.ts";
+import { DiskError, type DiskDevices, type DiskErrorCode, type ManualSleepOptions } from "./types.ts";
 
 export interface DiskRoutesOptions {
   /** Milliseconds between the stream's heartbeat comments. */
@@ -42,6 +47,9 @@ const refusalStatus: Partial<Record<DiskErrorCode, 400 | 404 | 409>> = {
   "not-listed": 409,
   "run-active": 409,
   "browse-open": 409,
+  "scrub-running": 409,
+  resilvering: 409,
+  asleep: 409,
   "not-applicable": 409,
   "unknown-disk": 404,
   "unknown-pool": 404,
@@ -56,6 +64,17 @@ const acceptedSchemas = { 202: z.undefined(), ...errorSchemas } as const;
 function answerValidation(error: FastifyError, _request: FastifyRequest, reply: FastifyReply): void {
   if (error.validation === undefined) answerRequestError(error, reply);
   else void reply.code(400).send({ code: "invalid-request", message: error.message });
+}
+
+/** For a request that is done when it answers; it has no body. */
+const doneSchemas = { 204: z.undefined(), ...errorSchemas } as const;
+
+/** The body's choices, without the ones left out. */
+function sleepOptions(body: SleepDiskBody): ManualSleepOptions {
+  return {
+    ...(body.endBrowsing === undefined ? {} : { endBrowsing: body.endBrowsing }),
+    ...(body.stopScrub === undefined ? {} : { stopScrub: body.stopScrub }),
+  };
 }
 
 const notFoundBody: ErrorBody = { code: "not-found", message: "Not found." };
@@ -254,10 +273,7 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        await startInBackground(
-          app,
-          disks.sleep(request.params.diskId, request.body.endBrowsing === undefined ? {} : { endBrowsing: request.body.endBrowsing }),
-        );
+        await startInBackground(app, disks.sleep(request.params.diskId, sleepOptions(request.body)));
         void reply.code(202).send(undefined);
         return undefined;
       } catch (error) {
@@ -291,10 +307,69 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
     errorHandler: answerValidation,
     handler: async (request, reply) => {
       try {
-        await startInBackground(
-          app,
-          disks.sleepPool(request.params.poolId, request.body.endBrowsing === undefined ? {} : { endBrowsing: request.body.endBrowsing }),
-        );
+        await startInBackground(app, disks.sleepPool(request.params.poolId, sleepOptions(request.body)));
+        void reply.code(202).send(undefined);
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: getPoolRoute.method,
+    url: getPoolRoute.path,
+    schema: { params: poolIdParamsSchema, response: { 200: getPoolRoute.response, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: (request, reply) => {
+      const pool = disks.getPool(request.params.poolId);
+      if (pool !== null) return pool;
+      void reply.code(404).send(notFoundBody);
+      return undefined;
+    },
+  });
+
+  typed.route({
+    method: getPoolStatusRoute.method,
+    url: getPoolStatusRoute.path,
+    schema: { params: poolIdParamsSchema, response: { 200: getPoolStatusRoute.response, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return { status: await disks.poolStatus(request.params.poolId) };
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: scrubPoolRoute.method,
+    url: scrubPoolRoute.path,
+    schema: { params: poolIdParamsSchema, body: scrubPoolRoute.body, response: doneSchemas },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        await disks.scrubPool(request.params.poolId, request.body.action);
+        void reply.code(204).send(undefined);
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: exportPoolRoute.method,
+    url: exportPoolRoute.path,
+    schema: { params: poolIdParamsSchema, body: exportPoolRoute.body, response: acceptedSchemas },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        await startInBackground(app, disks.exportPool(request.params.poolId, sleepOptions(request.body)));
         void reply.code(202).send(undefined);
         return undefined;
       } catch (error) {

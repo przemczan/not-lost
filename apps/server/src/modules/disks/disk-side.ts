@@ -9,7 +9,7 @@ import { lockKeys } from "./operation-queue.ts";
 import type { PoolSide } from "./pool-side.ts";
 import { isAddedDisk } from "./recognition.ts";
 import { performPowerDown } from "./sleep.ts";
-import { DiskError } from "./types.ts";
+import { DiskError, type ManualSleepOptions } from "./types.ts";
 
 /** The Disk side of the devices service (devices 0007): its power, its settings and its recognition. */
 export class DiskSide {
@@ -27,18 +27,23 @@ export class DiskSide {
     await Promise.all(poolsOfDisk(this.#core.db, diskId).map((pool) => this.#pools.wakeByHand(pool.id)));
   }
 
-  /** Sleeps the Disk, exporting each of its Pools first; refused while any of them has a run, or a browse unless ended. */
-  async sleepByHand(diskId: string, endBrowsing: boolean): Promise<void> {
+  /**
+   * Sleeps the Disk, exporting each of its Pools first; refused while any of them has a run or a resilver, or a browse
+   * or a scrub unless ended.
+   */
+  async sleepByHand(diskId: string, options: ManualSleepOptions): Promise<void> {
     const core = this.#core;
     requireDisk(core.db, diskId);
-    const poolIds = poolsOfDisk(core.db, diskId).map((pool) => pool.id);
-    for (const poolId of poolIds) this.#pools.checkManualSleep(poolId, endBrowsing);
+    const pools = poolsOfDisk(core.db, diskId);
+    const poolIds = pools.map((pool) => pool.id);
+    for (const poolId of poolIds) this.#pools.checkManualSleep(poolId, options);
     for (const poolId of poolIds) core.leases.endKinds(poolId, ["browse", "hand", "restart"], "sleep", { quiet: true });
     await core.queue.runHolding(lockKeys(poolIds, [diskId]), async () => {
       // A run or a browse may have come in while this sleep waited its turn. A wake by hand since then is queued
       // behind this sleep and keeps its lease.
-      for (const poolId of poolIds) this.#pools.checkManualSleep(poolId, endBrowsing);
+      for (const poolId of poolIds) this.#pools.checkManualSleep(poolId, options);
       for (const poolId of poolIds) core.leases.endKinds(poolId, ["browse"], "sleep", { quiet: true });
+      if (options.stopScrub === true) for (const pool of pools) await this.#pools.stopScrubNow(pool);
       await this.sleepNow(diskId);
     });
   }
@@ -73,9 +78,12 @@ export class DiskSide {
     }
   }
 
-  /** The last lease of one of its Pools ended: each of its Disks sleeps when its setting says so and no Pool on it is held. */
-  sleepIdleDisksOf(poolId: string): void {
-    for (const disk of disksOfPool(this.#core.db, poolId)) this.#sleepWhenIdle(disk);
+  /**
+   * The last lease of one of its Pools ended, or it was exported by hand (`exported`): each of its Disks sleeps when its
+   * setting says so and no Pool on it is held.
+   */
+  sleepIdleDisksOf(poolId: string, options: { readonly exported?: boolean } = {}): void {
+    for (const disk of disksOfPool(this.#core.db, poolId)) this.#sleepWhenIdle(disk, options.exported === true);
   }
 
   /** What a good pass tells about a Disk that is worth saving. */
@@ -133,7 +141,7 @@ export class DiskSide {
     }));
   }
 
-  #sleepWhenIdle(disk: DiskRow): void {
+  #sleepWhenIdle(disk: DiskRow, exported: boolean): void {
     const core = this.#core;
     if (core.closed || !disk.sleepWhenIdle) return;
     const held = (): boolean => poolsOfDisk(core.db, disk.id).some((pool) => core.leases.count(pool.id) > 0);
@@ -151,8 +159,8 @@ export class DiskSide {
           if (held() || current === undefined) return;
           await core.presence.refresh();
           const { state } = core.disk(current);
-          // A disk that is bound without a Pool imported is not NotLost's to unbind.
-          if (state.power === "awake" && state.poolImported) await this.sleepNow(disk.id);
+          // A disk that is bound without a Pool imported is not NotLost's to unbind, unless NotLost just exported it.
+          if (state.power === "awake" && (state.poolImported || exported)) await this.sleepNow(disk.id);
         },
       )
       .catch(() => undefined);

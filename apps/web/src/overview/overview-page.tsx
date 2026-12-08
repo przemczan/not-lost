@@ -8,7 +8,7 @@ import { DiskCards } from "./disk-cards.tsx";
 import { queuesByDisk, useActiveRuns } from "./disk-queues.ts";
 import { NextScheduledRuns, useNextScheduledRuns } from "./next-scheduled-runs.tsx";
 import { OverviewNotices } from "./overview-notices.tsx";
-import { RunningNow } from "./running-now.tsx";
+import { RunningNow, scanningPools } from "./running-now.tsx";
 
 /** The command that brings nas-sync's jobs over, shown to a new install. */
 export const MIGRATE_NAS_SYNC_COMMAND = "sudo notlost migrate-nas-sync <config.json>";
@@ -58,7 +58,7 @@ function OverviewContent({ disks, notices, activeRuns }: OverviewContentProps) {
       {quiet ? <AllQuiet /> : <OverviewNotices page={notices} />}
       <div className="grid items-start gap-4 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
-          <RunningNow queues={queues} />
+          <RunningNow queues={queues} scans={scanningPools(disks)} />
           <ScheduleTimeline defaultWindow="day" showSyncJobsLink />
         </div>
         <div className="flex min-w-0 flex-col gap-4">

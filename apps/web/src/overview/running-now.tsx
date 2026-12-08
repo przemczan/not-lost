@@ -1,6 +1,7 @@
-import type { RunSummary } from "@notlost/contracts";
-import { Card } from "@notlost/design-system";
+import type { PoolSummary, RunSummary } from "@notlost/contracts";
+import { Card, ProgressBar } from "@notlost/design-system";
 import { Link } from "react-router";
+import { poolPath, scanTitles } from "../pools/index.ts";
 import { diskPath, RunProgress, runPath, RunStatusBadge } from "../sync/index.ts";
 import { formatTime } from "../ui/index.ts";
 import type { OverviewDiskQueue } from "./disk-queues.ts";
@@ -57,16 +58,53 @@ function DiskBlock({ queue }: { readonly queue: OverviewDiskQueue }) {
   );
 }
 
-/** One block per disk with a queued or running run: the run in progress with the Run screen's live progress, then its queue. */
-export function RunningNow({ queues }: { readonly queues: readonly OverviewDiskQueue[] }) {
+/** A Pool that is scrubbing or resilvering, with its progress from the disk event stream. */
+function ScanBlock({ pool }: { readonly pool: PoolSummary }) {
+  if (pool.scan === null) return null;
+  const title = scanTitles[pool.scan.kind];
+  const percent = Math.round(pool.scan.progress * 100);
+  return (
+    <section aria-label={`${title} ${pool.name}`} className="flex flex-col gap-3">
+      <h3 className="m-0 inline-flex flex-wrap items-center gap-2 type-label text-fg-1">
+        <Link to={poolPath(pool.id)} className="type-mono hover:underline">
+          {pool.name}
+        </Link>
+        <span className="type-body-sm text-fg-2">{title}</span>
+      </h3>
+      <ProgressBar label={`${title} ${pool.name}`} value={percent} valueText={`${percent}%`} />
+    </section>
+  );
+}
+
+/** Every Pool on the Disks that is scrubbing or resilvering now, each once (a Mirror sits on two Disks). */
+export function scanningPools(disks: readonly { pools: readonly PoolSummary[] }[]): PoolSummary[] {
+  const pools = new Map<string, PoolSummary>();
+  for (const pool of disks.flatMap((disk) => disk.pools)) if (pool.scan !== null && !pools.has(pool.id)) pools.set(pool.id, pool);
+  return [...pools.values()];
+}
+
+export interface RunningNowProps {
+  readonly queues: readonly OverviewDiskQueue[];
+  /** The Pools scrubbing or resilvering now. */
+  readonly scans?: readonly PoolSummary[];
+}
+
+/**
+ * One block per disk with a queued or running run: the run in progress with the Run screen's live progress, then its
+ * queue; then one per Pool that is scrubbing or resilvering, with its progress.
+ */
+export function RunningNow({ queues, scans = [] }: RunningNowProps) {
   return (
     <Card title="Running now">
-      {queues.length === 0 ? (
+      {queues.length === 0 && scans.length === 0 ? (
         <p className="m-0 type-body text-fg-3">Nothing is running.</p>
       ) : (
         <div className="flex flex-col gap-6">
           {queues.map((queue) => (
             <DiskBlock key={queue.diskId} queue={queue} />
+          ))}
+          {scans.map((pool) => (
+            <ScanBlock key={pool.id} pool={pool} />
           ))}
         </div>
       )}

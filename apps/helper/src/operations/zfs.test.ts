@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { helperOperations } from "@notlost/contracts";
 import { RealZfsPort, ZfsFileSystem, type CommandResult, type CommandRunner, type StreamHandle } from "@notlost/host/real";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { HelperFailure } from "../failure.ts";
+import { HelperFailure, toHelperFailure } from "../failure.ts";
 import { createTestHost, type TestHost, type TestHostOptions } from "../testing/context.ts";
 import { zfsHandlers } from "./zfs.ts";
 
@@ -219,6 +219,76 @@ describe("pool.export", () => {
     const release = slowDown(host.fakes.fileSystem, "exportPool");
     const first = handlers()["pool.export"]({ pool: "tank" }, call);
     expect(await codeOf(handlers()["pool.export"]({ pool: "tank" }, call))).toBe("Busy");
+    release();
+    await first;
+  });
+});
+
+async function tankScan() {
+  return (await host.fakes.fileSystem.poolStatus("tank")).scan;
+}
+
+describe("pool.status and pool.scrub", () => {
+  it("reads an imported pool's status, satisfying the result schema", async () => {
+    host.fakes.zfsHost.addPool({ name: "backup", guid: "222", imported: true, devices: ["sdb"] });
+    host.seedDisk({ poolName: "backup", poolGuid: "222" });
+    const result = await handlers()["pool.status"]({ pool: "backup" }, call);
+    expect(result.status).toMatchObject({ state: "online", members: [{ device: "sdb", state: "online" }], scan: null, dataErrors: 0 });
+    expect(helperOperations["pool.status"].result.safeParse(result).success).toBe(true);
+  });
+
+  it("starts and stops a scrub, each twice", async () => {
+    expect(await handlers()["pool.scrub"]({ pool: "tank", action: "start" }, call)).toEqual({});
+    await handlers()["pool.scrub"]({ pool: "tank", action: "start" }, call);
+    expect(await tankScan()).toMatchObject({ kind: "scrub", state: "running" });
+    expect(await handlers()["pool.scrub"]({ pool: "tank", action: "stop" }, call)).toEqual({});
+    await handlers()["pool.scrub"]({ pool: "tank", action: "stop" }, call);
+    expect(await tankScan()).toMatchObject({ kind: "scrub", state: "canceled" });
+  });
+
+  it("surfaces the host's refusal of a scrub while the pool resilvers, answered Busy", async () => {
+    host.fakes.zfsHost.seedScan("tank", {
+      kind: "resilver",
+      state: "running",
+      progress: 0.5,
+      startedAt: "2026-12-08T08:00:00.000Z",
+      finishedAt: null,
+      bytesRepaired: 0,
+      errors: 0,
+    });
+    const scrub = handlers()["pool.scrub"];
+    const failure = await scrub({ pool: "tank", action: "start" }, call).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ name: "ZfsOperationFailed", reason: "busy", message: "cannot scrub tank: currently resilvering" });
+    expect(toHelperFailure(failure).code).toBe("Busy");
+  });
+
+  it("refuses an unknown pool with NotAllowed", async () => {
+    host.fakes.zfsHost.addPool({ name: "stranger", guid: "333", imported: true });
+    expect(await codeOf(handlers()["pool.status"]({ pool: "stranger" }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["pool.scrub"]({ pool: "stranger", action: "start" }, call))).toBe("NotAllowed");
+    expect((await host.fakes.fileSystem.poolStatus("stranger")).scan).toBeNull();
+  });
+
+  it("refuses a pool that isn't imported with NotFound", async () => {
+    host.fakes.zfsHost.addPool({ name: "asleep", guid: "444" });
+    host.seedDisk({ poolName: "asleep", poolGuid: "444" });
+    expect(await codeOf(handlers()["pool.status"]({ pool: "asleep" }, call))).toBe("NotFound");
+    expect(await codeOf(handlers()["pool.scrub"]({ pool: "asleep", action: "start" }, call))).toBe("NotFound");
+  });
+
+  it("refuses a system pool even when a disks row names it", async () => {
+    setUp({ protectedPools: ["tank"] });
+    expect(await codeOf(handlers()["pool.status"]({ pool: "tank" }, call))).toBe("NotAllowed");
+    expect(await codeOf(handlers()["pool.scrub"]({ pool: "tank", action: "start" }, call))).toBe("NotAllowed");
+    setUp({ rootPool: "tank" });
+    expect(await codeOf(handlers()["pool.scrub"]({ pool: "tank", action: "stop" }, call))).toBe("NotAllowed");
+    expect((await host.fakes.fileSystem.poolStatus("tank")).scan).toBeNull();
+  });
+
+  it("answers Busy for a second scrub call on the pool while the first runs", async () => {
+    const release = slowDown(host.fakes.fileSystem, "startScrub");
+    const first = handlers()["pool.scrub"]({ pool: "tank", action: "start" }, call);
+    expect(await codeOf(handlers()["pool.scrub"]({ pool: "tank", action: "stop" }, call))).toBe("Busy");
     release();
     await first;
   });

@@ -150,6 +150,20 @@ function statusWith(leaves: string[]): string {
   return ["  pool: backup", " state: ONLINE", "config:", "", "\tNAME   STATE", "\tbackup  ONLINE", ...leaves, ""].join("\n");
 }
 
+/** `zpool status -p` of the imported pool `vault`, with these leaves right below the pool. */
+function statusTree(leaves: string[]): string {
+  return [
+    "  pool: vault",
+    " state: ONLINE",
+    "config:",
+    "",
+    "\tNAME   STATE  READ WRITE CKSUM",
+    "\tvault  ONLINE  0 0 0",
+    ...leaves,
+    "",
+  ].join("\n");
+}
+
 describe("ZfsFileSystem layout and members", () => {
   let root: string;
   let blockDevices: { devRoot: string; sysfsRoot: string };
@@ -228,7 +242,10 @@ describe("ZfsFileSystem layout and members", () => {
   });
 
   it("reads an imported pool's labels once while its leaves stay the same, and again once they change", async () => {
-    const outputs = { list: "backup\t12345678901234567890\t100\t10\t90\tONLINE\n", status: statusWith([`\t  ${path.join(blockDevices.devRoot, "sdc1")}  ONLINE`]) };
+    const outputs = {
+      list: "backup\t12345678901234567890\t100\t10\t90\tONLINE\n",
+      status: statusWith([`\t  ${path.join(blockDevices.devRoot, "sdc1")}  ONLINE`]),
+    };
     const runner = hostWith({ sdc1: readFixture("zdb/label-single-whole-disk.txt") }, outputs);
     const fileSystem = new ZfsFileSystem({ runner, blockDevices });
     const zdbCalls = () => runner.argvs.filter((argv) => argv[0] === "zdb").length;
@@ -238,7 +255,11 @@ describe("ZfsFileSystem layout and members", () => {
     expect(await fileSystem.listImportedPools()).toEqual([first]);
     expect(zdbCalls()).toBe(1);
 
-    outputs.status = statusWith(["\t  mirror-0  ONLINE", `\t    ${path.join(blockDevices.devRoot, "sdc1")}  ONLINE`, `\t    ${path.join(blockDevices.devRoot, "sdd1")}  ONLINE`]);
+    outputs.status = statusWith([
+      "\t  mirror-0  ONLINE",
+      `\t    ${path.join(blockDevices.devRoot, "sdc1")}  ONLINE`,
+      `\t    ${path.join(blockDevices.devRoot, "sdd1")}  ONLINE`,
+    ]);
     await fileSystem.listImportedPools();
     expect(zdbCalls()).toBe(3);
   });
@@ -275,5 +296,23 @@ describe("ZfsFileSystem layout and members", () => {
     const [pool] = await new ZfsFileSystem({ runner, blockDevices }).listImportedPools();
     expect(pool?.layout).toBe("other");
     expect(pool?.members.map((member) => member.vdevGuid)).toEqual(["111222333444555666", "222333444555666777"]);
+  });
+
+  it("names each status member's disk, as the listings resolve devices, and a file-backed leaf by its path", async () => {
+    const runner = new RecordingRunner()
+      .reply({
+        stdout: statusTree([
+          `\t  ${path.join(blockDevices.devRoot, "sdb1")}  ONLINE  0 0 0`,
+          `\t  ${path.join(blockDevices.devRoot, "sdc1")}  ONLINE  0 0 0`,
+          "\t  /var/pools/file0  ONLINE  0 0 0",
+        ]),
+      })
+      .reply({ stdout: statusTree(["\t  31  ONLINE  0 0 0", "\t  32  ONLINE  0 0 0", "\t  33  ONLINE  0 0 0"]) });
+    const { members } = await new ZfsFileSystem({ runner, blockDevices }).poolStatus("vault");
+    expect(members.map(({ vdevGuid, device }) => [vdevGuid, device])).toEqual([
+      ["31", "sdb"],
+      ["32", "sdc"],
+      ["33", "/var/pools/file0"],
+    ]);
   });
 });

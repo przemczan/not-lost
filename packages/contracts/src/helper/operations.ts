@@ -110,6 +110,41 @@ const importedPoolSchema = z.strictObject({
   members: z.array(hostPoolMemberSchema).readonly(),
 });
 
+/** A pool's or a member's state, in ZFS's words (platform 0015). */
+export const hostPoolHealthStateSchema = z.enum(["online", "degraded", "faulted", "offline", "unavailable", "removed", "suspended"]);
+export type HostPoolHealthState = z.infer<typeof hostPoolHealthStateSchema>;
+
+export const hostPoolStatusMemberSchema = z.strictObject({
+  vdevGuid: z.string(),
+  /** The kernel name of the disk holding the leaf, or a file's path; null when the leaf is missing. */
+  device: z.string().nullable(),
+  state: hostPoolHealthStateSchema,
+  readErrors: z.number().int().nonnegative(),
+  writeErrors: z.number().int().nonnegative(),
+  checksumErrors: z.number().int().nonnegative(),
+});
+
+export const hostPoolScanSchema = z.strictObject({
+  kind: z.enum(["scrub", "resilver"]),
+  state: z.enum(["running", "finished", "canceled"]),
+  progress: z.number().min(0).max(1),
+  startedAt: z.iso.datetime(),
+  finishedAt: z.iso.datetime().nullable(),
+  bytesRepaired: z.number().nonnegative(),
+  errors: z.number().int().nonnegative(),
+});
+export type HostPoolScan = z.infer<typeof hostPoolScanSchema>;
+
+/** An imported pool's status, as `FileSystemPort.poolStatus` answers it (platform 0015). */
+export const hostPoolStatusSchema = z.strictObject({
+  state: hostPoolHealthStateSchema,
+  members: z.array(hostPoolStatusMemberSchema).readonly(),
+  scan: hostPoolScanSchema.nullable(),
+  dataErrors: z.number().int().nonnegative(),
+  message: z.string().nullable(),
+});
+export type HostPoolStatus = z.infer<typeof hostPoolStatusSchema>;
+
 const datasetSchema = z.strictObject({
   name: z.string(),
   type: z.enum(["filesystem", "zvol"]),
@@ -186,6 +221,10 @@ export const helperOperations = {
   "pool.import": operation("unary", true, guid, nothing),
   "pool.importForce": operation("unary", true, guid, nothing),
   "pool.export": operation("unary", true, pool, nothing),
+  /** Reads only, so it never wakes a disk; an imported pool only (helper spec, pool.status). */
+  "pool.status": operation("unary", false, pool, z.strictObject({ status: hostPoolStatusSchema })),
+  /** Starting a running scrub and stopping none both succeed (helper spec, pool.scrub). */
+  "pool.scrub": operation("unary", true, z.strictObject({ pool: poolNameSchema, action: z.enum(["start", "stop"]) }), nothing),
 
   "dataset.list": operation("unary", false, pool, z.strictObject({ datasets: z.array(datasetSchema) })),
   "zfs.listSnapshots": operation("unary", false, pool, z.strictObject({ snapshots: z.array(snapshotSchema) })),

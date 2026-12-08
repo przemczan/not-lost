@@ -1,5 +1,5 @@
 import { ZfsOperationFailed, type ZfsFailureReason } from "../errors.ts";
-import type { CanMount, DatasetType, PoolLayout, PoolMember } from "../ports/fileSystem.ts";
+import type { CanMount, DatasetType, PoolLayout, PoolMember, PoolScan } from "../ports/fileSystem.ts";
 import type { ZfsVersion } from "../ports/zfs.ts";
 
 export interface FakeDatasetSeed {
@@ -62,6 +62,8 @@ export interface FakePool {
   readonly layout: PoolLayout;
   readonly members: readonly PoolMember[];
   readonly datasets: Map<string, FakeDataset>;
+  /** The last or running scrub or resilver; null when there was none. */
+  scan: PoolScan | null;
 }
 
 export interface FakeSnapshot {
@@ -110,6 +112,11 @@ export class FakeZfsState {
       label,
       holds: new Map(holds.map((tag) => [tag, new Date(now * 1000).toUTCString()])),
     });
+  }
+
+  /** The clock's time, ISO 8601. */
+  now(): string {
+    return new Date(this.clock() * 1000).toISOString();
   }
 
   nextGuid(): string {

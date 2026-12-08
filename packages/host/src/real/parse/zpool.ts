@@ -1,19 +1,34 @@
 import type { ImportablePool, ImportedPool } from "../../ports/fileSystem.ts";
 import { parseCount, required, tabRows } from "./text.ts";
 
-const VDEV_LINE = /^\t(\s*)(\S.*?)\s+(?:ONLINE|DEGRADED|FAULTED|OFFLINE|UNAVAIL|REMOVED|AVAIL|INUSE)\b/;
+const VDEV_LINE = /^\t(\s*)(\S.*?)\s+(ONLINE|DEGRADED|FAULTED|OFFLINE|UNAVAIL|REMOVED|AVAIL|INUSE)\b(.*)$/;
+
+/** One row of the config tree: its indent, its name as printed, its state, and what follows the state (counts, notes). */
+export interface VdevRow {
+  readonly depth: number;
+  readonly name: string;
+  readonly state: string;
+  readonly rest: string;
+}
 
 /**
- * The leaf vdevs of the config tree that `zpool import` and `zpool status` print after `config:`, as printed: a name such as
- * `sdb1` or, with `status -P`, a path. The pool itself, groups such as `mirror-0` and the `logs` or `spares` headings are not leaves.
+ * The leaf rows of the config tree that `zpool import` and `zpool status` print after `config:`, in order. The pool
+ * itself, groups such as `mirror-0` and the `logs` or `spares` headings are not leaves.
+ */
+export function parseLeafRows(text: string): VdevRow[] {
+  const afterConfig = text.split(/^\s*config:.*$/m)[1] ?? "";
+  const rows = afterConfig.split("\n").flatMap((line) => {
+    const match = VDEV_LINE.exec(line);
+    return match ? [{ depth: (match[1] ?? "").length, name: match[2] ?? "", state: match[3] ?? "", rest: match[4] ?? "" }] : [];
+  });
+  return rows.filter((row, index) => row.depth > 0 && (rows[index + 1]?.depth ?? 0) <= row.depth);
+}
+
+/**
+ * The leaf vdevs of the config tree, as printed: a name such as `sdb1` or, with `status -P`, a path.
  */
 export function parseLeafVdevs(text: string): string[] {
-  const afterConfig = text.split(/^\s*config:.*$/m)[1] ?? "";
-  const lines = afterConfig.split("\n").flatMap((line) => {
-    const match = VDEV_LINE.exec(line);
-    return match ? [{ depth: (match[1] ?? "").length, name: match[2] ?? "" }] : [];
-  });
-  return lines.filter((line, index) => line.depth > 0 && (lines[index + 1]?.depth ?? 0) <= line.depth).map((line) => line.name);
+  return parseLeafRows(text).map((row) => row.name);
 }
 
 const AUXILIARY_HEADING = /^\t(logs|cache|spares|special|dedup)\s*$/m;

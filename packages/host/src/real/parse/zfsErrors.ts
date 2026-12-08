@@ -7,7 +7,7 @@ export function classifyZfsFailure(stderr: string): ZfsFailureReason {
   if (/tag already exists/i.test(stderr)) return "held";
   if (/no such tag/i.test(stderr)) return "no-such-hold";
   if (/already exists/i.test(stderr)) return "exists";
-  if (/is busy/i.test(stderr)) return "busy";
+  if (/is busy|currently resilvering/i.test(stderr)) return "busy";
   if (/does not exist|no such pool|no datasets available|could not (?:be )?find/i.test(stderr)) return "not-found";
   return "unknown";
 }

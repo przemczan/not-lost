@@ -1,29 +1,33 @@
-import type { DiskDetail, DiskProblem } from "@notlost/contracts";
+import type { DiskDetail, PoolSummary } from "@notlost/contracts";
 import {
   Alert,
   Button,
   Card,
-  Checkbox,
+  DataTable,
   DescriptionList,
-  Dialog,
   ProgressBar,
   QuotaMeter,
   RadioGroup,
+  type DataTableColumn,
   type DescriptionItem,
 } from "@notlost/design-system";
 import type { UseMutationResult } from "@tanstack/react-query";
 import { useId, useState } from "react";
+import { Link } from "react-router";
+import { poolLayoutLine, poolPath, PoolStateBadge } from "../pools/index.ts";
 import { RetentionLink } from "../snapshots/index.ts";
 import { DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
-import { leaseLabels, leaseUntil, sleepStepLabels, sleepSteps, wakeStepLabels, wakeSteps } from "./disk-labels.ts";
+import { AskDialog } from "./ask-dialog.tsx";
+import { leaseLabel, leaseUntil, sleepStepLabels, sleepSteps, wakeStepLabels, wakeSteps } from "./disk-labels.ts";
 import { DiskHealthSection } from "./disk-health.tsx";
-import { diskPoolId, diskUrl, poolUrl } from "./disk-queries.ts";
+import { diskPoolId, diskUrl } from "./disk-queries.ts";
 import { useDisk } from "./disk-layout.tsx";
 import { DiskStateBadge } from "./disk-state-badge.tsx";
 import { formatSize } from "./format-bytes.ts";
+import { ImportAnyway } from "./import-anyway.tsx";
 import { StepList } from "./step-list.tsx";
-import { errorCode, errorMessage, useDiskWrite } from "./use-disk-action.ts";
+import { errorMessage, useAskingWrite, useDiskWrite, type WriteAsk } from "./use-disk-action.ts";
 import { useNow } from "./use-now.ts";
 
 function WakingPanel({ disk }: { readonly disk: DiskDetail }) {
@@ -49,63 +53,6 @@ function SleepingPanel({ disk }: { readonly disk: DiskDetail }) {
   if (progress?.kind !== "going-to-sleep") return null;
   return (
     <StepList label="Going to sleep" steps={sleepSteps.map((key) => ({ key, label: sleepStepLabels[key] }))} current={progress.step} />
-  );
-}
-
-function ImportAnyway({ disk, problem }: { readonly disk: DiskDetail; readonly problem: DiskProblem }) {
-  const [open, setOpen] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
-  const importAnyway = useDiskWrite(() => ({ url: poolUrl(diskPoolId(disk) ?? "", "/import-anyway"), body: { confirmed: true } }));
-  const close = () => {
-    setOpen(false);
-    setConfirmed(false);
-    importAnyway.reset();
-  };
-  return (
-    <>
-      <Alert
-        tone="danger"
-        title="Pool in use by another system"
-        action={
-          <Button variant="danger" size="sm" onClick={() => setOpen(true)}>
-            Import anyway
-          </Button>
-        }
-      >
-        {problem.message}
-      </Alert>
-      <Dialog
-        open={open}
-        tone="danger"
-        title="Import the pool anyway?"
-        description="Importing a pool another system is using can corrupt it. This action goes to the audit log."
-        onClose={close}
-        actions={
-          <>
-            <Button variant="secondary" onClick={close}>
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              disabled={!confirmed}
-              loading={importAnyway.isPending}
-              onClick={() => importAnyway.mutate(undefined, { onSuccess: close })}
-            >
-              Import anyway
-            </Button>
-          </>
-        }
-      >
-        <div className="flex flex-col gap-4">
-          <Checkbox label="No other system is using this pool" checked={confirmed} onChange={setConfirmed} />
-          {importAnyway.isError && (
-            <Alert tone="danger" title="Couldn't import the pool">
-              {errorMessage(importAnyway.error)}
-            </Alert>
-          )}
-        </div>
-      </Dialog>
-    </>
   );
 }
 
@@ -157,7 +104,8 @@ function Problem({ disk, wake }: { readonly disk: DiskDetail; readonly wake: Wak
         </Alert>
       );
     case "pool-in-use-elsewhere":
-      return <ImportAnyway disk={disk} problem={problem} />;
+      // The Disk shows the problem of one of its Pools, not always its first.
+      return <ImportAnyway poolId={disk.pools.find((pool) => pool.problem?.code === problem.code)?.id ?? ""} problem={problem} />;
     case "export-failed":
       return (
         <Alert tone="warning" title="Export failed">
@@ -195,30 +143,20 @@ function Problem({ disk, wake }: { readonly disk: DiskDetail; readonly wake: Wak
 
 function PowerCard({ disk, wake }: { readonly disk: DiskDetail; readonly wake: WakeAction }) {
   const { state } = disk;
-  const [confirmEnd, setConfirmEnd] = useState(false);
   const sleepReasonId = useId();
-  const sleep = useDiskWrite((endBrowsing: boolean) => ({
-    url: diskUrl(disk.id, "/sleep"),
-    body: endBrowsing ? { endBrowsing: true } : {},
-  }));
   const runLease = state.leases.some((lease) => lease.kind === "run");
-  const browsing = state.leases.some((lease) => lease.kind === "browse");
+  const known: WriteAsk[] = [];
+  if (state.leases.some((lease) => lease.kind === "browse")) known.push("browse-open");
+  if (disk.pools.some((pool) => pool.scan?.kind === "scrub")) known.push("scrub-running");
+  const resilvering = disk.pools.find((pool) => pool.scan?.kind === "resilver");
+  const sleep = useAskingWrite((flags) => ({ url: diskUrl(disk.id, "/sleep"), body: flags }), known);
   const busy = state.power === "waking" || state.power === "going-to-sleep" || state.power === "not-found";
-  const canSleep = state.power === "awake" && !runLease;
-
-  const onSleep = () => {
-    if (browsing) setConfirmEnd(true);
-    else
-      sleep.mutate(false, {
-        onError: (error) => {
-          if (errorCode(error) !== "browse-open") return;
-          // The confirm takes over: the refusal is its question, not a failure to show once it is cancelled.
-          sleep.reset();
-          setConfirmEnd(true);
-        },
-      });
-  };
-  const endBrowsing = () => sleep.mutate(true, { onSettled: () => setConfirmEnd(false) });
+  const canSleep = state.power === "awake" && !runLease && resilvering === undefined;
+  const sleepReason = runLease
+    ? "A run is queued or running, so the disk can't sleep."
+    : resilvering === undefined
+      ? null
+      : `${resilvering.name} is resilvering, so the disk can't sleep until it ends.`;
 
   return (
     <Card title="Power">
@@ -234,7 +172,7 @@ function PowerCard({ disk, wake }: { readonly disk: DiskDetail; readonly wake: W
             <ul className="m-0 flex list-none flex-col gap-1 p-0">
               {state.leases.map((lease) => (
                 <li key={lease.id} className="type-body text-fg-2">
-                  {leaseLabels[lease.kind]} {leaseUntil(lease, formatTime)}
+                  {leaseLabel(lease)} {leaseUntil(lease, formatTime)}
                 </li>
               ))}
             </ul>
@@ -247,16 +185,16 @@ function PowerCard({ disk, wake }: { readonly disk: DiskDetail; readonly wake: W
           <Button
             variant="secondary"
             disabled={!canSleep}
-            loading={sleep.isPending && !confirmEnd}
-            onClick={onSleep}
-            aria-describedby={runLease ? sleepReasonId : undefined}
+            loading={sleep.write.isPending && sleep.ask === null}
+            onClick={sleep.start}
+            aria-describedby={sleepReason === null ? undefined : sleepReasonId}
           >
             Sleep disk
           </Button>
         </div>
-        {runLease && (
+        {sleepReason !== null && (
           <p id={sleepReasonId} className="m-0 type-body-sm text-fg-3">
-            A run is queued or running, so the disk can't sleep.
+            {sleepReason}
           </p>
         )}
         {wake.isError && (
@@ -264,28 +202,60 @@ function PowerCard({ disk, wake }: { readonly disk: DiskDetail; readonly wake: W
             {errorMessage(wake.error)}
           </Alert>
         )}
-        {sleep.isError && !confirmEnd && (
+        {sleep.write.isError && sleep.ask === null && (
           <Alert tone="danger" title="Couldn't put the disk to sleep">
-            {errorMessage(sleep.error)}
+            {errorMessage(sleep.write.error)}
           </Alert>
         )}
       </div>
-      <Dialog
-        open={confirmEnd}
-        title="End browsing and sleep?"
-        description="Someone is browsing this disk's files. Ending the session closes it and puts the disk to sleep."
-        onClose={() => setConfirmEnd(false)}
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => setConfirmEnd(false)}>
-              Cancel
-            </Button>
-            <Button loading={sleep.isPending} onClick={endBrowsing}>
-              End browsing and sleep
-            </Button>
-          </>
-        }
-      />
+      <AskDialog action={sleep} verb="sleep" outcome="puts the disk to sleep" whose="this disk's" />
+    </Card>
+  );
+}
+
+const poolColumns: DataTableColumn<PoolSummary>[] = [
+  {
+    key: "pool",
+    header: "Pool",
+    render: (pool) => (
+      <Link to={poolPath(pool.id)} className="type-mono text-fg-1 hover:underline">
+        {pool.name}
+      </Link>
+    ),
+  },
+  { key: "layout", header: "Layout", render: (pool) => poolLayoutLine(pool) },
+  { key: "state", header: "State", render: (pool) => <PoolStateBadge pool={pool} /> },
+  {
+    key: "space",
+    header: "Space",
+    render: (pool) =>
+      pool.space === null || pool.space.sizeBytes <= 0 ? (
+        MISSING_VALUE
+      ) : (
+        <QuotaMeter label={`Space of ${pool.name}`} usedBytes={pool.space.allocatedBytes} limitBytes={pool.space.sizeBytes} />
+      ),
+  },
+  {
+    key: "open",
+    header: <span className="sr-only">Open</span>,
+    align: "right",
+    render: (pool) => (
+      <Link to={poolPath(pool.id)} aria-label={`Open pool ${pool.name}`} className="type-label text-fg-1 underline">
+        Open pool
+      </Link>
+    ),
+  },
+];
+
+/** The Pools on the Disk, each with Open pool. */
+function PoolsCard({ disk }: { readonly disk: DiskDetail }) {
+  return (
+    <Card title="Pools" padding={disk.pools.length > 0 ? "none" : "md"}>
+      {disk.pools.length === 0 ? (
+        <p className="m-0 type-body text-fg-3">No pool on this disk.</p>
+      ) : (
+        <DataTable columns={poolColumns} rows={[...disk.pools]} rowKey="id" density="compact" caption="Pools on this disk" />
+      )}
     </Card>
   );
 }
@@ -344,6 +314,7 @@ export function DiskOverviewPage() {
       <div className="grid gap-4 md:grid-cols-2">
         <PowerCard disk={disk} wake={wake} />
         <DiskQueueCard diskId={disk.id} />
+        <PoolsCard disk={disk} />
         <SpaceAndHealthCard disk={disk} />
         <DiskRecentRuns diskId={disk.id} />
         <DetailsCard disk={disk} />

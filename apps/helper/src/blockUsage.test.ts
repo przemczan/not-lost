@@ -52,7 +52,10 @@ describe("BlockUsage", () => {
   it("refuses a name that isn't a whole disk's, and a disk sysfs doesn't have", async () => {
     const usage = new BlockUsage(writeBlockTree(directory, { disks: [SDB] }));
     for (const name of ["../sdb", "sdb1", "nvme0n1", "sdc"]) {
-      await expect(usage.diskDevices(name).catch((error: unknown) => toHelperFailure(error).code), name).resolves.toBe("NotFound");
+      await expect(
+        usage.diskDevices(name).catch((error: unknown) => toHelperFailure(error).code),
+        name,
+      ).resolves.toBe("NotFound");
     }
   });
 });

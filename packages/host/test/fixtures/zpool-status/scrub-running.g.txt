@@ -1,0 +1,16 @@
+# source: `zpool status -g -p vault` of a mirror being scrubbed
+# Hand-written from the OpenZFS 2.2 format; the Acceptance Task re-records it on the NAS.
+  pool: vault
+ state: ONLINE
+  scan: scrub in progress since Sun Dec  6 10:00:01 2026
+	1.20T / 3.50T scanned at 512M/s, 800G / 3.50T issued at 340M/s
+	0B repaired, 22.32% done, 02:18:41 to go
+config:
+
+	NAME                        STATE     READ WRITE CKSUM
+	vault                          ONLINE      0     0     0
+	  7340912288134601123          ONLINE      0     0     0
+	    111222333444555666         ONLINE      0     0     0
+	    222333444555666777         ONLINE      0     0     0
+
+errors: No known data errors

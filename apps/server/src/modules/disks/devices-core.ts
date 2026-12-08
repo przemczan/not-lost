@@ -1,4 +1,4 @@
-import type { DiskDetail, DiskProgress, DiskState, PoolSummary } from "@notlost/contracts";
+import type { DiskDetail, DiskProgress, DiskState, PoolSummary, RunningPoolScan } from "@notlost/contracts";
 import {
   clearDiskProblem,
   clearPoolProblem,
@@ -58,6 +58,8 @@ export class DevicesCore {
   readonly leases: LeaseBook;
   /** Each Disk's operation in progress; a Pool's wake or export shows on each of its Disks. */
   readonly progress = new Map<string, DiskProgress>();
+  /** The scrub or resilver each imported Pool's last status read showed running; kept by `PoolStatusReads`. */
+  readonly scans = new Map<string, RunningPoolScan>();
   closed = false;
   readonly #listeners = new Set<StateListener>();
   readonly #lastEmitted = new Map<string, string>();
@@ -94,7 +96,7 @@ export class DevicesCore {
       ...member,
       diskLabel: member.diskId === null ? null : (getDisk(this.db, member.diskId)?.label ?? null),
     }));
-    return derivePool({ pool, members, snapshot: this.presence.snapshot, leases: this.leases });
+    return derivePool({ pool, members, snapshot: this.presence.snapshot, leases: this.leases, scan: this.scans.get(pool.id) ?? null });
   }
 
   disk(disk: DiskRow): DiskDetail {

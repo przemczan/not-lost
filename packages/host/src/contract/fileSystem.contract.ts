@@ -154,6 +154,50 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       expect(await mountedState()).toBe(true);
     });
 
+    it("reads an imported pool's status: online, one member with its vdev GUID, no errors", async () => {
+      const pool = await importedPool();
+      const status = await port.poolStatus(pool);
+      expect(status).toMatchObject({ state: "online", scan: null, dataErrors: 0 });
+      expect(status.members).toEqual([
+        {
+          vdevGuid: expect.stringMatching(/^\d+$/),
+          device: expect.any(String),
+          state: "online",
+          readErrors: 0,
+          writeErrors: 0,
+          checksumErrors: 0,
+        },
+      ]);
+      // The listing's members, from the labels, have the same vdev GUIDs; file-backed pools list none.
+      const imported = (await port.listImportedPools()).find((candidate) => candidate.name === pool);
+      const listed = imported?.members.map((member) => member.vdevGuid);
+      expect(listed).toEqual(harness.listsMembers ? status.members.map((member) => member.vdevGuid) : []);
+    });
+
+    // A scrub of a tiny pool may finish at once, so each check takes either state.
+    it("starts and stops a scrub, each twice without failing", async () => {
+      const pool = await importedPool();
+      await port.startScrub(pool);
+      await port.startScrub(pool);
+      const started = (await port.poolStatus(pool)).scan;
+      expect(started?.kind).toBe("scrub");
+      expect(["running", "finished"]).toContain(started?.state);
+      await port.stopScrub(pool);
+      await port.stopScrub(pool);
+      const stopped = (await port.poolStatus(pool)).scan;
+      expect(stopped?.kind).toBe("scrub");
+      expect(["canceled", "finished"]).toContain(stopped?.state);
+      expect(stopped?.finishedAt).toEqual(expect.any(String));
+    });
+
+    it("reads no status of, and scrubs no, pool that isn't imported", async () => {
+      const pool = await harness.createExportedPool();
+      await expect(port.poolStatus(pool.name)).rejects.toMatchObject({ reason: "not-found" });
+      await expect(port.startScrub(pool.name)).rejects.toMatchObject({ reason: "not-found" });
+      await expect(port.stopScrub(pool.name)).rejects.toMatchObject({ reason: "not-found" });
+      await expect(port.poolStatus(pool.name)).rejects.toBeInstanceOf(ZfsOperationFailed);
+    });
+
     it.each(INVALID_DEVICE_REFS)("refuses to clear the labels of %j", async (device) => {
       await expect(port.clearLabels(device)).rejects.toBeInstanceOf(InvalidBlockDevice);
     });

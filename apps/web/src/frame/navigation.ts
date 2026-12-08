@@ -5,11 +5,14 @@ export interface NavigationItem {
   label: string;
   path: string;
   icon: IconName;
+  /** Other sections that sit under this item, and keep it selected. */
+  also?: readonly string[];
 }
 
 export const navigation: readonly NavigationItem[] = [
   { id: "overview", label: "Overview", path: "/", icon: "layout-dashboard" },
-  { id: "disks", label: "Disks", path: "/disks", icon: "hard-drive" },
+  // Pools have no sidebar entry: they are reached from their Disks, so Disks stays selected on them.
+  { id: "disks", label: "Disks", path: "/disks", icon: "hard-drive", also: ["/pools"] },
   { id: "jobs", label: "Sync jobs", path: "/jobs", icon: "refresh-cw" },
   { id: "runs", label: "Run history", path: "/runs", icon: "activity" },
   { id: "audit", label: "Audit log", path: "/audit", icon: "scroll-text" },
@@ -17,5 +20,6 @@ export const navigation: readonly NavigationItem[] = [
 
 /** The item whose section the address is in. */
 export function itemForPath(pathname: string): NavigationItem | undefined {
-  return navigation.find((item) => (item.path === "/" ? pathname === "/" : pathname === item.path || pathname.startsWith(`${item.path}/`)));
+  const under = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
+  return navigation.find((item) => (item.path === "/" ? pathname === "/" : under(item.path) || (item.also ?? []).some(under)));
 }

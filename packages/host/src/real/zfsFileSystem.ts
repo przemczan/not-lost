@@ -7,8 +7,10 @@ import {
   type ImportedPool,
   type PoolLayout,
   type PoolMember,
+  type PoolStatus,
+  type PoolStatusMember,
 } from "../ports/fileSystem.ts";
-import { CommandTimedOut } from "../errors.ts";
+import { CommandTimedOut, ZfsOperationFailed } from "../errors.ts";
 import { ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
 import path from "node:path";
 import {
@@ -22,6 +24,7 @@ import {
 } from "./blockDevices.ts";
 import { layoutFromLabel, parseZdbLabel, type ZfsLabel } from "./parse/zdbLabel.ts";
 import { DATASET_COLUMNS, DATASET_TYPES, parseDatasets } from "./parse/zfs.ts";
+import { parsePoolStatus, type ParsedStatusLeaf } from "./parse/zpoolStatus.ts";
 import { ZPOOL_LIST_COLUMNS, parseImportablePools, parseImportedPools, parsePoolStatusVdevs, type ParsedPoolTree } from "./parse/zpool.ts";
 import type { CommandRunner } from "./runner.ts";
 import { ZDB_LABEL_TIMEOUT_MS, ZFS_POOL_TIMEOUT_MS, ZFS_QUICK_TIMEOUT_MS } from "./timeouts.ts";
@@ -70,7 +73,10 @@ export class ZfsFileSystem implements FileSystemPort {
     const vdevsByPool = parsePoolStatusVdevs(await this.execute(["zpool", "status", "-P", "-L"]));
     const pools: ImportedPool[] = [];
     for (const pool of listed) {
-      pools.push({ ...pool, ...(await this.importedTree(pool.guid, vdevsByPool.get(pool.name) ?? { vdevs: [], hasAuxiliaryVdevs: false })) });
+      pools.push({
+        ...pool,
+        ...(await this.importedTree(pool.guid, vdevsByPool.get(pool.name) ?? { vdevs: [], hasAuxiliaryVdevs: false })),
+      });
     }
     for (const guid of this.importedTrees.keys()) {
       if (!listed.some((pool) => pool.guid === guid)) this.importedTrees.delete(guid);
@@ -167,6 +173,53 @@ export class ZfsFileSystem implements FileSystemPort {
 
   async exportPool(pool: string): Promise<void> {
     await this.execute(["zpool", "export", pool], ZFS_POOL_TIMEOUT_MS);
+  }
+
+  /**
+   * `zpool status -P -L -p` gives each leaf's path, state and error counts, and `zpool status -g -p` the same tree with
+   * vdev GUIDs for names; the two are zipped by position (platform 0015).
+   */
+  async poolStatus(pool: string): Promise<PoolStatus> {
+    const byPath = parsePoolStatus(await this.execute(["zpool", "status", "-P", "-L", "-p", pool]));
+    const byGuid = parsePoolStatus(await this.execute(["zpool", "status", "-g", "-p", pool]));
+    if (byPath.leaves.length !== byGuid.leaves.length) {
+      throw new ZfsOperationFailed("unknown", `The devices of pool ${pool} changed while its status was read.`);
+    }
+    const members: PoolStatusMember[] = [];
+    for (const [index, leaf] of byPath.leaves.entries()) {
+      const { readErrors, writeErrors, checksumErrors, state } = leaf;
+      const vdevGuid = byGuid.leaves[index]?.name ?? "";
+      members.push({ vdevGuid, device: await this.leafDevice(leaf), state, readErrors, writeErrors, checksumErrors });
+    }
+    const { state, scan, dataErrors, message } = byPath;
+    return { state, members, scan, dataErrors, message };
+  }
+
+  /** A leaf's disk (`sdb`), or its path when it is a file; null when its device is gone. */
+  private async leafDevice(leaf: ParsedStatusLeaf): Promise<string | null> {
+    if (leaf.missing) return null;
+    const name = await resolveBlockDevice(leaf.name, this.blockDevices);
+    if (name !== null) return parentDisk(name, this.blockDevices);
+    return path.isAbsolute(leaf.name) ? leaf.name : null;
+  }
+
+  // While a pool resilvers, both fail with "currently resilvering", classified `busy`: ZFS never cancels a resilver here.
+  async startScrub(pool: string): Promise<void> {
+    await this.executeAccepting(["zpool", "scrub", pool], /currently scrubbing|already scrubbing/i);
+  }
+
+  async stopScrub(pool: string): Promise<void> {
+    await this.executeAccepting(["zpool", "scrub", "-s", pool], /no active scrub/i);
+  }
+
+  /** Runs a command whose failure with this message means the state asked for is already there. */
+  private async executeAccepting(argv: readonly string[], already: RegExp): Promise<void> {
+    try {
+      await this.execute(argv);
+    } catch (error) {
+      if (error instanceof ZfsOperationFailed && already.test(error.message)) return;
+      throw error;
+    }
   }
 
   async listDatasets(pool: string): Promise<Dataset[]> {

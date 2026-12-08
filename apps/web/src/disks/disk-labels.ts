@@ -53,7 +53,14 @@ export const leaseLabels: Record<LeaseKind, string> = {
   browse: "Browsing files",
   hand: "Woken by hand",
   restart: "Server restarted",
+  upkeep: "Scrubbing",
 };
+
+/** What a lease is, as What keeps it awake lists it: an `upkeep` lease is a scrub or a resilver, by its holder. */
+export function leaseLabel(lease: Pick<DiskLease, "kind" | "holderId">): string {
+  if (lease.kind === "upkeep" && lease.holderId === "resilver") return "Resilvering";
+  return leaseLabels[lease.kind];
+}
 
 export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "info";
 

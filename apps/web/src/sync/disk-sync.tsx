@@ -14,6 +14,12 @@ import { useDiskQueue, useJobs, useRuns, useUpcomingRuns } from "./sync-queries.
 /** How many runs Disk › Overview shows under Recent runs. */
 export const RECENT_RUNS = 5;
 
+/** The runs of one Pool, else of one Disk. */
+function scopeOf(diskId: string | undefined, poolId: string | undefined): { diskId?: string; poolId?: string } {
+  if (poolId !== undefined) return { poolId };
+  return diskId === undefined ? {} : { diskId };
+}
+
 const cancelLabel = (run: RunSummary) => `Cancel run of ${run.jobName}`;
 
 function RunningRun({ run }: { readonly run: RunSummary }) {
@@ -33,10 +39,20 @@ function RunningRun({ run }: { readonly run: RunSummary }) {
   );
 }
 
-/** Disk › Overview's Queue: the run in progress with its progress, then the queued runs in the order they run. */
-export function DiskQueueCard({ diskId }: { readonly diskId: string }) {
+/**
+ * Disk › Overview's Queue: the run in progress with its progress, then the queued runs in the order they run. With
+ * `poolId`, Pool › Overview's: the runs of that Pool alone, from the queue of one of its Disks.
+ */
+export function DiskQueueCard({ diskId, poolId }: { readonly diskId: string; readonly poolId?: string }) {
   const queue = useDiskQueue(diskId);
-  const data = queue.data;
+  const ofPool = (run: RunSummary) => poolId === undefined || run.poolId === poolId;
+  const data =
+    queue.data === undefined
+      ? undefined
+      : {
+          running: queue.data.running !== null && ofPool(queue.data.running) ? queue.data.running : null,
+          queued: queue.data.queued.filter(ofPool),
+        };
   return (
     <Card title="Queue">
       {queue.isPending && <p className="m-0 type-body text-fg-2">Loading the queue…</p>}
@@ -77,9 +93,9 @@ const recentColumns: DataTableColumn<RunSummary>[] = [
   { key: "status", header: "Status", render: (run) => <RunStatusBadge run={run} /> },
 ];
 
-/** Disk › Overview's Recent runs: the newest runs to the disk, with the New badge of a notice. */
-export function DiskRecentRuns({ diskId }: { readonly diskId: string }) {
-  const runs = useRuns({ diskId });
+/** Disk › Overview's Recent runs: the newest runs to the disk, or with `poolId` to the Pool, with the New badge of a notice. */
+export function DiskRecentRuns({ diskId, poolId }: { readonly diskId?: string; readonly poolId?: string }) {
+  const runs = useRuns(scopeOf(diskId, poolId));
   const data = runs.data;
   const recent = data?.runs.slice(0, RECENT_RUNS) ?? [];
   return (
@@ -90,7 +106,7 @@ export function DiskRecentRuns({ diskId }: { readonly diskId: string }) {
       )}
       {data !== undefined &&
         (recent.length === 0 ? (
-          <p className="m-0 type-body text-fg-3">No runs to this disk yet.</p>
+          <p className="m-0 type-body text-fg-3">{poolId === undefined ? "No runs to this disk yet." : "No runs to this pool yet."}</p>
         ) : (
           <DataTable columns={recentColumns} rows={recent} rowKey="id" density="compact" caption="Recent runs" />
         ))}
@@ -134,9 +150,9 @@ export function DiskNextRunCell({ diskId }: { readonly diskId: string }) {
   return formatTime(upcoming?.runs.find((run) => run.diskIds.includes(diskId))?.at);
 }
 
-/** Disk › Overview's Next run: the soonest scheduled run of the disk's jobs. */
-export function DiskNextRun({ diskId }: { readonly diskId: string }) {
-  const upcoming = useUpcomingRuns({ diskId, limit: 1 }).data;
+/** Disk › Overview's Next run: the soonest scheduled run of the disk's jobs, or with `poolId` of the Pool's. */
+export function DiskNextRun({ diskId, poolId }: { readonly diskId?: string; readonly poolId?: string }) {
+  const upcoming = useUpcomingRuns({ ...scopeOf(diskId, poolId), limit: 1 }).data;
   return formatTime(upcoming?.runs[0]?.at);
 }
 

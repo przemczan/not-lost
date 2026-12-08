@@ -4,6 +4,9 @@ import type {
   DiskHealth,
   DiskState,
   DiskSummary,
+  PoolDetail,
+  PoolScan,
+  PoolStatusView,
   PoolSummary,
   SmartReport,
   UsbDiskListing,
@@ -129,6 +132,50 @@ export function makePool(overrides: Partial<PoolSummary> = {}): PoolSummary {
     problem: null,
     space: null,
     leases: [],
+    scan: null,
+    ...overrides,
+  };
+}
+
+/** A PoolDetail for tests: `makePool` with when it was stored. */
+export function makePoolDetail(overrides: Partial<PoolDetail> = {}): PoolDetail {
+  return { ...makePool(), createdAt: "2026-11-01T09:00:00.000Z", ...overrides };
+}
+
+/** A finished scrub with no errors, for tests. */
+export function makeScan(overrides: Partial<PoolScan> = {}): PoolScan {
+  return {
+    kind: "scrub",
+    state: "finished",
+    progress: 1,
+    startedAt: "2026-12-03T02:00:00.000Z",
+    finishedAt: "2026-12-03T08:12:00.000Z",
+    bytesRepaired: 0,
+    errors: 0,
+    ...overrides,
+  };
+}
+
+/** An imported Pool's status for tests: Online, its one disk "Backup A" with no errors, never scrubbed. */
+export function makePoolStatus(overrides: Partial<PoolStatusView> = {}): PoolStatusView {
+  return {
+    state: "online",
+    members: [
+      {
+        vdevGuid: "111",
+        diskId: "d1",
+        diskLabel: "Backup A",
+        device: "sdb",
+        state: "online",
+        readErrors: 0,
+        writeErrors: 0,
+        checksumErrors: 0,
+      },
+    ],
+    scan: null,
+    dataErrors: 0,
+    message: null,
+    readAt: "2026-12-07T10:00:00.000Z",
     ...overrides,
   };
 }

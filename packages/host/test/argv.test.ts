@@ -188,6 +188,73 @@ describe("ZFS file system argv", () => {
     ]);
   });
 
+  describe("pool status and scrub", () => {
+    // Nothing resolves under this root, so a leaf's path is kept as a file's would be.
+    const blockDevices = { devRoot: "/nonexistent/dev", sysfsRoot: "/nonexistent/sys" };
+
+    it("reads both status trees and gives each leaf the vdev GUID at its position, a missing one no device", async () => {
+      const runner = new RecordingRunner().reply(statusOf("degraded-missing")).reply(guidStatusOf("degraded-missing"));
+      const status = await new ZfsFileSystem({ runner, blockDevices }).poolStatus("vault");
+      expect(runner.argvs).toEqual([
+        ["zpool", "status", "-P", "-L", "-p", "vault"],
+        ["zpool", "status", "-g", "-p", "vault"],
+      ]);
+      expect(status).toEqual({
+        state: "degraded",
+        members: [
+          { vdevGuid: "111222333444555666", device: "/dev/sdb1", state: "online", readErrors: 0, writeErrors: 0, checksumErrors: 0 },
+          { vdevGuid: "222333444555666777", device: null, state: "unavailable", readErrors: 0, writeErrors: 0, checksumErrors: 0 },
+        ],
+        scan: expect.objectContaining({ kind: "scrub", state: "finished" }),
+        dataErrors: 0,
+        message: expect.stringContaining("could not be used"),
+      });
+    });
+
+    it("fails when the two trees differ, as when a device changed in between", async () => {
+      const runner = new RecordingRunner().reply(statusOf("scrub-running")).reply(guidStatusOf("online-never-scrubbed"));
+      await expect(new ZfsFileSystem({ runner, blockDevices }).poolStatus("vault")).rejects.toBeInstanceOf(ZfsOperationFailed);
+    });
+
+    it("fails with not-found for a pool that isn't imported", async () => {
+      const runner = new RecordingRunner().reply({ exitCode: 1, stderr: "cannot open 'ghost': no such pool\n" });
+      await expect(new ZfsFileSystem({ runner }).poolStatus("ghost")).rejects.toMatchObject({ reason: "not-found" });
+    });
+
+    it("starts and stops a scrub", async () => {
+      const runner = new RecordingRunner().reply({}).reply({});
+      const port = new ZfsFileSystem({ runner });
+      await port.startScrub("tank");
+      await port.stopScrub("tank");
+      expect(runner.argvs).toEqual([
+        ["zpool", "scrub", "tank"],
+        ["zpool", "scrub", "-s", "tank"],
+      ]);
+    });
+
+    it("counts a scrub already running as started, and none running as stopped", async () => {
+      const runner = new RecordingRunner().reply(failed("stderr-scrub-scrubbing.txt")).reply(failed("stderr-scrub-none.txt"));
+      const port = new ZfsFileSystem({ runner });
+      await expect(port.startScrub("tank")).resolves.toBeUndefined();
+      await expect(port.stopScrub("tank")).resolves.toBeUndefined();
+    });
+
+    it("refuses to start or stop a scrub while the pool resilvers, with ZFS's message", async () => {
+      const runner = new RecordingRunner().reply(failed("stderr-scrub-resilvering.txt")).reply(failed("stderr-scrub-stop-resilvering.txt"));
+      const port = new ZfsFileSystem({ runner });
+      await expect(port.startScrub("tank")).rejects.toMatchObject({
+        name: "ZfsOperationFailed",
+        reason: "busy",
+        message: "cannot scrub tank: currently resilvering",
+      });
+      await expect(port.stopScrub("tank")).rejects.toMatchObject({
+        name: "ZfsOperationFailed",
+        reason: "busy",
+        message: "cannot cancel scrubbing tank: currently resilvering",
+      });
+    });
+  });
+
   it.each(INVALID_DEVICE_REFS)("runs nothing to clear the labels of %j", async (device) => {
     const { runner, port } = fileSystemSetup();
     await expect(port.clearLabels(device)).rejects.toBeInstanceOf(InvalidBlockDevice);
@@ -511,6 +578,10 @@ describe("disk preparation argv", () => {
     }
   });
 });
+
+const statusOf = (name: string) => ({ stdout: readFixture(`zpool-status/${name}.txt`) });
+const guidStatusOf = (name: string) => ({ stdout: readFixture(`zpool-status/${name}.g.txt`) });
+const failed = (fixture: string) => ({ exitCode: 1, stderr: readFixture(`zfs/${fixture}`) });
 
 function fileSystemSetup(stdout = "") {
   const runner = new RecordingRunner().reply({ stdout });

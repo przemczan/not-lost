@@ -178,6 +178,59 @@ describe("FakeZfsHost", () => {
       }),
     ]);
   });
+
+  it("runs a scrub on its clock, moved on by advanceScan, and lists each seeded member in the status", async () => {
+    let now = 1_796_000_000;
+    const host = new FakeZfsHost({ clock: () => now });
+    const { fileSystem } = host;
+    host.addPool({ name: "tank", imported: true, devices: ["sdb"] });
+    await fileSystem.startScrub("tank");
+    host.advanceScan("tank", { progress: 0.4 });
+    expect(await fileSystem.poolStatus("tank")).toEqual({
+      state: "online",
+      members: [
+        { vdevGuid: expect.stringMatching(/^\d+$/), device: "sdb", state: "online", readErrors: 0, writeErrors: 0, checksumErrors: 0 },
+      ],
+      scan: {
+        kind: "scrub",
+        state: "running",
+        progress: 0.4,
+        startedAt: new Date(now * 1000).toISOString(),
+        finishedAt: null,
+        bytesRepaired: 0,
+        errors: 0,
+      },
+      dataErrors: 0,
+      message: null,
+    });
+    now += 60;
+    host.advanceScan("tank", { finish: true });
+    expect((await fileSystem.poolStatus("tank")).scan).toMatchObject({
+      state: "finished",
+      progress: 1,
+      finishedAt: new Date(now * 1000).toISOString(),
+    });
+    expect(() => host.advanceScan("tank", { progress: 0.5 })).toThrow(/No scan runs/);
+  });
+
+  it("refuses to start or stop a scrub while a seeded resilver runs, and never stops the resilver", async () => {
+    const host = new FakeZfsHost();
+    const { fileSystem } = host;
+    host.addPool({ name: "tank", imported: true });
+    const resilver = {
+      kind: "resilver",
+      state: "running",
+      progress: 0.1,
+      startedAt: "2026-12-08T08:00:00.000Z",
+      finishedAt: null,
+      bytesRepaired: 0,
+      errors: 0,
+    } as const;
+    host.seedScan("tank", resilver);
+    await expect(fileSystem.startScrub("tank")).rejects.toMatchObject({ name: "ZfsOperationFailed", reason: "busy" });
+    await expect(fileSystem.stopScrub("tank")).rejects.toMatchObject({ name: "ZfsOperationFailed", reason: "busy" });
+    expect((await fileSystem.poolStatus("tank")).scan).toEqual(resilver);
+  });
 });
 
 describe("FakeZfsHost views", () => {

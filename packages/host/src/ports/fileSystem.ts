@@ -52,6 +52,54 @@ export interface ImportedPool {
   readonly members: readonly PoolMember[];
 }
 
+/** A pool's or a member's state, in ZFS's words (platform 0015): the states the UI needs to tell apart. */
+export type PoolHealthState = "online" | "degraded" | "faulted" | "offline" | "unavailable" | "removed" | "suspended";
+
+/** One leaf device of an imported pool, as `zpool status` shows it. */
+export interface PoolStatusMember {
+  /** The leaf vdev's GUID, decimal text, as `zpool status -g` prints it. */
+  readonly vdevGuid: string;
+  /**
+   * The kernel name of the disk holding the leaf, such as `sdb`, or the file's path for a file-backed leaf; `null`
+   * when the leaf is missing.
+   */
+  readonly device: string | null;
+  readonly state: PoolHealthState;
+  readonly readErrors: number;
+  readonly writeErrors: number;
+  readonly checksumErrors: number;
+}
+
+export type PoolScanKind = "scrub" | "resilver";
+
+export type PoolScanState = "running" | "finished" | "canceled";
+
+/** The last or running scrub or resilver of a pool. */
+export interface PoolScan {
+  readonly kind: PoolScanKind;
+  readonly state: PoolScanState;
+  /** From 0 to 1; 1 once finished. */
+  readonly progress: number;
+  /** ISO 8601. */
+  readonly startedAt: string;
+  /** ISO 8601; `null` while running. */
+  readonly finishedAt: string | null;
+  readonly bytesRepaired: number;
+  readonly errors: number;
+}
+
+/** An imported pool's status (platform 0015). */
+export interface PoolStatus {
+  readonly state: PoolHealthState;
+  readonly members: readonly PoolStatusMember[];
+  /** `null` when the pool was never scrubbed or resilvered. */
+  readonly scan: PoolScan | null;
+  /** The count of damaged files. */
+  readonly dataErrors: number;
+  /** The host's own explanation (`status:` and `action:`), or `null` when it gives none. */
+  readonly message: string | null;
+}
+
 export type CanMount = "on" | "off" | "noauto";
 
 export type DatasetType = "filesystem" | "zvol";
@@ -100,6 +148,12 @@ export interface FileSystemPort {
   /** Never forced unless asked. Throws `PoolInUseElsewhere` when another system holds the pool. */
   importPool(guid: string, options?: { readonly force?: boolean }): Promise<void>;
   exportPool(pool: string): Promise<void>;
+  /** An imported pool's status, its members with their vdev GUIDs. Throws when the pool isn't imported. */
+  poolStatus(pool: string): Promise<PoolStatus>;
+  /** Starts a scrub; one already running counts as started. Throws while the pool is resilvering. */
+  startScrub(pool: string): Promise<void>;
+  /** Stops the running scrub; none running counts as stopped. Throws while the pool is resilvering. */
+  stopScrub(pool: string): Promise<void>;
   listDatasets(pool: string): Promise<Dataset[]>;
   mountDataset(name: string): Promise<void>;
   unmountDataset(name: string): Promise<void>;

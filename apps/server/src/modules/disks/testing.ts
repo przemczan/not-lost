@@ -1,3 +1,4 @@
+import type { HostPoolScan, HostPoolStatus } from "@notlost/contracts";
 import { PoolInUseElsewhere, UsbDeviceAbsent, ZfsOperationFailed, type SmartPort } from "@notlost/host";
 import type { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
@@ -22,6 +23,21 @@ export interface FakeHelperClient extends HelperClient {
   /** Every call fails as `HelperUnavailable` while true. */
   setUnavailable(unavailable: boolean): void;
   callsTo(operation: string): string[];
+  /**
+   * The scrub or resilver `pool.status` shows for the pool, by name; null for none. `pool.scrub` start sets a running
+   * scrub, and stop cancels it.
+   */
+  setScan(pool: string, scan: HostPoolScan | null): void;
+}
+
+/** A scan of the kind that started now and is running, for `setScan`. */
+export function runningScan(kind: HostPoolScan["kind"], progress = 0.25): HostPoolScan {
+  return { kind, state: "running", progress, startedAt: new Date().toISOString(), finishedAt: null, bytesRepaired: 0, errors: 0 };
+}
+
+/** The scan ended as `state` says, for `setScan`. */
+export function endedScan(scan: HostPoolScan, state: "finished" | "canceled" = "finished"): HostPoolScan {
+  return { ...scan, state, progress: state === "finished" ? 1 : scan.progress, finishedAt: new Date().toISOString() };
 }
 
 /**
@@ -38,6 +54,35 @@ export interface FakeHelperPorts {
 export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient {
   const { usb, zfsHost, smart } = ports;
   const { fileSystem, zfs } = zfsHost;
+  const scans = new Map<string, HostPoolScan | null>();
+  const importedNamed = async (name: string) => {
+    const pool = (await fileSystem.listImportedPools()).find((candidate) => candidate.name === name);
+    if (pool === undefined) throw new HelperError("NotFound", `Pool ${name} is not imported.`);
+    return pool;
+  };
+  const poolStatus = async (args: object): Promise<{ status: HostPoolStatus }> => {
+    const pool = await importedNamed(text(args, "pool"));
+    const scan = scans.get(pool.name) ?? null;
+    const members = pool.members.map((member) => ({
+      vdevGuid: member.vdevGuid,
+      device: member.disk,
+      state: "online" as const,
+      readErrors: 0,
+      writeErrors: 0,
+      checksumErrors: 0,
+    }));
+    return { status: { state: "online", members, scan, dataErrors: 0, message: null } };
+  };
+  const poolScrub = async (args: object): Promise<object> => {
+    const pool = await importedNamed(text(args, "pool"));
+    const scan = scans.get(pool.name) ?? null;
+    const running = scan?.state === "running";
+    if (scan?.kind === "resilver" && running) throw new HelperError("CommandFailed", "The pool is resilvering.");
+    if (Reflect.get(args, "action") === "start") {
+      if (!running) scans.set(pool.name, runningScan("scrub", 0));
+    } else if (scan !== null && running) scans.set(pool.name, endedScan(scan, "canceled"));
+    return {};
+  };
   const handlers: Record<string, Handler> = {
     "usb.list": async () => ({ devices: await usb.listDisks() }),
     "usb.status": async (args) => ({ status: await usb.status(text(args, "busId")) }),
@@ -64,6 +109,8 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
     "pool.import": async (args) => fileSystem.importPool(text(args, "guid")).then(() => ({})),
     "pool.importForce": async (args) => fileSystem.importPool(text(args, "guid"), { force: true }).then(() => ({})),
     "pool.export": async (args) => fileSystem.exportPool(text(args, "pool")).then(() => ({})),
+    "pool.status": poolStatus,
+    "pool.scrub": poolScrub,
     "dataset.list": async (args) => ({ datasets: await fileSystem.listDatasets(text(args, "pool")) }),
     "dataset.mount": async (args) => fileSystem.mountDataset(text(args, "dataset")).then(() => ({})),
     "dataset.unmount": async (args) => fileSystem.unmountDataset(text(args, "dataset")).then(() => ({})),
@@ -113,6 +160,9 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
     },
     setUnavailable(value) {
       unavailable = value;
+    },
+    setScan(pool, scan) {
+      scans.set(pool, scan);
     },
     async call(operation, args) {
       calls.push(`${operation} ${JSON.stringify(args)}`);

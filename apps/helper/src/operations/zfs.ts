@@ -12,6 +12,8 @@ type ZfsOperationName =
   | "pool.import"
   | "pool.importForce"
   | "pool.export"
+  | "pool.status"
+  | "pool.scrub"
   | "dataset.list"
   | "zfs.listSnapshots"
   | "zfs.listHolds"
@@ -87,6 +89,19 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
         if (poolUse.isUsed(pool)) throw busy(`Pool ${pool} is in use.`);
         await fileSystem.exportPool(pool);
       });
+      return {};
+    },
+
+    // Read-only: only an imported pool's status is read, so it never wakes a disk.
+    "pool.status": async ({ pool }) => {
+      await guard.knownImportedPool(pool);
+      return { status: await fileSystem.poolStatus(pool) };
+    },
+
+    // A system pool is refused by the guard. Starting a running scrub and stopping none both succeed.
+    "pool.scrub": async ({ pool, action }) => {
+      const found = await guard.knownImportedPool(pool);
+      await locks.run(poolLockKey(found.guid), () => (action === "start" ? fileSystem.startScrub(pool) : fileSystem.stopScrub(pool)));
       return {};
     },
 

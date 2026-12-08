@@ -95,6 +95,8 @@ describe("classifyZfsFailure", () => {
   it.each([
     ["zfs/stderr-busy.txt", "busy"],
     ["zfs/stderr-destroy-busy.txt", "busy"],
+    ["zfs/stderr-scrub-resilvering.txt", "busy"],
+    ["zfs/stderr-scrub-stop-resilvering.txt", "busy"],
     ["zfs/stderr-dependent-clones.txt", "dependent-clones"],
     ["zfs/stderr-exists.txt", "exists"],
     ["zfs/stderr-hold-exists.txt", "held"],

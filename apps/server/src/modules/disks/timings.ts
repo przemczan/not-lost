@@ -17,6 +17,12 @@ export interface DiskTimings {
   readonly spaceRefreshMs: number;
   /** While a disk stays awake, its health is read again once the last read is this old (devices 0005). */
   readonly healthRefreshMs: number;
+  /** An imported Pool's status is read again once the last read is this old while a scrub or resilver runs. */
+  readonly poolStatusScanMs: number;
+  /** And this old while none runs. */
+  readonly poolStatusIdleMs: number;
+  /** A request for the status reads it again once the last read is this old. */
+  readonly poolStatusFreshMs: number;
 }
 
 export const defaultDiskTimings: DiskTimings = {
@@ -29,6 +35,9 @@ export const defaultDiskTimings: DiskTimings = {
   busyBackoffMaxMs: 2000,
   spaceRefreshMs: 60_000,
   healthRefreshMs: 60 * 60_000,
+  poolStatusScanMs: 10_000,
+  poolStatusIdleMs: 60_000,
+  poolStatusFreshMs: 5000,
 };
 
 /** A timer that a test with fake timers moves. */

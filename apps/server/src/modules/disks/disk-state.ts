@@ -10,6 +10,7 @@ import {
   type PoolMember,
   type PoolSummary,
   type PowerState,
+  type RunningPoolScan,
 } from "@notlost/contracts";
 import type { DiskRow, PoolMemberRow, PoolRow, StoredHealth } from "@notlost/core";
 import { deriveHealth } from "./health.ts";
@@ -34,6 +35,8 @@ export interface PoolInputs {
   readonly members: readonly (PoolMemberRow & { readonly diskLabel: string | null })[];
   readonly snapshot: PresenceSnapshot | null;
   readonly leases: LeaseBook;
+  /** The scan its last status read showed running. */
+  readonly scan: RunningPoolScan | null;
 }
 
 export function findInSnapshot(disk: DiskRow, snapshot: PresenceSnapshot | null): FindResult {
@@ -60,7 +63,8 @@ function spaceOf(pool: PoolRow): PoolSummary["space"] {
 }
 
 /** A Pool as the API shows it (devices 0006): the live import state is never stored, only read from the snapshot. */
-export function derivePool({ pool, members, snapshot, leases }: PoolInputs): PoolSummary {
+export function derivePool({ pool, members, snapshot, leases, scan }: PoolInputs): PoolSummary {
+  const imported = isPoolImported(pool, snapshot);
   return {
     id: pool.id,
     name: pool.name,
@@ -72,10 +76,12 @@ export function derivePool({ pool, members, snapshot, leases }: PoolInputs): Poo
       partitionUuid: member.partitionUuid,
       wholeDisk: member.wholeDisk,
     })),
-    state: isPoolImported(pool, snapshot) ? "imported" : "not-imported",
+    state: imported ? "imported" : "not-imported",
     problem: storedProblem(pool),
     space: spaceOf(pool),
     leases: leases.list(pool.id),
+    // A status read about a Pool exported since is out of date.
+    scan: imported ? scan : null,
   };
 }
 

@@ -9,6 +9,8 @@ import { DisksPage } from "./disks/disks-page.tsx";
 import { AppFrame } from "./frame/app-frame.tsx";
 import { OverviewPage } from "./overview/overview-page.tsx";
 import { NotFoundPage } from "./pages/not-found-page.tsx";
+import { PoolLayout } from "./pools/pool-layout.tsx";
+import { PoolOverviewPage } from "./pools/pool-overview-page.tsx";
 import { RequireSession } from "./session/require-session.tsx";
 import { SignInPage } from "./session/sign-in-page.tsx";
 import { CreateJobPage, EditJobPage } from "./sync/job-form-pages.tsx";
@@ -49,6 +51,12 @@ export const appRoutes: RouteObject[] = [
                     ],
                   },
                 ],
+              },
+              {
+                // The Pool reads the disk event stream too: each Disk's state carries its Pools.
+                path: "pools/:poolId",
+                element: <DisksLayout />,
+                children: [{ element: <PoolLayout />, children: [{ index: true, element: <PoolOverviewPage /> }] }],
               },
               {
                 path: "jobs",

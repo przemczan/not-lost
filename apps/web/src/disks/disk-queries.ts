@@ -7,6 +7,7 @@ import {
   type DiskDetail,
   type DiskList,
   type DiskSummary,
+  type PoolDetail,
 } from "@notlost/contracts";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createContext, use } from "react";
@@ -16,6 +17,9 @@ export const disksQueryKey = ["disks"] as const;
 export const diskQueryKey = (diskId: string) => ["disks", diskId] as const;
 export const additionQueryKey = (additionId: string) => ["disk-additions", additionId] as const;
 export const usbDisksQueryKey = ["usb-disks"] as const;
+export const poolsQueryKey = ["pools"] as const;
+export const poolQueryKey = (poolId: string) => ["pools", poolId] as const;
+export const poolStatusQueryKey = (poolId: string) => ["pools", poolId, "status"] as const;
 
 export const diskUrl = (diskId: string, action = "") => `/api/disks/${encodeURIComponent(diskId)}${action}`;
 
@@ -79,6 +83,10 @@ export function writeDisk(queryClient: QueryClient, disk: DiskDetail): void {
     const known = list.disks.some((item) => item.id === disk.id);
     return { disks: known ? list.disks.map((item) => (item.id === disk.id ? summary : item)) : [...list.disks, summary] };
   });
+  // Each Pool on the Disk comes with it, so a Pool page open now follows its state, leases and scan too.
+  for (const pool of disk.pools) {
+    queryClient.setQueryData<PoolDetail>(poolQueryKey(pool.id), (detail) => (detail === undefined ? detail : { ...detail, ...pool }));
+  }
 }
 
 export function writeAddition(queryClient: QueryClient, addition: DiskAddition): void {

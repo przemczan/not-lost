@@ -5,6 +5,7 @@ import {
   installEventSource,
   makeDisk,
   makeEndedRun,
+  makePool,
   makeRun,
   makeRunPage,
   makeScheduledRun,
@@ -338,6 +339,36 @@ describe("Overview", () => {
           .map((link) => link.textContent),
       ).toEqual(["Music", "Docs"]),
     );
+  });
+
+  it("shows a scrubbing or resilvering Pool's progress under Running now, once for a Mirror on two Disks", async () => {
+    const scrubbing = makePool({
+      id: "p1",
+      name: "tank",
+      state: "imported",
+      scan: { kind: "scrub", progress: 0.25, startedAt: "2026-12-07T09:00:00.000Z" },
+    });
+    const resilvering = makePool({
+      id: "p2",
+      name: "media",
+      layout: "mirror",
+      state: "imported",
+      scan: { kind: "resilver", progress: 0.6, startedAt: "2026-12-07T09:00:00.000Z" },
+    });
+    api({
+      disks: [
+        makeDisk({ state: { power: "awake", poolImported: true }, pools: [scrubbing, resilvering] }),
+        makeDisk({ id: "d2", label: "Backup B", state: { power: "awake", poolImported: true }, pools: [resilvering] }),
+      ],
+    });
+    renderApp("/");
+
+    const card = within(await screen.findByRole("region", { name: "Running now" }));
+    const scrub = within(await card.findByRole("region", { name: "Scrubbing tank" }));
+    expect(scrub.getByRole("progressbar", { name: "Scrubbing tank" }).getAttribute("aria-valuenow")).toBe("25");
+    expect(scrub.getByRole("link", { name: "tank" }).getAttribute("href")).toBe("/pools/p1");
+    expect(card.getAllByRole("region", { name: "Resilvering media" })).toHaveLength(1);
+    expect(card.queryByText("Nothing is running.")).toBeNull();
   });
 
   it("asks for the notices again when a run ends", async () => {

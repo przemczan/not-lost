@@ -1,4 +1,15 @@
-import type { DiskAddition, DiskDetail, DiskState, DiskSummary, PoolSummary, UpdateDiskBody, UsbDiskListing } from "@notlost/contracts";
+import type {
+  DiskAddition,
+  DiskDetail,
+  DiskState,
+  DiskSummary,
+  PoolDetail,
+  PoolScan,
+  PoolStatusView,
+  PoolSummary,
+  UpdateDiskBody,
+  UsbDiskListing,
+} from "@notlost/contracts";
 import { getDisk, getPool, listDisks, listPools } from "@notlost/core";
 import { Additions } from "./addition.ts";
 import { DevicesCore, type DiskDevicesOptions } from "./devices-core.ts";
@@ -7,8 +18,9 @@ import { toSummary } from "./disk-state.ts";
 import { HealthReads } from "./health-reads.ts";
 import { requireDisk, requirePool } from "./links.ts";
 import { PoolSide } from "./pool-side.ts";
+import { PoolStatusReads } from "./pool-status.ts";
 import { importedPool } from "./presence.ts";
-import type { AdditionRequest, AwakePool, BrowseEndReason, DiskDevices, LeaseId, PoolLeases } from "./types.ts";
+import type { AdditionRequest, AwakePool, BrowseEndReason, DiskDevices, LeaseId, ManualSleepOptions, PoolLeases } from "./types.ts";
 
 export type { DiskDevicesOptions } from "./devices-core.ts";
 
@@ -22,6 +34,7 @@ class DevicesService implements DiskDevices {
   readonly leases: PoolLeases;
   readonly #core: DevicesCore;
   readonly #pools: PoolSide;
+  readonly #status: PoolStatusReads;
   readonly #disks: DiskSide;
   readonly #additions: Additions;
   #rebuilt = false;
@@ -37,7 +50,17 @@ class DevicesService implements DiskDevices {
     });
     const core = this.#core;
     const health = new HealthReads(core);
-    this.#pools = new PoolSide(core, health, { sleepDiskNow: (diskId) => this.#disks.sleepNow(diskId) });
+    this.#status = new PoolStatusReads(core);
+    this.#pools = new PoolSide(
+      core,
+      { health, status: this.#status },
+      {
+        sleepDiskNow: (diskId) => this.#disks.sleepNow(diskId),
+        sleepIdleDisksAfterExport: (poolId) => {
+          this.#disks.sleepIdleDisksOf(poolId, { exported: true });
+        },
+      },
+    );
     this.#disks = new DiskSide(core, this.#pools);
     this.leases = this.#leaseApi();
     this.#additions = new Additions({
@@ -73,9 +96,9 @@ class DevicesService implements DiskDevices {
     return listPools(this.#core.db).map((pool) => this.#core.pool(pool));
   }
 
-  getPool(poolId: string): PoolSummary | null {
+  getPool(poolId: string): PoolDetail | null {
     const pool = getPool(this.#core.db, poolId);
-    return pool === undefined ? null : this.#core.pool(pool);
+    return pool === undefined ? null : { ...this.#core.pool(pool), createdAt: pool.createdAt };
   }
 
   poolDiskIds(poolId: string): string[] {
@@ -103,8 +126,25 @@ class DevicesService implements DiskDevices {
     return this.#pools.wakeByHand(poolId);
   }
 
-  async sleepPool(poolId: string, options: { readonly endBrowsing?: boolean } = {}): Promise<void> {
-    await this.#pools.sleepByHand(poolId, options.endBrowsing === true);
+  async sleepPool(poolId: string, options: ManualSleepOptions = {}): Promise<void> {
+    await this.#pools.sleepByHand(poolId, options);
+  }
+
+  async exportPool(poolId: string, options: ManualSleepOptions = {}): Promise<void> {
+    await this.#pools.exportByHand(poolId, options);
+  }
+
+  async poolStatus(poolId: string): Promise<PoolStatusView | null> {
+    requirePool(this.#core.db, poolId);
+    return this.#status.fresh(poolId);
+  }
+
+  async scrubPool(poolId: string, action: "start" | "stop"): Promise<void> {
+    await this.#pools.scrub(poolId, action);
+  }
+
+  onScanEnded(listener: (poolId: string, scan: PoolScan) => void): () => void {
+    return this.#status.onScanEnded(listener);
   }
 
   async importAnyway(poolId: string, options: { readonly confirmed: boolean }): Promise<void> {
@@ -115,8 +155,8 @@ class DevicesService implements DiskDevices {
     return this.#disks.wakeByHand(diskId);
   }
 
-  async sleep(diskId: string, options: { readonly endBrowsing?: boolean } = {}): Promise<void> {
-    await this.#disks.sleepByHand(diskId, options.endBrowsing === true);
+  async sleep(diskId: string, options: ManualSleepOptions = {}): Promise<void> {
+    await this.#disks.sleepByHand(diskId, options);
   }
 
   confirmPort(diskId: string, busId: string): Promise<void> {
@@ -183,11 +223,15 @@ class DevicesService implements DiskDevices {
       for (const pool of pools) {
         const listing = importedPool(snapshot, pool.guid);
         if (listing !== undefined) this.#pools.learnFrom(pool, listing);
+        // Exported, slept or unplugged: its scan and its upkeep lease are over.
+        else this.#status.forget(pool.id);
       }
       if (!this.#rebuilt) {
         this.#rebuilt = true;
         this.#pools.holdAfterRestart(pools);
       }
+      // After the restart leases, so a scan already running then takes its upkeep lease beside them.
+      for (const pool of pools) if (importedPool(snapshot, pool.guid) !== undefined) this.#status.refresh(pool.id);
     }
     for (const disk of disks) core.emitDisk(disk.id);
   }
