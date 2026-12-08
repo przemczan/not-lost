@@ -15,6 +15,7 @@ describe("parseZdbLabel", () => {
     expect(label("label-single-whole-disk.txt")).toEqual({
       poolName: "backup",
       poolGuid: "12345678901234567890",
+      state: "exported",
       vdevGuid: "3456789012345678901",
       vdevChildren: 1,
       wholeDisk: true,
@@ -53,6 +54,14 @@ describe("parseZdbLabel", () => {
     ]);
   });
 
+  it("reads the label's pool state, any state but active, exported and destroyed, or none, as other", () => {
+    const text = readFixture("zdb/nas-partition-single.txt");
+    expect(parseZdbLabel(text.replace("state: 0", "state: 1"))?.state).toBe("exported");
+    expect(parseZdbLabel(text.replace("state: 0", "state: 3"))?.state).toBe("other");
+    expect(parseZdbLabel(text.replace("    state: 0\n", ""))?.state).toBe("other");
+    expect(label("label-log.txt").state).toBe("active");
+  });
+
   it("reads only the first label when each of the four is printed", () => {
     expect(label("label-four-labels.txt")).toMatchObject({
       poolName: "old",
@@ -85,6 +94,7 @@ describe("parseZdbLabel", () => {
       expect(label("nas-whole-disk-pool-partition.txt")).toEqual({
         poolName: "external-backup",
         poolGuid: "3032090019527456019",
+        state: "active",
         vdevGuid: "14683171593281509298",
         vdevChildren: 1,
         wholeDisk: true,
@@ -103,9 +113,19 @@ describe("parseZdbLabel", () => {
       expect(label("nas-partition-single.txt")).toMatchObject({
         poolName: "accept-b",
         poolGuid: "8695454736328299250",
+        state: "active",
         vdevGuid: "8181961632506193830",
         wholeDisk: false,
         topLevel: { type: "disk", path: "/dev/disk/by-partuuid/fea75610-cfdf-41d5-a3ed-1dc4df0226bd", wholeDisk: false },
+      });
+    });
+
+    it("reads a destroyed pool's label, which keeps its name and GUID", () => {
+      expect(label("nas-partition-destroyed.txt")).toMatchObject({
+        poolName: "accept-b",
+        poolGuid: "8695454736328299250",
+        state: "destroyed",
+        wholeDisk: false,
       });
     });
 

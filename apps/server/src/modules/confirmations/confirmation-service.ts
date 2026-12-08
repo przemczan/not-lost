@@ -2,7 +2,7 @@ import type { ConfirmationOperation, IssueConfirmationBody, IssuedConfirmation }
 import { listDisks, listPoolMembers, listPools, type Database, type Db } from "@notlost/core";
 import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
 import { DiskError, type DiskDevices } from "../disks/index.ts";
-import { isAddedDisk } from "../disks/recognition.ts";
+import { isAddedDisk, type UsbDevice } from "../disks/recognition.ts";
 import { isPoolGone } from "../snapshots/errors.ts";
 
 /** Why a confirmation wasn't issued (platform 0016): the target's refusals, its Pool out of reach, or the host's. */
@@ -14,6 +14,8 @@ export type ConfirmationErrorCode =
   | "invalid-size"
   | "same-size"
   | "not-a-shrink"
+  | "not-stored"
+  | "partition-not-free"
   | "busy"
   | "not-found"
   | "asleep"
@@ -59,6 +61,8 @@ const poolOfTarget: { readonly [Operation in ConfirmationOperation]: (target: st
   "pool.destroy": (target, db) => (listPools(db).some((pool) => pool.name === target) ? target : null),
   // Replace takes one of NotLost's Pools, imported (devices spec).
   "pool.replaceMirrorDisk": (target) => target,
+  // A stored Disk's Partition: its Pools may be asleep, and are exported once Add a pool starts (platform 0017).
+  "partition.clearDestroyedPool": () => null,
 };
 
 function poolOfDataset(target: string): string {
@@ -72,6 +76,7 @@ export function createConfirmationService(options: ConfirmationServiceOptions): 
       const pool = poolOfTarget[body.operation](body.target, db);
       if (pool !== null) requireImported(db, options.disks, pool);
       if (body.operation === "disk.wipe") await requireNotAdded(db, options.helper, body.target);
+      if (body.operation === "partition.clearDestroyedPool") await requireAdded(db, options.helper, body.target);
       if (body.operation === "pool.replaceMirrorDisk") await requireReplaceable(db, options.helper, body);
       try {
         return await options.helper.call("confirmation.issue", body);
@@ -99,6 +104,20 @@ function requireImported(db: Db, disks: ConfirmationServiceOptions["disks"], nam
 
 /** A wipe takes a USB disk that isn't added (platform 0016); the helper checks the rest of the target. */
 async function requireNotAdded(db: Db, helper: HelperClient, busId: string): Promise<void> {
+  const device = await listedDevice(helper, busId);
+  const added = listDisks(db).find((disk) => isAddedDisk(disk, device));
+  if (added !== undefined) throw new ConfirmationError("already-added", `This disk is added already, as ${added.label}.`);
+}
+
+/** Clearing a destroyed pool's label takes an added Disk's USB disk only (platform 0017); the helper checks the rest. */
+async function requireAdded(db: Db, helper: HelperClient, busId: string): Promise<void> {
+  const device = await listedDevice(helper, busId);
+  if (!listDisks(db).some((disk) => isAddedDisk(disk, device))) {
+    throw new ConfirmationError("not-stored", "This USB disk isn't one of NotLost's disks.");
+  }
+}
+
+async function listedDevice(helper: HelperClient, busId: string): Promise<UsbDevice> {
   let devices;
   try {
     ({ devices } = await helper.call("usb.list", {}));
@@ -107,8 +126,7 @@ async function requireNotAdded(db: Db, helper: HelperClient, busId: string): Pro
   }
   const device = devices.find((candidate) => candidate.busId === busId);
   if (device === undefined) throw new ConfirmationError("not-found", "The host does not list this USB disk.");
-  const added = listDisks(db).find((disk) => isAddedDisk(disk, device));
-  if (added !== undefined) throw new ConfirmationError("already-added", `This disk is added already, as ${added.label}.`);
+  return device;
 }
 
 /** Replace names a stored member of the Pool and a USB disk being prepared (devices spec); the helper checks the rest. */
@@ -141,6 +159,8 @@ const targetReasons = [
   "invalid-size",
   "same-size",
   "not-a-shrink",
+  "not-stored",
+  "partition-not-free",
 ] as const;
 
 const isTargetReason = (reason: string | undefined): reason is (typeof targetReasons)[number] =>

@@ -52,20 +52,21 @@ The host commands keep their own safety nets: `wipefs` and `sgdisk` never get `-
 - A disk being prepared may then get a partition table, a new pool, or be the new device of a mirror, with no further typed confirmation. Its signatures are gone, so writing to it destroys nothing. The helper checks that before each step: `wipefs --no-act` must find no signature on the device it writes.
 - It stops being prepared when it is added as a Disk (it is then known by its `disks` row), when it is no longer listed by `usb.list`, or when the helper restarts. After a restart the user starts Prepare again, which wipes an empty disk in a moment.
 - A pool the helper creates is noted as imported by the helper (`noteImported`), so the server can add its Disk.
-- Writing a partition table on a managed Disk, to use free space beside its pools, isn't in v1.
+- Writing a partition table on a managed Disk, to use free space beside its pools, isn't in v1. _Superseded in part by [platform 0017](0017-adding-a-pool-to-an-added-disk.md): Add a pool writes one new Partition into free space of an added GPT Disk, under its own guard, and never a new table._
 
 ### Typed confirmations
 
 These operations need one, because they can't be undone and destroy a whole disk, pool, dataset or zvol, or take a disk out of a pool:
 
-| Operation                       | The user types                                                            | Preview the helper answers                                                                                |
-| ------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `disk.wipe`                     | the disk's name as Prepare shows it: its model, else its USB product name | bus id, fingerprint, model, size; each partition with its size and file system; pools found on it by name |
-| `pool.destroy`                  | the pool's name                                                           | name, GUID, size and allocated; its Disks; the count of datasets, zvols and snapshots                     |
-| `dataset.destroy`               | the dataset's full name                                                   | every dataset, zvol and snapshot that goes (`zfs destroy -nvp -r`), and the bytes freed                   |
-| `zvol.destroy`                  | the zvol's full name                                                      | the same                                                                                                  |
-| `zvol.resize` to a smaller size | the zvol's full name                                                      | its size now and after                                                                                    |
-| `pool.replaceMirrorDisk`        | the pool's name                                                           | the pool; the member that leaves, by its Disk and vdev GUID; the new device                               |
+| Operation                       | The user types                                                            | Preview the helper answers                                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `disk.wipe`                     | the disk's name as Prepare shows it: its model, else its USB product name | bus id, fingerprint, model, size; each partition with its size and file system; pools found on it by name                            |
+| `pool.destroy`                  | the pool's name                                                           | name, GUID, size and allocated; its Disks; the count of datasets, zvols and snapshots                                                |
+| `dataset.destroy`               | the dataset's full name                                                   | every dataset, zvol and snapshot that goes (`zfs destroy -nvp -r`), and the bytes freed                                              |
+| `zvol.destroy`                  | the zvol's full name                                                      | the same                                                                                                                             |
+| `zvol.resize` to a smaller size | the zvol's full name                                                      | its size now and after                                                                                                               |
+| `pool.replaceMirrorDisk`        | the pool's name                                                           | the pool; the member that leaves, by its Disk and vdev GUID; the new device                                                          |
+| `partition.clearDestroyedPool`  | the old pool's name, as the helper read it from the label                 | the disk; the Partition by number, unique id and size; the old pool's name and GUID ([0017](0017-adding-a-pool-to-an-added-disk.md)) |
 
 No typed confirmation for the rest, each for a reason: a partition table, a new pool or a new mirror device goes only on a disk being prepared, which was wiped with one. A rename, a property change, a scrub, an export or a grown zvol destroys nothing. Snapshot removal keeps its own confirmations ([snapshots 0003](../../snapshots/decisions/0003-protection-and-removal.md), [0005](../../snapshots/decisions/0005-snapshots-per-dataset.md)), and "Import anyway" keeps `confirmed: true` ([devices 0003](../../devices/decisions/0003-pool-import.md)).
 
@@ -84,14 +85,16 @@ Issued by the helper rather than checked from the request alone, because the con
 
 Every operation in the confirmation table writes an audit entry ([0002](0002-secrets-and-audit-log.md)) through the server's `audit.record(...)`, in the same flow, when the helper ran the host command, on success and on failure.
 
-| Action                | Written for                     |
-| --------------------- | ------------------------------- |
-| `disk-wipe`           | `disk.wipe`                     |
-| `pool-destroy`        | `pool.destroy`                  |
-| `dataset-destroy`     | `dataset.destroy`               |
-| `zvol-destroy`        | `zvol.destroy`                  |
-| `zvol-shrink`         | `zvol.resize` to a smaller size |
-| `mirror-disk-replace` | `pool.replaceMirrorDisk`        |
+| Action                | Written for                                                                                           |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `disk-wipe`           | `disk.wipe`                                                                                           |
+| `pool-destroy`        | `pool.destroy`                                                                                        |
+| `dataset-destroy`     | `dataset.destroy`                                                                                     |
+| `zvol-destroy`        | `zvol.destroy`                                                                                        |
+| `zvol-shrink`         | `zvol.resize` to a smaller size                                                                       |
+| `mirror-disk-replace` | `pool.replaceMirrorDisk`                                                                              |
+| `partition-clear`     | `partition.clearDestroyedPool` ([0017](0017-adding-a-pool-to-an-added-disk.md))                       |
+| `pool-add`            | `pool.create` on a stored Disk ([0017](0017-adding-a-pool-to-an-added-disk.md)), with no confirmation |
 
 Each entry holds:
 

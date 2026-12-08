@@ -33,6 +33,7 @@ const partition = (number: number, uuid: string, sizeBytes: number): HostPartiti
   number,
   uuid,
   typeGuid: "6A898CC3-1DD2-11B2-99A6-080020C9DE00",
+  startBytes: number * 1e9,
   sizeBytes,
   fileSystem: "zfs_member",
   label: null,
@@ -51,6 +52,15 @@ async function wholeDiskPool({ imported = true } = {}): Promise<void> {
   const guid = zfsHost.addPool({ name: "tank", imported, devices: ["sda"], members: [member] });
   seedDisk(db(), { id: "d1", serial: "S1", busId: "2-1", poolName: "tank", guid, poolId: "p1", vdevGuid: "7001" });
   await powerOf("d1", imported ? "awake" : "asleep");
+}
+
+/** Disk d1 at 2-1 with a Single Pool p1 `tank` on Partition 1, imported. */
+async function partitionPool(): Promise<void> {
+  usb.addDevice({ busId: "2-1", vendor: "0781", product: "5583", serial: "S1", bound: true, blockDevices: ["sda"] });
+  const member = { vdevGuid: "7001", disk: "sda", partitionUuid: "dddd-0001", partitionNumber: 1, wholeDisk: false };
+  const guid = zfsHost.addPool({ name: "tank", imported: true, devices: ["sda"], members: [member] });
+  seedDisk(db(), { id: "d1", serial: "S1", busId: "2-1", poolName: "tank", guid, poolId: "p1" });
+  await powerOf("d1", "awake");
 }
 
 describe("GET /api/disks/:diskId/layout", () => {
@@ -98,7 +108,9 @@ describe("GET /api/disks/:diskId/layout", () => {
         { number: 2, sizeBytes: 7e11, poolId: null },
       ],
       wholeDiskPoolId: null,
+      addPool: "no-space",
     });
+    expect(helper.callsTo("disk.readPoolSpaces")).toEqual([`disk.readPoolSpaces {"busId":"2-1"}`]);
   });
 
   it("names the Pool on the Whole disk", async () => {
@@ -113,7 +125,31 @@ describe("GET /api/disks/:diskId/layout", () => {
       sizeBytes: 1e12,
       partitions: [{ number: 1, sizeBytes: 99e10, poolId: null }],
       wholeDiskPoolId: "p1",
+      addPool: "whole-disk-pool",
     });
+  });
+
+  it("offers Add a pool on a GPT Disk with free space beside its imported Pool", async () => {
+    await partitionPool();
+    helper.setLayout("2-1", {
+      sizeBytes: 2e12,
+      tableType: "gpt",
+      partitions: [partition(1, "dddd-0001", 1e12)],
+      freeSpaces: [{ startBytes: 1e12 + 1048576, sizeBytes: 5e11 }],
+    });
+
+    const layout = (await getLayout("d1")).json<DiskLayout>();
+
+    expect(layout).toMatchObject({ read: true, addPool: null });
+  });
+
+  it("says why a Disk with an MBR table offers no space", async () => {
+    await partitionPool();
+    helper.setLayout("2-1", { sizeBytes: 2e12, tableType: "dos", partitions: [partition(1, "dddd-0001", 1e12)] });
+
+    const layout = (await getLayout("d1")).json<DiskLayout>();
+
+    expect(layout).toMatchObject({ read: true, addPool: "wrong-table" });
   });
 
   it("never reads a sleeping Disk, which the read would wake", async () => {
@@ -123,7 +159,7 @@ describe("GET /api/disks/:diskId/layout", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json<DiskLayout>()).toEqual({ read: false, reason: "asleep" });
-    expect(helper.callsTo("disk.readLayout")).toEqual([]);
+    expect(helper.callsTo("disk.readPoolSpaces")).toEqual([]);
   });
 
   it("answers not-found for a Disk that isn't plugged in", async () => {
@@ -134,12 +170,12 @@ describe("GET /api/disks/:diskId/layout", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json<DiskLayout>()).toEqual({ read: false, reason: "not-found" });
-    expect(helper.callsTo("disk.readLayout")).toEqual([]);
+    expect(helper.callsTo("disk.readPoolSpaces")).toEqual([]);
   });
 
   it("answers unreadable when the helper fails to read the layout", async () => {
     await wholeDiskPool();
-    helper.failNext("disk.readLayout", new HelperError("CommandFailed", "wipefs: I/O error"));
+    helper.failNext("disk.readPoolSpaces", new HelperError("CommandFailed", "wipefs: I/O error"));
 
     const response = await getLayout("d1");
 

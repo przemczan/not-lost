@@ -181,6 +181,8 @@ export type DiskPreparationFailureReason =
   | "invalid-partitions"
   /** A wipe ran, but the disk still shows a partition or a signature. */
   | "wipe-incomplete"
+  /** A Partition was added, but a Partition that was there changed, or the new one isn't there as asked (platform 0017). */
+  | "layout-changed"
   /** No such block device. */
   | "not-found"
   /** A command failed, or answered something the adapter cannot read. */

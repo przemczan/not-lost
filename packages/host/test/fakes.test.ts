@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CommandFailed, DiskPreparationFailed, InvalidBlockDevice, UsbDeviceAbsent } from "../src/errors.ts";
+import { CommandFailed, DiskPreparationFailed, InvalidBlockDevice, UsbDeviceAbsent, ZfsOperationFailed } from "../src/errors.ts";
 import { FakeRsyncPort } from "../src/fakes/rsync.ts";
 import { FakeSmartPort, healthySmartReport } from "../src/fakes/smart.ts";
 import { FakeSmbPort } from "../src/fakes/smb.ts";
@@ -8,6 +8,8 @@ import { FakeDiskPreparation, fakeWholeDiskRef } from "../src/fakes/diskPreparat
 import { FakeZfsHost } from "../src/fakes/zfsHost.ts";
 import { FAKE_POOL_FREE_BYTES } from "../src/fakes/zfsState.ts";
 import type { RsyncEvent } from "../src/ports/rsync.ts";
+
+const ZFS_TYPE = "6A898CC3-1DD2-11B2-99A6-080020736631";
 
 describe("FakeRsyncPort", () => {
   const request = { source: "/src", destination: "/dst", mirror: false, excludes: [], dryRun: false };
@@ -535,6 +537,102 @@ describe("FakeFileSystem pools on FakeDiskPreparation disks", () => {
     await expect(new FakeZfsHost().fileSystem.createPool({ name: "vault", layout: "single", devices: [ref] })).rejects.toMatchObject({
       reason: "not-found",
     });
+  });
+
+  it("writes a pool's label active, exported on export, active on import and destroyed on destroy, until it is cleared", async () => {
+    const devices = new FakeDiskPreparation();
+    devices.addDisk({ name: "sdb", partitions: [{ sizeBytes: 1 << 30 }] });
+    const host = new FakeZfsHost({ devices });
+    const ref = `/dev/disk/by-partuuid/${(await devices.readLayout("sdb")).partitions[0]?.uuid}`;
+    await expect(host.fileSystem.readDeviceLabel(ref)).resolves.toBeNull();
+    const pool = await host.fileSystem.createPool({ name: "vault", layout: "single", devices: [ref] });
+    const labelled = { poolName: "vault", poolGuid: pool.guid, wholeDisk: false };
+    await expect(host.fileSystem.readDeviceLabel(ref)).resolves.toEqual({ ...labelled, state: "active" });
+    await host.fileSystem.exportPool("vault");
+    await expect(host.fileSystem.readDeviceLabel(ref)).resolves.toEqual({ ...labelled, state: "exported" });
+    await expect(host.fileSystem.clearDestroyedPoolLabels(ref)).rejects.toBeInstanceOf(ZfsOperationFailed);
+    await expect(host.fileSystem.readDeviceLabel(ref)).resolves.toEqual({ ...labelled, state: "exported" });
+    await host.fileSystem.importPool(pool.guid);
+    await host.fileSystem.destroyPool("vault");
+    await expect(host.fileSystem.readDeviceLabel(ref)).resolves.toEqual({ ...labelled, state: "destroyed" });
+    await host.fileSystem.clearDestroyedPoolLabels(ref);
+    await expect(host.fileSystem.readDeviceLabel(ref)).resolves.toBeNull();
+    expect((await devices.readLayout("sdb")).signatures).toEqual([
+      { device: "sdb", type: "gpt" },
+      { device: "sdb", type: "gpt" },
+      { device: "sdb", type: "PMBR" },
+    ]);
+    await expect(host.fileSystem.readDeviceLabel("/dev/sdb1")).rejects.toBeInstanceOf(InvalidBlockDevice);
+  });
+
+  it("reads a seeded label, and leaves another signature beside it when the label is cleared", async () => {
+    const devices = new FakeDiskPreparation();
+    const zfsLabel = { poolName: "old", poolGuid: "42", state: "destroyed" as const, wholeDisk: false };
+    devices.addDisk({
+      name: "sdb",
+      partitions: [{ sizeBytes: 1 << 30, fileSystem: "zfs_member", signatures: ["zfs_member", "ext4"], zfsLabel }],
+    });
+    const host = new FakeZfsHost({ devices });
+    const ref = `/dev/disk/by-partuuid/${(await devices.readLayout("sdb")).partitions[0]?.uuid}`;
+    await expect(host.fileSystem.readDeviceLabel(ref)).resolves.toEqual(zfsLabel);
+    await host.fileSystem.clearLabels(ref);
+    const layout = await devices.readLayout("sdb");
+    expect(layout.signatures.filter((signature) => signature.device === "sdb1")).toEqual([{ device: "sdb1", type: "ext4" }]);
+    expect(devices.resolveRef(ref)?.inUse).toBe(true);
+  });
+});
+
+describe("FakeDiskPreparation free space", () => {
+  const MIB = 1 << 20;
+
+  it("lays a written table out from 1 MiB, the rest up to the backup GPT, and seeds partitions at their starts", async () => {
+    const disks = new FakeDiskPreparation();
+    disks.addDisk({ name: "sdb", sizeBytes: 1024 * MIB });
+    await disks.writePartitionTable("sdb", [
+      { sizeBytes: 100 * MIB, typeGuid: ZFS_TYPE },
+      { sizeBytes: "rest", typeGuid: ZFS_TYPE },
+    ]);
+    const layout = await disks.readLayout("sdb");
+    expect(layout.partitions.map(({ startBytes, sizeBytes }) => ({ startBytes, sizeBytes }))).toEqual([
+      { startBytes: MIB, sizeBytes: 100 * MIB },
+      { startBytes: 101 * MIB, sizeBytes: 922 * MIB },
+    ]);
+    expect(layout).toMatchObject({ logicalSectorBytes: 512, freeSpaces: [] });
+
+    disks.addDisk({
+      name: "sdc",
+      sizeBytes: 1024 * MIB,
+      logicalSectorBytes: 4096,
+      partitions: [{ sizeBytes: 100 * MIB }, { startBytes: 500 * MIB, sizeBytes: 100 * MIB }],
+    });
+    expect(await disks.readLayout("sdc")).toMatchObject({
+      logicalSectorBytes: 4096,
+      freeSpaces: [
+        { startBytes: 101 * MIB, sizeBytes: 399 * MIB },
+        { startBytes: 600 * MIB, sizeBytes: 423 * MIB },
+      ],
+    });
+  });
+
+  it("shows an MBR's signature and no free space", async () => {
+    const disks = new FakeDiskPreparation();
+    disks.addDisk({ name: "sdb", tableType: "dos", partitions: [{ sizeBytes: 100 * MIB, fileSystem: "ntfs" }] });
+    const layout = await disks.readLayout("sdb");
+    expect(layout).toMatchObject({ tableType: "dos", freeSpaces: [] });
+    expect(layout.signatures).toEqual([
+      { device: "sdb", type: "dos" },
+      { device: "sdb1", type: "ntfs" },
+    ]);
+  });
+
+  it("fails one addPartition when told to, after its own checks", async () => {
+    const disks = new FakeDiskPreparation();
+    disks.addDisk({ name: "sdb", sizeBytes: 1024 * MIB, partitions: [{ sizeBytes: 100 * MIB }] });
+    disks.failures.failNext("addPartition", new DiskPreparationFailed("sdb", "layout-changed", "partition 1 changed"));
+    await expect(disks.addPartition("sdb", { startBytes: 101 * MIB, sizeBytes: "rest", typeGuid: ZFS_TYPE })).rejects.toMatchObject({
+      reason: "layout-changed",
+    });
+    expect((await disks.readLayout("sdb")).partitions).toHaveLength(1);
   });
 });
 

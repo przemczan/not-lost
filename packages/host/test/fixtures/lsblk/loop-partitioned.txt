@@ -1,4 +1,4 @@
-# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE /dev/loop0, a 64 MiB sparse file attached with losetup --partscan, a GPT with one partition from sgdisk --new=1:0:0
+# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE,START,LOG-SEC /dev/loop0, a 64 MiB sparse file attached with losetup --partscan, a GPT with one partition from sgdisk --new=1:0:0
 # Hand-written from util-linux's documented output format (lsblk(8)/wipefs(8) --json); the Acceptance Task re-records it on the NAS.
 {
    "blockdevices": [
@@ -10,6 +10,8 @@
          "fstype": null,
          "label": null,
          "pttype": "gpt",
+         "start": null,
+         "log-sec": 512,
          "children": [
             {
                "name": "loop0p1",
@@ -18,7 +20,9 @@
                "size": 65011712,
                "fstype": null,
                "label": null,
-               "pttype": "gpt"
+               "pttype": "gpt",
+               "start": 2048,
+               "log-sec": 512
             }
          ]
       }

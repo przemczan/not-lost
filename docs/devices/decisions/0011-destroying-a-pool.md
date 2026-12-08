@@ -52,7 +52,7 @@ A refused request writes no audit entry.
 
 - A Disk left with no Pool is **forgotten**: its `disks` and `disk_health` rows are deleted. It is a USB disk that isn't added again, so Prepare a disk can wipe and use it. It is left awake and bound. The server sends `disk.removed` with its id on the disk events stream (`GET /api/disks/events`).
 - The same rule holds for any later operation that leaves a Disk with no Pool.
-- A Disk that still holds other Pools stays as it is and sleeps as its setting says, as after an export. Its freed Partition isn't offered for a new Pool.
+- A Disk that still holds other Pools stays as it is and sleeps as its setting says, as after an export. Its freed Partition isn't offered for a new Pool. _Superseded in part by [platform 0017](../../platform/decisions/0017-adding-a-pool-to-an-added-disk.md): Add a pool offers the freed Partition, and clears the destroyed pool's label after a typed confirmation of its name._
 - **Mirror:** both Disks follow these rules. A degraded Mirror can be destroyed: the helper's pool-target rule allows a missing member whose vdev GUID is stored.
 
 ### Audit
@@ -81,6 +81,6 @@ The Pool's detail carries `destroy {blocked, jobCount, disksForgotten}`: the fir
 ## Out of scope
 
 - Remove disk, for a Disk that still holds Pools: see [0013](0013-removing-a-disk.md).
-- A new Pool on a freed Partition of an added Disk.
+- A new Pool on a freed Partition of an added Disk. _Superseded in part by [platform 0017](../../platform/decisions/0017-adding-a-pool-to-an-added-disk.md), which adds it as Add a pool._
 - Destroying a Pool that isn't imported, and `zpool destroy -f`.
 - Undo (`zpool import -D`).

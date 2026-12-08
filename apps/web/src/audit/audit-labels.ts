@@ -18,4 +18,6 @@ export const auditActionLabels: Record<AuditAction, string> = {
   "mirror-disk-replace": "Replace mirror disk",
   "mirror-disk-lost": "Mark mirror disk lost",
   "pool-open-read-only": "Open stale disk read-only",
+  "partition-clear": "Clear destroyed pool's label",
+  "pool-add": "Add a pool",
 };

@@ -464,6 +464,14 @@ describe("ZFS file system argv", () => {
     ]);
   });
 
+  it("clears a destroyed pool's labels with zpool labelclear and no -f", async () => {
+    const { runner, port } = fileSystemSetup();
+    await port.clearDestroyedPoolLabels("/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917");
+    expect(runner.argvs).toEqual([["zpool", "labelclear", "/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917"]]);
+    await expect(port.clearDestroyedPoolLabels("/dev/sdb1")).rejects.toBeInstanceOf(InvalidBlockDevice);
+    expect(runner.argvs).toHaveLength(1);
+  });
+
   describe("create and destroy a pool", () => {
     const device = "/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917";
 
@@ -713,6 +721,31 @@ describe("ZFS file system argv", () => {
     await expect(port.clearLabels(device)).rejects.toBeInstanceOf(InvalidBlockDevice);
     expect(runner.argvs).toEqual([]);
   });
+
+  it("reads a device's label with zdb -l on its stable path, read-only", async () => {
+    const device = "/dev/disk/by-partuuid/fea75610-cfdf-41d5-a3ed-1dc4df0226bd";
+    const { runner, port } = fileSystemSetup(readFixture("zdb/nas-partition-destroyed.txt"));
+    await expect(port.readDeviceLabel(device)).resolves.toEqual({
+      poolName: "accept-b",
+      poolGuid: "8695454736328299250",
+      state: "destroyed",
+      wholeDisk: false,
+    });
+    expect(runner.argvs).toEqual([["zdb", "-l", device]]);
+  });
+
+  it("reads no label where zdb fails or finds none that names a pool", async () => {
+    const failed = new RecordingRunner().reply({ exitCode: 2, stdout: readFixture("zdb/label-none.txt") });
+    await expect(new ZfsFileSystem({ runner: failed }).readDeviceLabel("/dev/disk/by-id/usb-WD_Elements_1234-0:0")).resolves.toBeNull();
+    const { port } = fileSystemSetup(readFixture("zdb/label-spare.txt"));
+    await expect(port.readDeviceLabel("/dev/disk/by-id/usb-WD_Elements_1234-0:0-part1")).resolves.toBeNull();
+  });
+
+  it.each(INVALID_DEVICE_REFS)("runs nothing to read the label of %j", async (device) => {
+    const { runner, port } = fileSystemSetup();
+    await expect(port.readDeviceLabel(device)).rejects.toBeInstanceOf(InvalidBlockDevice);
+    expect(runner.argvs).toEqual([]);
+  });
 });
 
 describe("ZFS argv", () => {
@@ -855,7 +888,7 @@ const lsblkArgv = (device: string) => [
   "--json",
   "--bytes",
   "-o",
-  "NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE",
+  "NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE,START,LOG-SEC",
   `/dev/${device}`,
 ];
 const readSignaturesArgv = (device: string) => ["wipefs", "--no-act", "--json", `/dev/${device}`];
@@ -947,6 +980,96 @@ describe("disk preparation argv", () => {
     ]);
   });
 
+  it("adds a partition into free space with one sgdisk run in logical sectors, never a new table, then reads it back", async () => {
+    const simulator = new DiskSimulator();
+    simulator.addDisk("sdb", 4 * GIB, [{ sizeBytes: GIB, typeGuid: ZFS_TYPE, fileSystem: "zfs_member", label: "vault" }]);
+    const port = new RealDiskPreparationPort({ runner: simulator.runner });
+    const before = await port.readLayout("sdb");
+    expect(before.freeSpaces).toEqual([{ startBytes: GIB + MIB, sizeBytes: 3 * GIB - 2 * MIB }]);
+    simulator.runner.calls.length = 0;
+    const added = await port.addPartition("sdb", { startBytes: GIB + MIB, sizeBytes: GIB, typeGuid: ZFS_TYPE.toLowerCase() });
+    expect(simulator.runner.argvs).toEqual([
+      lsblkArgv("sdb"),
+      readSignaturesArgv("sdb"),
+      readSignaturesArgv("sdb1"),
+      ["sgdisk", `--new=2:${(GIB + MIB) / 512}:${(2 * GIB + MIB) / 512 - 1}`, `--typecode=2:${ZFS_TYPE}`, "/dev/sdb"],
+      ["udevadm", "settle"],
+      lsblkArgv("sdb"),
+    ]);
+    expect(simulator.runner.calls.map((call) => call.options.timeoutMs).slice(3, 5)).toEqual([
+      DISK_WRITE_TIMEOUT_MS,
+      UDEV_SETTLE_TIMEOUT_MS,
+    ]);
+    expect(added).toMatchObject({ number: 2, typeGuid: ZFS_TYPE, startBytes: GIB + MIB, sizeBytes: GIB, fileSystem: null });
+    expect((await port.readLayout("sdb")).partitions[0]).toEqual(before.partitions[0]);
+  });
+
+  it("counts sgdisk's sectors in a 4096-byte sector disk's own size, and takes the rest of a gap", async () => {
+    const simulator = new DiskSimulator();
+    simulator.addDisk("sdc", 4 * GIB, [{ sizeBytes: GIB, typeGuid: ZFS_TYPE }], { logicalSectorBytes: 4096 });
+    const port = new RealDiskPreparationPort({ runner: simulator.runner });
+    const added = await port.addPartition("sdc", { startBytes: GIB + MIB, sizeBytes: "rest", typeGuid: ZFS_TYPE });
+    const sgdisk = simulator.runner.argvs.find((argv) => argv[0] === "sgdisk");
+    expect(sgdisk).toEqual([
+      "sgdisk",
+      `--new=2:${(GIB + MIB) / 4096}:${(4 * GIB - MIB) / 4096 - 1}`,
+      `--typecode=2:${ZFS_TYPE}`,
+      "/dev/sdc",
+    ]);
+    expect(added).toMatchObject({ number: 2, startBytes: GIB + MIB, sizeBytes: 3 * GIB - 2 * MIB });
+  });
+
+  it("takes the lowest partition number not used", async () => {
+    const simulator = new DiskSimulator();
+    simulator.addDisk("sdb", 4 * GIB, [
+      { sizeBytes: GIB, typeGuid: ZFS_TYPE },
+      { sizeBytes: GIB, typeGuid: ZFS_TYPE },
+    ]);
+    const port = new RealDiskPreparationPort({ runner: simulator.runner });
+    await port.addPartition("sdb", { startBytes: 2 * GIB + MIB, sizeBytes: 64 * MIB, typeGuid: ZFS_TYPE });
+    expect(simulator.runner.argvs.find((argv) => argv[0] === "sgdisk")?.[1]).toMatch(/^--new=3:/);
+  });
+
+  it("fails layout-changed when the partition isn't where it was asked, with the host's view", async () => {
+    const simulator = new DiskSimulator();
+    simulator.addDisk("sdb", 4 * GIB, [{ sizeBytes: GIB, typeGuid: ZFS_TYPE }]);
+    simulator.skewNextNewPartition(MIB);
+    const failure = await new RealDiskPreparationPort({ runner: simulator.runner })
+      .addPartition("sdb", { startBytes: GIB + MIB, sizeBytes: GIB, typeGuid: ZFS_TYPE })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(DiskPreparationFailed);
+    expect(failure).toMatchObject({
+      disk: "sdb",
+      reason: "layout-changed",
+      message: expect.stringContaining(`partition 2 is ${GIB} bytes at ${GIB + 2 * MIB}, not ${GIB} at ${GIB + MIB}`),
+    });
+  });
+
+  it.each([
+    ["a start that isn't a free space's", { startBytes: GIB + 2 * MIB, sizeBytes: GIB }],
+    ["a size that isn't whole MiB", { startBytes: GIB + MIB, sizeBytes: GIB + 512 }],
+    ["a size under 64 MiB", { startBytes: GIB + MIB, sizeBytes: 63 * MIB }],
+    ["a size bigger than the free space", { startBytes: GIB + MIB, sizeBytes: 3 * GIB }],
+  ])("only reads the disk before refusing %s", async (_, asked) => {
+    const simulator = new DiskSimulator();
+    simulator.addDisk("sdb", 4 * GIB, [{ sizeBytes: GIB, typeGuid: ZFS_TYPE }]);
+    const port = new RealDiskPreparationPort({ runner: simulator.runner });
+    await expect(port.addPartition("sdb", { ...asked, typeGuid: ZFS_TYPE })).rejects.toMatchObject({ reason: "invalid-partitions" });
+    expect(simulator.runner.argvs.map((argv) => argv[0])).toEqual(["lsblk", "wipefs", "wipefs"]);
+  });
+
+  it("only reads an MBR disk before refusing to add a partition to it", async () => {
+    const simulator = new DiskSimulator();
+    simulator.addDisk("sdb", 4 * GIB, [{ sizeBytes: GIB, typeGuid: LINUX_DATA_TYPE }], { tableType: "dos" });
+    const port = new RealDiskPreparationPort({ runner: simulator.runner });
+    const layout = await port.readLayout("sdb");
+    expect(layout).toMatchObject({ tableType: "dos", freeSpaces: [] });
+    await expect(port.addPartition("sdb", { startBytes: GIB + MIB, sizeBytes: GIB, typeGuid: ZFS_TYPE })).rejects.toMatchObject({
+      reason: "invalid-partitions",
+    });
+    expect(simulator.runner.argvs.map((argv) => argv[0])).not.toContain("sgdisk");
+  });
+
   it("refuses partitions of the wrong shape, and a bad disk name, before running anything", async () => {
     const runner = new RecordingRunner();
     const port = new RealDiskPreparationPort({ runner });
@@ -1025,7 +1148,8 @@ describe("disk preparation argv", () => {
     await disks.readLayout("sdb");
     await disks.wipe("sdb");
     await disks.writePartitionTable("sdb", [{ sizeBytes: GIB, typeGuid: ZFS_TYPE }]);
-    await disks.writePartitionTable("sdc", [{ sizeBytes: "rest", typeGuid: ZFS_TYPE }]);
+    await disks.writePartitionTable("sdc", [{ sizeBytes: GIB, typeGuid: ZFS_TYPE }]);
+    await disks.addPartition("sdc", { startBytes: GIB + MIB, sizeBytes: "rest", typeGuid: ZFS_TYPE });
     const labels = new RecordingRunner();
     await new ZfsFileSystem({ runner: labels }).clearLabels("/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917");
     const pools = new RecordingRunner();

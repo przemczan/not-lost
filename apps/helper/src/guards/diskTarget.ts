@@ -1,7 +1,17 @@
+import type { HostPoolSpace, PoolSpaceDiskBlock } from "@notlost/contracts";
 import type { KnownTargets } from "@notlost/core";
-import { usbFingerprint, type DiskPreparationPort, type FileSystemPort, type UsbDisk, type UsbPort } from "@notlost/host";
+import {
+  usbFingerprint,
+  type DiskLayout,
+  type DiskPreparationPort,
+  type FileSystemPort,
+  type Partition,
+  type UsbDisk,
+  type UsbPort,
+} from "@notlost/host";
 import { isDiskInUse, type BlockUsage } from "../blockUsage.ts";
 import { notAllowed, notFound } from "../failure.ts";
+import { partitionSpace, poolSpaceBlock, readPoolSpaces, type PartitionSpace } from "./poolSpaces.ts";
 import type { PreparingDisks } from "./preparingDisks.ts";
 
 export interface DiskTargetGuardOptions {
@@ -21,6 +31,17 @@ export interface DiskTarget {
   readonly device: UsbDisk;
   readonly disk: string;
 }
+
+/** A stored Disk the guard "a stored Disk to add a pool to" passed, with the layout it read last (platform 0017). */
+export interface StoredDiskTarget extends DiskTarget {
+  readonly layout: DiskLayout;
+}
+
+/** Why a stored Disk offers no space, as the refusal says it. */
+const BLOCK_PROBLEM: Record<PoolSpaceDiskBlock, string> = {
+  "wrong-table": "has no GPT: a pool is only added to a Disk with one",
+  "whole-disk-pool": "holds a pool on its Whole disk, which leaves no space",
+};
 
 export interface DiskBeingPreparedOptions {
   /** The pool the operation is about, by GUID: its own devices don't make the disk in use. */
@@ -95,6 +116,47 @@ export class DiskTargetGuard {
       throw notAllowed(`USB device ${busId} holds data written since it was wiped: ${found}.`, "target-in-use");
     }
     return target;
+  }
+
+  /**
+   * A stored Disk `disk.readPoolSpaces` and `confirmation.issue` may read for Add a pool (platform 0017): a listed USB
+   * disk (`NotFound`), in no system pool (`target-system`), that is a stored Disk (`not-stored`). Its pools may be
+   * imported: it reads only.
+   */
+  async storedDiskForRead(busId: string): Promise<DiskTarget> {
+    const listed = await this.options.usb.listDisks();
+    this.options.preparingDisks.dropUnlisted(listed);
+    const target = diskOf(listed, busId);
+    await this.refuseSystemPoolDisk(target);
+    if (!this.isStoredDisk(target.device.fingerprint)) {
+      throw notAllowed(`USB device ${busId} is not a stored Disk: add it to NotLost first.`, "not-stored");
+    }
+    return target;
+  }
+
+  /**
+   * A stored Disk to add a pool to (platform 0017), checked under its lock just before `sgdisk`, `zpool labelclear` or
+   * `zpool create`: the checks of `storedDiskForRead`, then nothing on it in use, a device of any imported pool
+   * included (`target-in-use`), as its own pools are exported by then; then a GPT (`wrong-table`) and no pool on its
+   * Whole disk (`whole-disk-pool`). Answers the layout it read, so the operation doesn't read it again.
+   */
+  async storedDiskToAddPoolTo(busId: string): Promise<StoredDiskTarget> {
+    const target = await this.storedDiskForRead(busId);
+    await this.refuseInUse(target, new Set());
+    const layout = await this.options.diskPreparation.readLayout(target.disk);
+    const blocked = await poolSpaceBlock(this.options, target.disk, layout);
+    if (blocked !== null) throw notAllowed(`USB device ${busId} ${BLOCK_PROBLEM[blocked]}.`, blocked);
+    return { ...target, layout };
+  }
+
+  /** Why the stored Disk offers no space, and every free space and Partition with what it holds, by start (platform 0017). */
+  poolSpaces({ disk }: DiskTarget, layout: DiskLayout): Promise<{ blocked: PoolSpaceDiskBlock | null; spaces: HostPoolSpace[] }> {
+    return readPoolSpaces(this.options, disk, layout);
+  }
+
+  /** What one Partition of the stored Disk holds for Add a pool (platform 0017). */
+  partitionSpace({ disk }: DiskTarget, layout: DiskLayout, partition: Partition): Promise<PartitionSpace> {
+    return partitionSpace(this.options, disk, layout, partition);
   }
 
   /** `target-system` when the disk holds a device of a system pool, imported or exported. */

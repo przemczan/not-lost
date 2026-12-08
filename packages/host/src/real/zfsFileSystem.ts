@@ -13,6 +13,7 @@ import {
   type DatasetProperties,
   type DatasetPropertyChanges,
   type DestroyOutcome,
+  type DeviceLabel,
   type DeviceRef,
   type FileSystemPort,
   type ImportablePool,
@@ -441,6 +442,19 @@ export class ZfsFileSystem implements FileSystemPort {
   async clearLabels(device: DeviceRef): Promise<void> {
     assertDeviceRef(device);
     await this.execute(["zpool", "labelclear", "-f", device]);
+  }
+
+  /** `zpool labelclear` with no `-f`: ZFS clears a destroyed pool's label and refuses an active or exported one. */
+  async clearDestroyedPoolLabels(device: DeviceRef): Promise<void> {
+    assertDeviceRef(device);
+    await this.execute(["zpool", "labelclear", device]);
+  }
+
+  /** `zdb -l <device>`, read-only: a device with no label zdb can read, or one that hangs, has none. */
+  async readDeviceLabel(device: DeviceRef): Promise<DeviceLabel | null> {
+    assertDeviceRef(device);
+    const label = await this.readLabel(device);
+    return label === null ? null : { poolName: label.poolName, poolGuid: label.poolGuid, state: label.state, wholeDisk: label.wholeDisk };
   }
 }
 

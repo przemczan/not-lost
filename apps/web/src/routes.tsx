@@ -1,6 +1,7 @@
 import type { RouteObject } from "react-router";
 import { AuditPage } from "./audit/audit-page.tsx";
 import { DatasetsPage } from "./datasets/datasets-page.tsx";
+import { AddPoolPage } from "./disks/add-pool/add-pool-page.tsx";
 import { DiskLayout } from "./disks/disk-layout.tsx";
 import { DiskOverviewPage } from "./disks/disk-overview-page.tsx";
 import { DiskSettingsPage } from "./disks/disk-settings-page.tsx";
@@ -54,6 +55,8 @@ export const appRoutes: RouteObject[] = [
                       { path: "settings", element: <DiskSettingsPage /> },
                     ],
                   },
+                  // Add a pool, laid out like Prepare a disk rather than as a tab.
+                  { path: ":diskId/add-pool", element: <AddPoolPage /> },
                   // The Disk's tabs for jobs, snapshots and files moved to its Pool; old links keep working.
                   { path: ":diskId/jobs", element: <OldDiskTabRedirect tab="jobs" /> },
                   { path: ":diskId/snapshots", element: <OldDiskTabRedirect tab="snapshots" /> },

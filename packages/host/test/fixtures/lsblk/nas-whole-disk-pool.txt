@@ -1,5 +1,6 @@
-# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE /dev/sdb, a 16 TB USB disk whose pool `zpool create` made on the whole disk: partition 1 the ZFS member, partition 9 its 8 MiB reserved partition
+# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE,START,LOG-SEC /dev/sdb, a 16 TB USB disk whose pool `zpool create` made on the whole disk: partition 1 the ZFS member, partition 9 its 8 MiB reserved partition
 # Recorded on the NAS (NotLost 1.16.0, OpenZFS 2.4.4-pve1, Debian 13.8) on 2026-12-08; disk serials replaced by zeros.
+# Recorded without START and LOG-SEC; those added by hand: 512-byte sectors, partition 1 from sector 2048 and partition 9 right after it, as zpool create lays a whole disk out.
 {
    "blockdevices": [
       {
@@ -10,6 +11,8 @@
          "fstype": null,
          "label": null,
          "pttype": "gpt",
+         "start": null,
+         "log-sec": 512,
          "children": [
             {
                "name": "sdb1",
@@ -18,7 +21,9 @@
                "size": 16000890175488,
                "fstype": "zfs_member",
                "label": "external-backup",
-               "pttype": "gpt"
+               "pttype": "gpt",
+               "start": 2048,
+               "log-sec": 512
             },{
                "name": "sdb9",
                "partuuid": "2213e5d2-455a-5d4f-b3d4-f02186e3b9c9",
@@ -26,7 +31,9 @@
                "size": 8388608,
                "fstype": null,
                "label": null,
-               "pttype": "gpt"
+               "pttype": "gpt",
+               "start": 31251740672,
+               "log-sec": 512
             }
          ]
       }

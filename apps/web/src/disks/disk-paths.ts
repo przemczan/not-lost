@@ -6,3 +6,6 @@ export const PREPARE_DISK_PATH = "/disks/prepare";
 
 export const prepareDiskPath = (busId?: string): string =>
   busId === undefined ? PREPARE_DISK_PATH : `${PREPARE_DISK_PATH}?busId=${encodeURIComponent(busId)}`;
+
+/** Add a pool on a Disk that is already added. */
+export const addPoolPath = (diskId: string): string => `/disks/${encodeURIComponent(diskId)}/add-pool`;

@@ -13,6 +13,7 @@ import { poolLockKey } from "../locks.ts";
 import { poolOfDataset, type KnownDataset } from "../targets.ts";
 import type { Handlers, HelperLogger } from "../types.ts";
 import { mirrorReplaceSteps } from "./mirrorSteps.ts";
+import { partitionClearSteps, partitionClearTarget } from "./poolAdditionSteps.ts";
 import { diskWipeSteps, poolDestroySteps } from "./preparationSteps.ts";
 
 /** The request `confirmation.issue` takes for each operation, keyed by operation. */
@@ -186,7 +187,13 @@ export const confirmedOperations: { readonly [Operation in ConfirmationOperation
     "disk.wipe": confirmed(diskWipeSteps),
     "pool.destroy": confirmed(poolDestroySteps),
     "pool.replaceMirrorDisk": confirmed(mirrorReplaceSteps),
+    "partition.clearDestroyedPool": confirmed(partitionClearSteps),
   };
+
+/** What the confirmation is kept for: the request's target, and for a Partition's label its number too. */
+function confirmationTarget(request: ConfirmationRequestArguments): string {
+  return request.operation === "partition.clearDestroyedPool" ? partitionClearTarget(request.target, request.partition) : request.target;
+}
 
 function prepareConfirmation<Operation extends ConfirmationOperation>(
   context: HelperContext,
@@ -272,6 +279,9 @@ export interface ConfirmedJournalLine {
 /** `pool.replaceMirrorDisk`'s line: its target is the pool, the leaf and the new disk together. */
 export type MirrorJournalLine = ConfirmedJournalLine & { readonly member: string; readonly busId: string };
 
+/** `partition.clearDestroyedPool`'s line: its target is the stored Disk and the Partition, its identity the old pool's GUID. */
+export type PartitionClearJournalLine = ConfirmedJournalLine & { readonly partition: number };
+
 /** `pool.attachMirrorDisk`'s line, which has no confirmation. */
 export interface AttachJournalLine {
   readonly operation: "pool.attachMirrorDisk";
@@ -282,7 +292,7 @@ export interface AttachJournalLine {
   readonly busId: string;
 }
 
-type JournalLine = ConfirmedJournalLine | MirrorJournalLine | AttachJournalLine;
+type JournalLine = ConfirmedJournalLine | MirrorJournalLine | PartitionClearJournalLine | AttachJournalLine;
 
 /**
  * The journal line of a confirmed request or an issue (platform 0016): the operation, the target and its identity,
@@ -315,11 +325,13 @@ export function confirmationHandlers(context: HelperContext): Handlers<"confirma
         identity: undefined,
         // A mirror disk replace's target is the pool, the leaf and the new disk together.
         ...(request.operation === "pool.replaceMirrorDisk" ? { member: request.member, busId: request.busId } : {}),
+        // A destroyed pool's label is on one Partition of the disk.
+        ...(request.operation === "partition.clearDestroyedPool" ? { partition: request.partition } : {}),
         confirmationId: undefined,
       };
       try {
         const prepared = await prepareConfirmation(context, request.operation, request);
-        const issued = confirmations.issue({ operation, target, ...prepared });
+        const issued = confirmations.issue({ operation, target: confirmationTarget(request), ...prepared });
         journalConfirmed(logger, { ...line, identity: prepared.identity.target, confirmationId: issued.confirmationId }, "ok");
         return { confirmationId: issued.confirmationId, phrase: issued.phrase, preview: prepared.preview, expiresAt: issued.expiresAt };
       } catch (error) {

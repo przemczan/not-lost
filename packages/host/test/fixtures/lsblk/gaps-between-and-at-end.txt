@@ -1,0 +1,40 @@
+# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE,START,LOG-SEC /dev/sdb, the 124 GB USB flash drive of nas-three-partitions.txt with partition 2 deleted (a 56266 MiB gap between partitions 1 and 3) and partition 3 written 4096 MiB rather than the rest (a 656 MiB gap before the backup GPT)
+# Hand-written from nas-three-partitions.txt; the next acceptance on the NAS re-records it.
+{
+   "blockdevices": [
+      {
+         "name": "sdb",
+         "partuuid": null,
+         "parttype": null,
+         "size": 123983626240,
+         "fstype": null,
+         "label": null,
+         "pttype": "gpt",
+         "start": null,
+         "log-sec": 512,
+         "children": [
+            {
+               "name": "sdb1",
+               "partuuid": "d3350ca1-6aed-4fe6-8829-b6eca30ead97",
+               "parttype": "6a898cc3-1dd2-11b2-99a6-080020736631",
+               "size": 59999518720,
+               "fstype": "zfs_member",
+               "label": "accept-a",
+               "pttype": "gpt",
+               "start": 2048,
+               "log-sec": 512
+            },{
+               "name": "sdb3",
+               "partuuid": "a2cb7aa5-e427-4894-b40f-e75a217fc6e9",
+               "parttype": "6a898cc3-1dd2-11b2-99a6-080020736631",
+               "size": 4294967296,
+               "fstype": "zfs_member",
+               "label": "accept-c",
+               "pttype": "gpt",
+               "start": 232421376,
+               "log-sec": 512
+            }
+         ]
+      }
+   ]
+}

@@ -694,6 +694,10 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       await expect(port.clearLabels(device)).rejects.toBeInstanceOf(InvalidBlockDevice);
     });
 
+    it.each(INVALID_DEVICE_REFS)("refuses to read the label of %j", async (device) => {
+      await expect(port.readDeviceLabel(device)).rejects.toBeInstanceOf(InvalidBlockDevice);
+    });
+
     it("clears the labels of a stable device path", async ({ skip }) => {
       const labelledDevice = harness.labelledDevice?.bind(harness);
       skip(labelledDevice === undefined);

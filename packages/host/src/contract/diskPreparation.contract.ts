@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DiskPreparationFailed, InvalidBlockDevice } from "../errors.ts";
-import { MIB, type DiskPreparationPort, type NewPartition } from "../ports/diskPreparation.ts";
+import {
+  MIB,
+  type DiskPreparationPort,
+  type NewPartition,
+  type NewPartitionInFreeSpace,
+  type Partition,
+} from "../ports/diskPreparation.ts";
 import type { DeviceRef } from "../ports/fileSystem.ts";
 import { ZFS_PARTITION_TYPE as ZFS_TYPE } from "../ports/zfs.ts";
 
@@ -12,6 +18,10 @@ export interface DiskPreparationHarness {
   addBlankDisk(sizeBytes: number): Promise<string>;
   /** A disk with a GPT of two partitions, by kernel name. */
   addUsedDisk(sizeBytes: number): Promise<string>;
+  /** A disk with a GPT of these partitions, numbered from 1, each at its start, by kernel name. */
+  addDiskWithPartitions(sizeBytes: number, partitions: readonly { startBytes: number; sizeBytes: number }[]): Promise<string>;
+  /** A disk with an MBR holding one partition from 1 MiB, by kernel name. */
+  addMbrDisk(sizeBytes: number): Promise<string>;
   /** A disk with nothing on it and no `/dev/disk/by-id/usb-…` link, by kernel name. */
   addDiskWithoutUsbLink(sizeBytes: number): Promise<string>;
   /** The `usb-` link a disk `addBlankDisk` added has, as `wholeDiskRef` answers it; null when its disks have none. */
@@ -25,6 +35,9 @@ const LOWER_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const UPPER_GUID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
 const SMALL_DISK_BYTES = 64 * MIB;
 const LARGE_DISK_BYTES = 4 * GIB;
+const at = (startBytes: number, sizeBytes: number) => ({ startBytes, sizeBytes });
+const shapeOf = ({ number, uuid, startBytes, sizeBytes }: Partition) => ({ number, uuid, startBytes, sizeBytes });
+const BLANK = { logicalSectorBytes: 512, tableType: null, partitions: [], freeSpaces: [], signatures: [] };
 
 export function describeDiskPreparationContract(name: string, makeHarness: () => Promise<DiskPreparationHarness>): void {
   describe(`DiskPreparationPort contract: ${name}`, () => {
@@ -40,7 +53,7 @@ export function describeDiskPreparationContract(name: string, makeHarness: () =>
 
     it("reads a blank disk as empty", async () => {
       const disk = await harness.addBlankDisk(SMALL_DISK_BYTES);
-      expect(await port.readLayout(disk)).toEqual({ sizeBytes: SMALL_DISK_BYTES, tableType: null, partitions: [], signatures: [] });
+      expect(await port.readLayout(disk)).toEqual({ sizeBytes: SMALL_DISK_BYTES, ...BLANK });
     });
 
     it("reads a used disk's GPT, partitions and signatures", async () => {
@@ -66,7 +79,7 @@ export function describeDiskPreparationContract(name: string, makeHarness: () =>
     it("wipes a used disk until nothing is left on it", async () => {
       const disk = await harness.addUsedDisk(SMALL_DISK_BYTES);
       await port.wipe(disk);
-      expect(await port.readLayout(disk)).toEqual({ sizeBytes: SMALL_DISK_BYTES, tableType: null, partitions: [], signatures: [] });
+      expect(await port.readLayout(disk)).toEqual({ sizeBytes: SMALL_DISK_BYTES, ...BLANK });
     });
 
     it("writes a GPT with each partition's number and unique id", async () => {
@@ -127,6 +140,78 @@ export function describeDiskPreparationContract(name: string, makeHarness: () =>
       expect(await port.readLayout(disk)).toMatchObject({ tableType: null, partitions: [], signatures: [] });
     });
 
+    describe("addPartition", () => {
+      it("reads a GPT's gap at the end as a free space from the first whole MiB after the last partition", async () => {
+        const disk = await harness.addDiskWithPartitions(LARGE_DISK_BYTES, [at(MIB, GIB)]);
+        const layout = await port.readLayout(disk);
+        expect(layout.logicalSectorBytes).toBe(512);
+        expect(layout.partitions.map(({ number, startBytes, sizeBytes }) => ({ number, startBytes, sizeBytes }))).toEqual([
+          { number: 1, startBytes: MIB, sizeBytes: GIB },
+        ]);
+        // The last MiB is the backup GPT's.
+        expect(layout.freeSpaces).toEqual([at(GIB + MIB, LARGE_DISK_BYTES - GIB - 2 * MIB)]);
+      });
+
+      it("writes a partition into a gap at the end, the next number, and leaves the one before as it was", async () => {
+        const disk = await harness.addDiskWithPartitions(LARGE_DISK_BYTES, [at(MIB, GIB)]);
+        const before = await port.readLayout(disk);
+        const added = await port.addPartition(disk, { startBytes: GIB + MIB, sizeBytes: GIB, typeGuid: ZFS_TYPE.toLowerCase() });
+        expect(added).toMatchObject({ number: 2, typeGuid: ZFS_TYPE, startBytes: GIB + MIB, sizeBytes: GIB, fileSystem: null });
+        expect(added.uuid).toMatch(LOWER_GUID);
+
+        const after = await port.readLayout(disk);
+        expect(after.partitions.map(shapeOf)).toEqual([...before.partitions.map(shapeOf), shapeOf(added)]);
+        expect(after.freeSpaces).toEqual([at(2 * GIB + MIB, LARGE_DISK_BYTES - 2 * GIB - 2 * MIB)]);
+      });
+
+      it("writes the rest of a gap between two partitions and changes neither", async () => {
+        const disk = await harness.addDiskWithPartitions(LARGE_DISK_BYTES, [at(MIB, GIB), at(2 * GIB, GIB)]);
+        const before = await port.readLayout(disk);
+        expect(before.freeSpaces[0]).toEqual(at(GIB + MIB, GIB - MIB));
+        const added = await port.addPartition(disk, { startBytes: GIB + MIB, sizeBytes: "rest", typeGuid: ZFS_TYPE });
+        expect(added).toMatchObject({ number: 3, startBytes: GIB + MIB, sizeBytes: GIB - MIB });
+
+        const after = await port.readLayout(disk);
+        expect(after.partitions.filter((partition) => partition.number !== 3).map(shapeOf)).toEqual(before.partitions.map(shapeOf));
+        expect(after.freeSpaces).toEqual([at(3 * GIB, LARGE_DISK_BYTES - 3 * GIB - MIB)]);
+      });
+
+      const refused: [string, Omit<NewPartitionInFreeSpace, "typeGuid">][] = [
+        ["a start that isn't a free space's own", { startBytes: GIB + 2 * MIB, sizeBytes: GIB }],
+        ["a start inside a partition", { startBytes: 2 * MIB, sizeBytes: GIB }],
+        ["a size under 64 MiB", { startBytes: GIB + MIB, sizeBytes: 63 * MIB }],
+        ["a size that isn't whole MiB", { startBytes: GIB + MIB, sizeBytes: GIB + 4096 }],
+        ["a size bigger than the free space", { startBytes: GIB + MIB, sizeBytes: LARGE_DISK_BYTES - GIB - MIB }],
+      ];
+      it.each(refused)("refuses %s and writes nothing", async (_, asked) => {
+        const disk = await harness.addDiskWithPartitions(LARGE_DISK_BYTES, [at(MIB, GIB)]);
+        const before = await port.readLayout(disk);
+        const failure = await port.addPartition(disk, { ...asked, typeGuid: ZFS_TYPE }).catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(DiskPreparationFailed);
+        expect(failure).toMatchObject({ disk, reason: "invalid-partitions" });
+        expect(await port.readLayout(disk)).toEqual(before);
+      });
+
+      it("offers an MBR disk no free space, refuses to add to it and writes nothing", async () => {
+        const disk = await harness.addMbrDisk(LARGE_DISK_BYTES);
+        const before = await port.readLayout(disk);
+        expect(before).toMatchObject({ tableType: "dos", freeSpaces: [] });
+        const failure = await port
+          .addPartition(disk, { startBytes: GIB, sizeBytes: GIB, typeGuid: ZFS_TYPE })
+          .catch((error: unknown) => error);
+        expect(failure).toMatchObject({ disk, reason: "invalid-partitions" });
+        expect(await port.readLayout(disk)).toEqual(before);
+      });
+
+      it("refuses a blank disk, which has no GPT", async () => {
+        const disk = await harness.addBlankDisk(SMALL_DISK_BYTES);
+        await expect(port.addPartition(disk, { startBytes: MIB, sizeBytes: "rest", typeGuid: ZFS_TYPE })).rejects.toMatchObject({
+          reason: "invalid-partitions",
+        });
+        expect(await port.readLayout(disk)).toEqual({ sizeBytes: SMALL_DISK_BYTES, ...BLANK });
+      });
+    });
+
     it("answers not-found for a disk that is not there", async () => {
       await expect(port.readLayout("sdzz")).rejects.toMatchObject({ name: "DiskPreparationFailed", reason: "not-found" });
     });
@@ -152,6 +237,9 @@ export function describeDiskPreparationContract(name: string, makeHarness: () =>
       await expect(port.wholeDiskRef(disk)).rejects.toBeInstanceOf(InvalidBlockDevice);
       await expect(port.wipe(disk)).rejects.toBeInstanceOf(InvalidBlockDevice);
       await expect(port.writePartitionTable(disk, [{ sizeBytes: "rest", typeGuid: ZFS_TYPE }])).rejects.toBeInstanceOf(InvalidBlockDevice);
+      await expect(port.addPartition(disk, { startBytes: MIB, sizeBytes: "rest", typeGuid: ZFS_TYPE })).rejects.toBeInstanceOf(
+        InvalidBlockDevice,
+      );
     });
 
     it("refuses a loop device unless built for the loop-device tests", async ({ skip }) => {

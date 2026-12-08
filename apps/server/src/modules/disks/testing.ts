@@ -1,9 +1,12 @@
 import {
   datasetPropertyNameSchema,
   type CreatedPool,
+  type DestroyedPool,
+  type HelperErrorReason,
   type HostDiskLayout,
   type HostPartition,
   type HostPoolScan,
+  type HostPoolSpace,
   type HostPoolStatus,
 } from "@notlost/contracts";
 import { randomUUID } from "node:crypto";
@@ -51,13 +54,25 @@ export interface FakeHelperClient extends HelperClient {
   /** `disk.readLayout`, `disk.wipe` and their confirmation refuse the disk with this reason, as the helper's target checks; null for none. */
   refuseDisk(busId: string, refusal: { readonly reason: "target-in-use" | "target-system"; readonly message: string } | null): void;
   /**
-   * The next `disk.wipe`, `pool.destroy` or `pool.replaceMirrorDisk` answers `ok: false`, and the next `pool.create` or
-   * `disk.writePartitionTable` fails, with the host's message.
+   * The next `disk.wipe`, `pool.destroy`, `pool.replaceMirrorDisk` or `partition.clearDestroyedPool` answers `ok: false`,
+   * and the next `pool.create`, `disk.writePartitionTable` or `disk.addPartition` fails, with the host's message.
    */
   hostFailsNext(
-    operation: "disk.wipe" | "pool.destroy" | "pool.replaceMirrorDisk" | "pool.create" | "disk.writePartitionTable",
+    operation:
+      | "disk.wipe"
+      | "pool.destroy"
+      | "pool.replaceMirrorDisk"
+      | "pool.create"
+      | "disk.writePartitionTable"
+      | "disk.addPartition"
+      | "partition.clearDestroyedPool",
     message: string,
   ): void;
+  /**
+   * A destroyed pool's label on the Partition, as `zdb -l` reads it (platform 0017): `disk.readPoolSpaces` offers it as
+   * `destroyed-pool` unless its GUID is a pool the host lists; `partition.clearDestroyedPool` clears it.
+   */
+  setDestroyedLabel(busId: string, partition: number, oldPool: DestroyedPool): void;
   /** The helper restarted: it no longer knows which disks are being prepared, nor the pools it created on them. */
   restart(): void;
   /** Whether the helper takes the disk as being prepared. */
@@ -221,6 +236,7 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
       const operation = text(args, "operation");
       if (operation === "disk.wipe" || operation === "pool.destroy") return prepare.issue(operation, target);
       if (operation === "pool.replaceMirrorDisk") return prepare.issueReplace(target, text(args, "member"), text(args, "busId"));
+      if (operation === "partition.clearDestroyedPool") return prepare.issueClear(target, Number(Reflect.get(args, "partition")));
       if (operation === "zvol.resize") {
         const sizeBytesNow = await zvolSize(target);
         const sizeBytesAfter = Number(Reflect.get(args, "sizeBytes"));
@@ -306,6 +322,7 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
     restart: prepare.restart,
     isBeingPrepared: prepare.isBeingPrepared,
     knowStoredDisks: prepare.knowStoredDisks,
+    setDestroyedLabel: prepare.setDestroyedLabel,
     async call(operation, args) {
       calls.push(`${operation} ${JSON.stringify(args)}`);
       if (unavailable) throw new HelperUnavailable("The helper is down.");
@@ -372,6 +389,16 @@ const GPT_OVERHEAD_BYTES = MiB + 33 * 512;
 /** The GPT type of a ZFS partition, as `zpool create` and `disk.writePartitionTable` write it. */
 const ZFS_TYPE_GUID = "6A898CC3-1DD2-11B2-99A6-080020736631";
 
+/** The helper's refusal with its reason. */
+function refuse(reason: HelperErrorReason, message: string): never {
+  throw new HelperError("NotAllowed", message, { reason });
+}
+
+/** A disk with no table, partition or signature. */
+function emptyLayout(sizeBytes: number): HostDiskLayout {
+  return { sizeBytes, logicalSectorBytes: 512, tableType: null, partitions: [], freeSpaces: [], signatures: [] };
+}
+
 /** No USB disk is a stored Disk until a test says which are (`knowStoredDisks`). */
 const storedNone = (): boolean => false;
 
@@ -430,14 +457,15 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost, devices: FakeD
           number: member.partitionNumber ?? 1,
           uuid: member.partitionUuid ?? randomUUID(),
           typeGuid: ZFS_TYPE_GUID,
+          startBytes: (member.partitionNumber ?? 1) * MiB,
           sizeBytes: 0,
           fileSystem: "zfs_member",
           label: pool.name,
         })),
     );
-    if (partitions.length === 0) return { sizeBytes: sizeBytes ?? 0, tableType: null, partitions: [], signatures: [] };
+    if (partitions.length === 0) return emptyLayout(sizeBytes ?? 0);
     return {
-      sizeBytes: sizeBytes ?? 0,
+      ...emptyLayout(sizeBytes ?? 0),
       tableType: "gpt",
       partitions,
       signatures: [
@@ -506,11 +534,153 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost, devices: FakeD
     };
   };
 
+  /** The destroyed pools' labels on each disk's Partitions, by bus id and Partition number (`setDestroyedLabel`). */
+  const destroyedLabels = new Map<string, Map<number, DestroyedPool>>();
+  const destroyedLabelOf = (busId: string, partition: number): DestroyedPool | undefined => destroyedLabels.get(busId)?.get(partition);
+
+  /** Why the stored Disk offers no space at all (platform 0017): no GPT, or a Pool on its Whole disk. */
+  const diskBlockOf = async (layout: HostDiskLayout, disk: string): Promise<"wrong-table" | "whole-disk-pool" | null> => {
+    if (layout.tableType !== "gpt") return "wrong-table";
+    const { imported, importable } = await poolsOn(disk);
+    const whole = [...imported, ...importable].some((pool) => pool.members.some((member) => member.disk === disk && member.wholeDisk));
+    return whole ? "whole-disk-pool" : null;
+  };
+
+  /**
+   * The helper's guard "a stored Disk to add a pool to" (platform 0017): the seeded refusal, a stored Disk, then for a
+   * write nothing imported on it, a GPT and no Whole-disk Pool.
+   */
+  const storedGuard = async (busId: string, options: { readonly write: boolean }) => {
+    const refusal = refusals.get(busId);
+    if (refusal !== undefined) refuse(refusal.reason, refusal.message);
+    const listed = await device(busId);
+    if (!isStored(listed)) refuse("not-stored", `USB disk ${busId} is not a stored Disk.`);
+    const layout = await layoutOf(busId);
+    if (!options.write) return { listed, layout };
+    const [holding] = (await poolsOn(listed.disk)).imported;
+    if (holding !== undefined) refuse("target-in-use", `${listed.disk} is a device of imported pool ${holding.name}.`);
+    const block = await diskBlockOf(layout, listed.disk);
+    if (block !== null) refuse(block, `USB disk ${busId} can't take a new pool: ${block}.`);
+    return { listed, layout };
+  };
+
+  /** What each space holds for Add a pool, as the helper reads it: free space, then each Partition, by start. */
+  const poolSpacesOf = async (busId: string, layout: HostDiskLayout): Promise<HostPoolSpace[]> => {
+    const { disk } = await device(busId);
+    const { imported, importable } = await poolsOn(disk);
+    const known = new Set([...imported, ...importable].map((pool) => pool.guid));
+    const free = layout.freeSpaces.map((space) => ({ start: space.startBytes, space: { kind: "free-space" as const, ...space } }));
+    const partitions = layout.partitions.map((partition): { start: number; space: HostPoolSpace } => {
+      const { number, sizeBytes } = partition;
+      const destroyed = destroyedLabelOf(busId, number);
+      const space: HostPoolSpace =
+        destroyed !== undefined
+          ? known.has(destroyed.guid)
+            ? { kind: "refused-partition", number, sizeBytes, reason: "known-pool", found: destroyed.name }
+            : { kind: "destroyed-pool", number, sizeBytes, oldPool: destroyed }
+          : partition.fileSystem === null
+            ? { kind: "empty-partition", number, sizeBytes }
+            : partition.fileSystem === "zfs_member"
+              ? { kind: "refused-partition", number, sizeBytes, reason: "pool-label", found: partition.label }
+              : { kind: "refused-partition", number, sizeBytes, reason: "file-system", found: partition.fileSystem };
+      return { start: partition.startBytes, space };
+    });
+    return [...free, ...partitions].toSorted((a, b) => a.start - b.start).map((entry) => entry.space);
+  };
+
+  /** `pool.create` with `storedDisk` (platform 0017): on an empty Partition of a stored Disk, never its Whole disk. */
+  const createOnStoredDisk = async (name: string, busId: string, number: number) => {
+    const { listed, layout } = await storedGuard(busId, { write: true });
+    const onPartition = layout.partitions.find((candidate) => candidate.number === number);
+    if (onPartition === undefined || onPartition.fileSystem !== null || destroyedLabelOf(busId, number) !== undefined) {
+      refuse("partition-not-free", `Partition ${String(number)} of ${listed.disk} is missing or not empty.`);
+    }
+    const pools = [...(await fileSystem.listImportedPools()), ...(await fileSystem.listImportablePools())];
+    if (visible(pools).some((pool) => pool.name === name)) refuse("name-taken", `A pool named ${name} is already on this host.`);
+    const failure = hostFailure("pool.create");
+    if (failure !== undefined) throw new HelperError("CommandFailed", failure);
+    const uuid = onPartition?.uuid ?? randomUUID();
+    const member = {
+      vdevGuid: String(Math.floor(Math.random() * 1e15)),
+      disk: listed.disk,
+      partitionUuid: uuid,
+      partitionNumber: number,
+      wholeDisk: false,
+    };
+    const guid = zfsHost.addPool({ name, imported: true, devices: [listed.disk], members: [member], layout: "single" });
+    layouts.set(busId, {
+      ...layout,
+      partitions: layout.partitions.map((candidate) =>
+        candidate.number === number ? { ...candidate, fileSystem: "zfs_member", label: name } : candidate,
+      ),
+    });
+    return { pool: (await fileSystem.listImportedPools()).find((candidate) => candidate.guid === guid) };
+  };
+
   const handlers: Record<string, Handler> = {
     "disk.readLayout": async (args) => {
       const busId = text(args, "busId");
       await checkDisk(busId, { createdAllowed: true, storedAllowed: true });
       return { layout: await layoutOf(busId), beingPrepared: beingPrepared.has(busId), createdPools: [...(created.get(busId) ?? [])] };
+    },
+    "disk.readPoolSpaces": async (args) => {
+      const busId = text(args, "busId");
+      const { listed, layout } = await storedGuard(busId, { write: false });
+      const blocked = await diskBlockOf(layout, listed.disk);
+      return { layout, blocked, spaces: blocked === null ? await poolSpacesOf(busId, layout) : [] };
+    },
+    // As the helper's guard and space checks; a host failure is `CommandFailed`.
+    "disk.addPartition": async (args) => {
+      const busId = text(args, "busId");
+      const { listed, layout } = await storedGuard(busId, { write: true });
+      const startBytes = Number(Reflect.get(args, "startBytes"));
+      const asked: unknown = Reflect.get(args, "sizeBytes");
+      const free = layout.freeSpaces.find((space) => space.startBytes === startBytes);
+      if (free === undefined) return refuse("space-not-free", `Nothing is free at byte ${String(startBytes)} of ${listed.disk}.`);
+      const sizeBytes = asked === "rest" ? free.sizeBytes : Number(asked);
+      if (sizeBytes % MiB !== 0 || sizeBytes < 64 * MiB) refuse("space-too-small", "A new partition takes whole MiB, at least 64 MiB.");
+      if (sizeBytes > free.sizeBytes) refuse("space-not-free", "The partition doesn't fit the free space.");
+      const failure = hostFailure("disk.addPartition");
+      if (failure !== undefined) throw new HelperError("CommandFailed", failure);
+      const taken = new Set(layout.partitions.map((partition) => partition.number));
+      let number = 1;
+      while (taken.has(number)) number++;
+      const partition: HostPartition = {
+        number,
+        uuid: randomUUID(),
+        typeGuid: ZFS_TYPE_GUID,
+        startBytes,
+        sizeBytes,
+        fileSystem: null,
+        label: null,
+      };
+      const left = free.sizeBytes - sizeBytes;
+      layouts.set(busId, {
+        ...layout,
+        partitions: [...layout.partitions, partition],
+        freeSpaces: layout.freeSpaces.flatMap((space) =>
+          space !== free ? [space] : left >= 64 * MiB ? [{ startBytes: startBytes + sizeBytes, sizeBytes: left }] : [],
+        ),
+      });
+      return { partition };
+    },
+    // No confirmation check, as for `disk.wipe`. Once the command ran, a host failure is an answer.
+    "partition.clearDestroyedPool": async (args) => {
+      const busId = text(args, "busId");
+      const number = Number(Reflect.get(args, "partition"));
+      const { layout } = await storedGuard(busId, { write: true });
+      const cleared = destroyedLabelOf(busId, number);
+      if (cleared === undefined) return refuse("partition-not-free", `Partition ${String(number)} holds no destroyed pool's label.`);
+      const failure = hostFailure("partition.clearDestroyedPool");
+      if (failure !== undefined) return { ok: false, message: failure, cleared };
+      destroyedLabels.get(busId)?.delete(number);
+      layouts.set(busId, {
+        ...layout,
+        partitions: layout.partitions.map((partition) =>
+          partition.number === number ? { ...partition, fileSystem: null, label: null } : partition,
+        ),
+      });
+      return { ok: true, message: null, cleared };
     },
     // No guards beyond the disk being prepared, as `startTestHelper` runs the helper's own; ZFS's refusals are the fake host's.
     "pool.attachMirrorDisk": async (args) => {
@@ -540,7 +710,7 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost, devices: FakeD
       if (failure !== undefined) return { ok: false, message: failure, disk, goes };
       const { importable } = await poolsOn(listed.disk);
       for (const pool of importable) hidden.add(pool.guid);
-      layouts.set(busId, { sizeBytes: listed.sizeBytes ?? 0, tableType: null, partitions: [], signatures: [] });
+      layouts.set(busId, emptyLayout(listed.sizeBytes ?? 0));
       beingPrepared.add(busId);
       created.set(busId, []);
       return { ok: true, message: null, disk, goes };
@@ -558,14 +728,21 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost, devices: FakeD
       const asked = Array.isArray(sizes) ? sizes.map((size: object) => Reflect.get(size, "sizeBytes")) : [];
       const usable = Math.floor((layout.sizeBytes - GPT_OVERHEAD_BYTES) / MiB) * MiB;
       const fixed = asked.reduce((sum: number, size) => sum + (typeof size === "number" ? size : 0), 0);
-      const partitions: HostPartition[] = asked.map((size, index) => ({
-        number: index + 1,
-        uuid: randomUUID(),
-        typeGuid: ZFS_TYPE_GUID,
-        sizeBytes: typeof size === "number" ? size : usable - fixed,
-        fileSystem: null,
-        label: null,
-      }));
+      let startBytes = MiB;
+      const partitions: HostPartition[] = asked.map((size, index) => {
+        const sizeBytes = typeof size === "number" ? size : usable - fixed;
+        const partition = {
+          number: index + 1,
+          uuid: randomUUID(),
+          typeGuid: ZFS_TYPE_GUID,
+          startBytes,
+          sizeBytes,
+          fileSystem: null,
+          label: null,
+        };
+        startBytes += sizeBytes;
+        return partition;
+      });
       layouts.set(busId, { ...layout, tableType: "gpt", partitions, signatures: [] });
       return { partitions };
     },
@@ -574,6 +751,7 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost, devices: FakeD
       const target: unknown = Reflect.get(args, "device");
       const busId = typeof target === "object" && target !== null ? text(target, "busId") : "";
       const partition: unknown = typeof target === "object" && target !== null ? Reflect.get(target, "partition") : undefined;
+      if (Reflect.get(args, "storedDisk") === true) return createOnStoredDisk(name, busId, Number(partition));
       requirePrepared(busId);
       const pools = [...(await fileSystem.listImportedPools()), ...(await fileSystem.listImportablePools())];
       if (visible(pools).some((pool) => pool.name === name)) {
@@ -606,6 +784,7 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost, devices: FakeD
         number: number_,
         uuid,
         typeGuid: ZFS_TYPE_GUID,
+        startBytes: number_ === 9 ? layout.sizeBytes - 8 * MiB : MiB,
         sizeBytes,
         fileSystem: "zfs_member",
         label: name,
@@ -649,7 +828,7 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost, devices: FakeD
       // As the helper backs a pool out: its labels cleared, and the table ZFS wrote for a Whole disk wiped.
       const layout = layouts.get(busId);
       if (layout !== undefined && wholeDisk) {
-        layouts.set(busId, { sizeBytes: layout.sizeBytes, tableType: null, partitions: [], signatures: [] });
+        layouts.set(busId, emptyLayout(layout.sizeBytes));
       } else if (layout !== undefined) {
         layouts.set(busId, {
           ...layout,
@@ -726,11 +905,38 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost, devices: FakeD
         expiresAt: confirmationExpiry(),
       };
     },
+    /** `partition.clearDestroyedPool`'s confirmation: the old pool's name as its label holds it. */
+    async issueClear(busId: string, number: number) {
+      const { listed, layout } = await storedGuard(busId, { write: false });
+      const partition = layout.partitions.find((candidate) => candidate.number === number);
+      const oldPool = destroyedLabelOf(busId, number);
+      if (partition === undefined || oldPool === undefined) {
+        return refuse("partition-not-free", `Partition ${String(number)} holds no destroyed pool's label.`);
+      }
+      return {
+        confirmationId: randomUUID(),
+        phrase: oldPool.name,
+        preview: {
+          operation: "partition.clearDestroyedPool",
+          busId,
+          fingerprint: listed.fingerprint,
+          disk: listed.model ?? listed.product,
+          partition: { number, uuid: partition.uuid, sizeBytes: partition.sizeBytes },
+          oldPool,
+        },
+        expiresAt: confirmationExpiry(),
+      };
+    },
+    setDestroyedLabel: (busId: string, partition: number, oldPool: DestroyedPool): void => {
+      const labels = destroyedLabels.get(busId) ?? new Map<number, DestroyedPool>();
+      labels.set(partition, oldPool);
+      destroyedLabels.set(busId, labels);
+    },
     knowStoredDisks: (check: typeof isStored): void => {
       isStored = check;
     },
     setLayout: (busId: string, layout: Partial<HostDiskLayout>): void => {
-      layouts.set(busId, { sizeBytes: 1_000_000_000_000, tableType: null, partitions: [], signatures: [], ...layout });
+      layouts.set(busId, { ...emptyLayout(1_000_000_000_000), ...layout });
     },
     refuseDisk: (busId: string, refusal: { readonly reason: "target-in-use" | "target-system"; readonly message: string } | null): void => {
       if (refusal === null) refusals.delete(busId);

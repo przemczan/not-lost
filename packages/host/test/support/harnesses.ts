@@ -14,7 +14,7 @@ import { FakeSmartPort } from "../../src/fakes/smart.ts";
 import { FakeSmbPort } from "../../src/fakes/smb.ts";
 import { FakeUsbPort } from "../../src/fakes/usb.ts";
 import { FakeZfsHost } from "../../src/fakes/zfsHost.ts";
-import { FakeDiskPreparation, fakeWholeDiskRef } from "../../src/fakes/diskPreparation.ts";
+import { FakeDiskPreparation, fakeWholeDiskRef, type FakePartitionSeed } from "../../src/fakes/diskPreparation.ts";
 import { MIB } from "../../src/ports/diskPreparation.ts";
 import { RealDiskPreparationPort } from "../../src/real/diskPreparation.ts";
 import { RealRsyncPort } from "../../src/real/rsync.ts";
@@ -23,7 +23,7 @@ import { RealSmbPort } from "../../src/real/smb.ts";
 import { RealUsbPort } from "../../src/real/usb.ts";
 import { createCommandRunner, type CommandResult } from "../../src/real/runner.ts";
 import { readFixture } from "./fixture.ts";
-import { DiskSimulator } from "./diskSimulator.ts";
+import { DiskSimulator, type SimulatedPartitionSeed } from "./diskSimulator.ts";
 import { RecordingRunner } from "./recordingRunner.ts";
 
 export const hasRsync = spawnSync("rsync", ["--version"], { stdio: "ignore" }).status === 0;
@@ -235,6 +235,11 @@ function usedDiskPartitions(sizeBytes: number) {
   ];
 }
 
+/** An MBR's one partition, a quarter of the disk from 1 MiB. */
+function mbrDiskPartitions(sizeBytes: number) {
+  return [{ startBytes: MIB, sizeBytes: Math.floor(sizeBytes / 4 / MIB) * MIB, typeGuid: LINUX_DATA_TYPE }];
+}
+
 /** `sdb`, `sdc`, …: a contract case adds a disk or two, far from `sdz`. */
 function diskNames() {
   let next = "b".codePointAt(0) ?? 0;
@@ -244,9 +249,9 @@ function diskNames() {
 export async function fakeDiskPreparationHarness(): Promise<DiskPreparationHarness> {
   const port = new FakeDiskPreparation();
   const nextName = diskNames();
-  const add = (sizeBytes: number, partitions: { sizeBytes: number; typeGuid: string }[], usbLink = true) => {
+  const add = (sizeBytes: number, partitions: FakePartitionSeed[], usbLink = true, tableType?: "dos") => {
     const name = nextName();
-    port.addDisk({ name, sizeBytes, partitions, usbLink });
+    port.addDisk({ name, sizeBytes, partitions, usbLink, ...(tableType === undefined ? {} : { tableType }) });
     return Promise.resolve(name);
   };
   return {
@@ -254,6 +259,12 @@ export async function fakeDiskPreparationHarness(): Promise<DiskPreparationHarne
     acceptsLoopDevices: false,
     addBlankDisk: (sizeBytes) => add(sizeBytes, []),
     addUsedDisk: (sizeBytes) => add(sizeBytes, usedDiskPartitions(sizeBytes)),
+    addDiskWithPartitions: (sizeBytes, partitions) =>
+      add(
+        sizeBytes,
+        partitions.map((partition) => ({ ...partition, typeGuid: LINUX_DATA_TYPE })),
+      ),
+    addMbrDisk: (sizeBytes) => add(sizeBytes, mbrDiskPartitions(sizeBytes), true, "dos"),
     addDiskWithoutUsbLink: (sizeBytes) => add(sizeBytes, [], false),
     usbLinkOf: (disk) => fakeWholeDiskRef(disk),
     cleanup: () => Promise.resolve(),
@@ -273,9 +284,9 @@ export async function simulatedDiskPreparationHarness(): Promise<DiskPreparation
   const byId = path.join(devRoot, "disk/by-id");
   await mkdir(byId, { recursive: true });
   const nextName = diskNames();
-  const add = async (sizeBytes: number, partitions?: { sizeBytes: number; typeGuid: string }[], usb = true) => {
+  const add = async (sizeBytes: number, partitions?: SimulatedPartitionSeed[], usb = true, tableType?: "dos") => {
     const name = nextName();
-    simulator.addDisk(name, sizeBytes, partitions);
+    simulator.addDisk(name, sizeBytes, partitions, tableType === undefined ? {} : { tableType });
     await writeFile(path.join(devRoot, name), "");
     await writeFile(path.join(devRoot, `${name}1`), "");
     const links = usb
@@ -290,6 +301,12 @@ export async function simulatedDiskPreparationHarness(): Promise<DiskPreparation
     acceptsLoopDevices: false,
     addBlankDisk: (sizeBytes) => add(sizeBytes),
     addUsedDisk: (sizeBytes) => add(sizeBytes, usedDiskPartitions(sizeBytes)),
+    addDiskWithPartitions: (sizeBytes, partitions) =>
+      add(
+        sizeBytes,
+        partitions.map((partition) => ({ ...partition, typeGuid: LINUX_DATA_TYPE })),
+      ),
+    addMbrDisk: (sizeBytes) => add(sizeBytes, mbrDiskPartitions(sizeBytes), true, "dos"),
     addDiskWithoutUsbLink: (sizeBytes) => add(sizeBytes, undefined, false),
     usbLinkOf: (disk) => `/dev/disk/by-id/${simulatedUsbLink(disk)}`,
     cleanup: () => rm(devRoot, { recursive: true, force: true }),

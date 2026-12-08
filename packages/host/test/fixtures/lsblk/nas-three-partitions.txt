@@ -1,5 +1,6 @@
-# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE /dev/sdb, a 124 GB USB flash drive Prepare a disk partitioned in three, a pool on each
+# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE,START,LOG-SEC /dev/sdb, a 124 GB USB flash drive Prepare a disk partitioned in three, a pool on each
 # Recorded on the NAS (NotLost 1.16.0, OpenZFS 2.4.4-pve1, Debian 13.8) on 2026-12-08; disk serials replaced by zeros.
+# Recorded without START and LOG-SEC; those added by hand: 512-byte sectors, each partition right after the one before from sector 2048, as Prepare a disk writes them.
 {
    "blockdevices": [
       {
@@ -10,6 +11,8 @@
          "fstype": null,
          "label": null,
          "pttype": "gpt",
+         "start": null,
+         "log-sec": 512,
          "children": [
             {
                "name": "sdb1",
@@ -18,7 +21,9 @@
                "size": 59999518720,
                "fstype": "zfs_member",
                "label": "accept-a",
-               "pttype": "gpt"
+               "pttype": "gpt",
+               "start": 2048,
+               "log-sec": 512
             },{
                "name": "sdb2",
                "partuuid": "fea75610-cfdf-41d5-a3ed-1dc4df0226bd",
@@ -26,7 +31,9 @@
                "size": 58999177216,
                "fstype": "zfs_member",
                "label": "accept-b",
-               "pttype": "gpt"
+               "pttype": "gpt",
+               "start": 117188608,
+               "log-sec": 512
             },{
                "name": "sdb3",
                "partuuid": "a2cb7aa5-e427-4894-b40f-e75a217fc6e9",
@@ -34,7 +41,9 @@
                "size": 4983864832,
                "fstype": "zfs_member",
                "label": "accept-c",
-               "pttype": "gpt"
+               "pttype": "gpt",
+               "start": 232421376,
+               "log-sec": 512
             }
          ]
       }

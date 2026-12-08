@@ -1,0 +1,30 @@
+# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE,START,LOG-SEC /dev/sdc, a 4 TB USB disk whose bridge reports 4096-byte logical sectors, a GPT with one 1 TiB partition at 1 MiB; START still counts 512-byte sectors
+# Hand-written from util-linux's documented output format (lsblk(8) --json, and the kernel's sysfs start); the Acceptance Task re-records it on the NAS.
+{
+   "blockdevices": [
+      {
+         "name": "sdc",
+         "partuuid": null,
+         "parttype": null,
+         "size": 4000787030016,
+         "fstype": null,
+         "label": null,
+         "pttype": "gpt",
+         "start": null,
+         "log-sec": 4096,
+         "children": [
+            {
+               "name": "sdc1",
+               "partuuid": "5b1c9e2d-7f40-4a8b-9c3d-2e1f0a9b8c7d",
+               "parttype": "6a898cc3-1dd2-11b2-99a6-080020736631",
+               "size": 1099511627776,
+               "fstype": "zfs_member",
+               "label": "archive",
+               "pttype": "gpt",
+               "start": 2048,
+               "log-sec": 4096
+            }
+         ]
+      }
+   ]
+}

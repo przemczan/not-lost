@@ -30,7 +30,7 @@ Disks ──► Add disk (dialog) ──► Disk
       ├─► Disk, Pool (each Pool in the row)
       └─► Pool › Files, Pool › Snapshots, Disk › Settings (row menu)
 Disk: Overview │ Settings   (link tabs)
-  Overview ──► Pool (Partitions and pools card), Run (queue, recent runs)
+  Overview ──► Pool (Partitions and pools card), Add a pool, Run (queue, recent runs)
   Settings ──► Remove disk (confirmation dialog), Pool › Sync jobs (has-jobs)
 Pool: Overview │ Datasets │ Zvols │ Sync jobs │ Snapshots │ Files │ Settings   (link tabs)
   Overview ──► Disk, Run, Add a mirror disk, Replace a mirror disk
@@ -337,7 +337,8 @@ badge, and its model and size. Its Pools have their own page, [Pool](#pool).
     (Not imported, Imported, Degraded, or the Pool's problem) and Space (`QuotaMeter`). Partitions
     are read from the host while the Disk is awake; asleep, the card shows the Pools from what is
     stored, with their Partition, and says the sizes are read when it wakes. A Disk with one
-    Whole-disk Pool has one row and **Open pool**;
+    Whole-disk Pool has one row and **Open pool**. **Add a pool** sits at the card's head, and opens
+    [Add a pool](#add-a-pool);
   - **Queue:** the runs in progress and queued on each of its Pools, in order, with the Pool named
     when the Disk holds more than one;
   - **Recent runs,** with the New badge of a notice, likewise;
@@ -357,6 +358,11 @@ badge, and its model and size. Its Pools have their own page, [Pool](#pool).
     while any of them has a run queued or running. While a browse session is open on one, it asks
     "End browsing and sleep?" first; while one is scrubbing, "Stop the scrub and sleep?".
   - **Cancel run** on a queued run, after a confirm dialog.
+  - **Add a pool**, on the Partitions and pools card. Once the layout is read, it is disabled with
+    its reason under the card when the Disk offers no space: "Add a pool needs a GPT partition
+    table, and this disk has an MBR table or none." (`wrong-table`), "A pool uses the whole disk, so
+    there is no room for another." (`whole-disk-pool`), "No free space or empty partition is left on
+    this disk." (`no-space`). Asleep, it is offered, as the page reads the Disk itself.
   - Open a Pool.
 - **States:** awake with a run in progress; awake, browsing; asleep; waking (an indeterminate bar,
   the time so far against the wait limit, and the steps: power on per Disk, then waiting for and
@@ -364,7 +370,59 @@ badge, and its model and size. Its Pools have their own page, [Pool](#pool).
   (unplugged); which disk (two disks with no serial: pick one by port); a Pool problem on one of its
   Pools (a warning alert naming the Pool, with Open pool; the problem itself is resolved on the
   Pool); loading; error.
-- **Leads to:** Pool, Run.
+- **Leads to:** Pool, Run, Add a pool.
+
+#### Add a pool
+
+`/disks/:diskId/add-pool`, a page laid out like [Prepare a disk](#prepare-a-disk); `?additionId=`
+once the Add has started. [platform 0017](../platform/decisions/0017-adding-a-pool-to-an-added-disk.md),
+[platform 0016](../platform/decisions/0016-guards-for-destructive-operations.md#typed-confirmations).
+
+- **Purpose:** a new Single Pool on a Disk that is already added: in the free space of its GPT, on an
+  empty Partition, or on a Partition left by a destroyed pool. One Pool per Add.
+- **Header:** the breadcrumbs "Disks › Backup A › Add a pool"; the title "Add a pool", with the
+  Disk's label and size as its description. On entry the page reads the Disk's spaces, which wakes
+  its power only; its Pools aren't imported for it.
+- **Steps:** a `Timeline` of Space, Pool and Create, toned as Prepare's. Each card's Back out says
+  nothing has changed on the disk, with **Cancel** back to Disk › Overview.
+  1. **Space:** a `DiskLayoutBar` of the Disk's Partitions and free space, then a `RadioGroup`, by
+     start: **Free space** with its size; **Partition 2**, "400 GB · Empty"; **Partition 3**, "600 GB
+     · Destroyed pool `old-backup`: its label is cleared first". Partitions that can't be used are
+     disabled with why: "Holds a file system: ext4" (`file-system`), "Holds the pool `tank`"
+     (`pool-label`, the Disk's own Pools included), "Holds the destroyed pool `old`, which this host
+     still knows" (`known-pool`), "Holds data NotLost doesn't recognise: crypto_LUKS"
+     (`unknown-signature`). Free space asks its size: **Rest of the free space** (the default, with
+     its size) or **A size**, in GB or TB, rounded down to whole MiB; errors: "A pool needs at least
+     64 MiB.", "Larger than the free space (500 GB). To use all of it, choose Rest of the free
+     space.". When the Disk offers nothing, or a Pool on it is in use,
+     a warning alert says why (as `blocked` names it: not plugged in, no GPT, a Whole-disk Pool, no
+     space, a run, browsing, a scrub, a resilver, open read-only, or another flow on the Disk), with
+     **Check again** for the ones that pass (a failed check says so in the alert), and nothing is
+     offered.
+  2. **Pool:** the **Pool name** `Input`, checked as it is typed as Prepare checks names, and the
+     "Pool defaults" `Disclosure` (Single, ashift 12, lz4, access time off). **Back** and
+     **Continue**.
+  3. **Create:** the Disk, the space, the Pool's name and Single, then an info alert: the Disk's other
+     Pools (`tank`, `media`) are exported while the pool is added, and imported again afterwards,
+     even if adding fails; runs on the Disk wait. **Add pool** starts it. On a destroyed pool's
+     Partition the button is **Add pool…**, danger-toned, and opens the
+     [typed confirmation dialog](#typed-confirmation-dialog) for `partition.clearDestroyedPool`
+     first; the Add starts with the confirmation. A refusal (a name taken on the host, a Pool now in
+     use) shows the server's message on the card; one inside the dialog closes it, unless the
+     confirmation is to be asked for again.
+- **While it runs:** a `StepList` of the host's steps, only those this Add takes: exporting the
+  Disk's other Pools (named), writing the Partition or clearing the destroyed pool's label, creating
+  the Pool, importing the other Pools again. The page polls the Add; leaving doesn't stop it.
+- **Done:** a success alert "`media` is added to Backup A.", each exported Pool "imported again",
+  with **Create sync job** and **Open pool**.
+- **Failed:** a danger alert with the host's message, each exported Pool imported again or "not
+  imported again" with the host's message (that Pool then shows the `failed` problem), and **Try
+  again**, which reads the Disk's spaces again and goes back to Space, keeping the name. Back out:
+  that the other Pools are imported again, or naming those that aren't, and **Cancel**.
+- **States:** loading ("Reading the disk…"); error; resumed from `?additionId=`, which shows the
+  Add as stored, without reading the Disk's spaces again; an `additionId` not stored offers
+  **Open disk** and **Start again**.
+- **Leads to:** Pool, Create sync job, Disk.
 
 #### Disk health dialog
 
@@ -812,8 +870,8 @@ The root dataset can't be destroyed on Pool › Datasets: destroying it is destr
 ## Typed confirmation dialog
 
 One `Dialog` with `tone="danger"` for every operation that needs a typed confirmation:
-`disk.wipe`, `pool.destroy`, `dataset.destroy`, `zvol.destroy`, `zvol.resize` to a smaller size and
-`pool.replaceMirrorDisk`. [platform 0016](../platform/decisions/0016-guards-for-destructive-operations.md#typed-confirmations),
+`disk.wipe`, `pool.destroy`, `dataset.destroy`, `zvol.destroy`, `zvol.resize` to a smaller size,
+`pool.replaceMirrorDisk` and `partition.clearDestroyedPool`. [platform 0016](../platform/decisions/0016-guards-for-destructive-operations.md#typed-confirmations),
 [helper spec](../platform/helper-spec.md#typed-confirmations); mock:
 [storage-management.html](storage-management.html#f18), the states in
 [frame 19](storage-management.html#f19).
@@ -823,7 +881,7 @@ One `Dialog` with `tone="danger"` for every operation that needs a typed confirm
 - **Shows:**
   - the title as a question naming the target: "Wipe WD Elements 25A3?", "Destroy pool
     `external-backup`?", "Destroy dataset `external-backup/pve`?", "Destroy zvol …?", "Shrink zvol
-    …?", "Replace Backup B in `mirror-pool`?";
+    …?", "Replace Backup B in `mirror-pool`?", "Clear the label of `old-backup`?";
   - one sentence on what happens and that it can't be undone. A wipe says the data is removed, not
     destroyed beyond recovery: it isn't a secure erase;
   - **What goes**, the helper's preview, as a compact `DataTable` or list with counts and sizes:
@@ -835,14 +893,16 @@ One `Dialog` with `tone="danger"` for every operation that needs a typed confirm
       first 5 of each kind with "and 9 more snapshots", then the bytes freed;
     - zvol shrink: its size now and after, and the bytes lost past the new end;
     - mirror-disk replace: the Pool, the side that leaves (its Disk and vdev GUID) and the new disk;
+    - destroyed pool's label clear: the Disk (name, USB port, fingerprint), the Partition (number,
+      size, unique id) and the destroyed pool's name and GUID, as read from its label;
   - **Type `<phrase>` to confirm:** the phrase is the disk's name as Prepare shows it (its model,
     else its USB product name) for a wipe, the Pool's name for pool destroy and mirror-disk
-    replace, and the full name for a Dataset or Zvol. It shows in a mono `Badge`, with no Copy
+    replace, the destroyed pool's name as its label holds it for a label clear, and the full name for a Dataset or Zvol. It shows in a mono `Badge`, with no Copy
     button so that it is typed, then an `Input` (mono, no autocomplete or spell check);
   - a footnote: "This confirmation expires at 14:35, 5 minutes after it was shown. The wipe is
     written to the audit log."
   - **Cancel** and the danger button named for the action (Wipe disk, Destroy pool, Destroy
-    dataset, Destroy zvol, Shrink zvol, Replace disk).
+    dataset, Destroy zvol, Shrink zvol, Replace disk, Clear label and add pool).
 - **Behaviour:** the button stays disabled until the typed text, trimmed, equals the phrase exactly,
   case and all. The screen checks it only to enable the button; the helper decides. Paste is
   allowed. Enter submits once the button is enabled.
@@ -1029,8 +1089,8 @@ A card titled Schedule on [Sync jobs](#sync-jobs), the [Overview](#overview) and
   Pool, or both as "`external-backup` on External backup"; for a disk being prepared, its model),
   Result and Detail; a Disk and Pool filter; Previous and Next pages. The entries are snapshot
   removals, prunes, protects and unprotects, Import anyway, Delete sync job, the files a mirror run
-  deleted, and Wipe disk, Destroy pool, Destroy dataset, Destroy zvol, Shrink zvol and Replace
-  mirror disk. A snapshot entry's Detail names each `dataset@name` and its result, and marks Other
+  deleted, and Wipe disk, Destroy pool, Destroy dataset, Destroy zvol, Shrink zvol, Replace
+  mirror disk, Clear destroyed pool's label and Add a pool. A snapshot entry's Detail names each `dataset@name` and its result, and marks Other
   snapshots "not made by NotLost". A storage entry's Detail is the preview's summary ("3 datasets,
   1 zvol, 42 snapshots, 1.2 TB"), the identity that can't be looked up later (a GUID, a full name, a
   disk's fingerprint and bus id) and, on failure, the host's message. Detail shows one line, cut off

@@ -1,4 +1,4 @@
-import type { PoolLayout } from "../../ports/fileSystem.ts";
+import type { DeviceLabelState, PoolLayout } from "../../ports/fileSystem.ts";
 
 /** One vdev of a label's `vdev_tree`: the top-level vdev that holds the device read, and its children. */
 export interface LabelVdev {
@@ -18,6 +18,8 @@ export interface ZfsLabel {
   readonly poolName: string;
   /** Decimal text, as a pool GUID. */
   readonly poolGuid: string;
+  /** The label's own pool `state:`: 0 active, 1 exported, 2 destroyed; any other, or none, `other`. */
+  readonly state: DeviceLabelState;
   /** The GUID of the leaf vdev the label is on. */
   readonly vdevGuid: string;
   /** How many top-level vdevs the pool has, log devices included; cache and spare devices are not counted. */
@@ -122,6 +124,9 @@ export function parseZdbLabel(output: string): ZfsLabel | null {
   return null;
 }
 
+/** ZFS's `pool_state_t` values NotLost tells apart; a spare, a cache device and the rest are `other`. */
+const LABEL_STATES: Partial<Record<string, DeviceLabelState>> = { "0": "active", "1": "exported", "2": "destroyed" };
+
 function labelOf(tree: Node): ZfsLabel | null {
   const poolGuid = tree.values.get("pool_guid");
   const vdevGuid = tree.values.get("guid");
@@ -133,6 +138,7 @@ function labelOf(tree: Node): ZfsLabel | null {
   return {
     poolName: tree.values.get("name") ?? "",
     poolGuid,
+    state: LABEL_STATES[tree.values.get("state") ?? ""] ?? "other",
     vdevGuid,
     vdevChildren: Number.isSafeInteger(vdevChildren) ? vdevChildren : 0,
     topLevel,

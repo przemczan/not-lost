@@ -23,6 +23,7 @@ import { HealthReads } from "./health-reads.ts";
 import { readDiskLayout } from "./layout.ts";
 import { poolsOfDisk, requireDisk, requirePool } from "./links.ts";
 import { MirrorDiskChanges } from "./mirror-disk.ts";
+import { PoolAdditions } from "./pool-addition.ts";
 import { PoolSide } from "./pool-side.ts";
 import { PoolStatusReads } from "./pool-status.ts";
 import { Preparations } from "./preparation.ts";
@@ -37,6 +38,7 @@ import type {
   LeaseId,
   ManualSleepOptions,
   MirrorDiskFlows,
+  PoolAdditionFlows,
   PoolLeases,
 } from "./types.ts";
 
@@ -52,11 +54,13 @@ class DevicesService implements DiskDevices {
   readonly leases: PoolLeases;
   readonly preparations: DiskPreparations;
   readonly mirrorDisks: MirrorDiskFlows;
+  readonly poolAdditions: PoolAdditionFlows;
   readonly #core: DevicesCore;
   readonly #pools: PoolSide;
   readonly #status: PoolStatusReads;
   readonly #disks: DiskSide;
   readonly #additions: Additions;
+  readonly #poolAdditions: PoolAdditions;
   #rebuilt = false;
 
   constructor(options: DiskDevicesOptions) {
@@ -108,6 +112,14 @@ class DevicesService implements DiskDevices {
     });
     this.preparations = preparations;
     this.mirrorDisks = new MirrorDiskChanges({ core, status: this.#status, preparations });
+    this.#poolAdditions = new PoolAdditions({
+      core,
+      pools: this.#pools,
+      sleepIdleDisks: (diskIds) => {
+        this.#disks.sleepIdleDisks(diskIds);
+      },
+    });
+    this.poolAdditions = this.#poolAdditions;
     this.ready = core.presence.start();
   }
 
@@ -286,6 +298,9 @@ class DevicesService implements DiskDevices {
     const core = this.#core;
     if (core.closed) return;
     const { snapshot, helperAvailable } = core.presence;
+    // At start, when the helper connects again, and after a re-import it didn't answer: an Add a pool cut short
+    // imports its exported Pools again. One this process is still running is left alone.
+    if (snapshot !== null && helperAvailable) void this.#poolAdditions.resume().catch(() => undefined);
     const disks = listDisks(core.db);
     const pools = listPools(core.db);
     if (snapshot !== null && helperAvailable) {

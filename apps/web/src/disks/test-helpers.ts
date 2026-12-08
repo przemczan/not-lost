@@ -353,8 +353,16 @@ export function makePreparation(overrides: Partial<DiskPreparation> = {}): DiskP
     startAgain: false,
     diskGone: false,
     partitions: [
-      { number: 1, uuid: "a1", typeGuid: "0FC63DAF", sizeBytes: 500_000_000_000, fileSystem: "ext4", label: null },
-      { number: 2, uuid: "a2", typeGuid: "6A898CC3", sizeBytes: 3_500_000_000_000, fileSystem: "zfs_member", label: "old-backup" },
+      { number: 1, uuid: "a1", typeGuid: "0FC63DAF", startBytes: 1_048_576, sizeBytes: 500_000_000_000, fileSystem: "ext4", label: null },
+      {
+        number: 2,
+        uuid: "a2",
+        typeGuid: "6A898CC3",
+        startBytes: 500_001_048_576,
+        sizeBytes: 3_500_000_000_000,
+        fileSystem: "zfs_member",
+        label: "old-backup",
+      },
     ],
     poolsFound: ["old-backup"],
     wiped: null,

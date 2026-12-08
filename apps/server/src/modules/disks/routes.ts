@@ -1,4 +1,9 @@
 import {
+  getPoolAdditionRoute,
+  getPoolSpaceRoute,
+  poolAdditionParamsSchema,
+  startPoolAdditionRoute,
+  type PoolAdditionErrorCode,
   addPreparedDiskRoute,
   attachMirrorDiskRoute,
   getMirrorDiskRoute,
@@ -61,6 +66,7 @@ import {
   DiskRemoveError,
   MirrorDiskError,
   MirrorDiskLostError,
+  PoolAdditionError,
   PoolDestroyError,
   PreparationError,
   type DiskDevices,
@@ -155,6 +161,22 @@ const mirrorDiskStatus: Partial<Record<MirrorDiskErrorCode, 404 | 502 | 503>> = 
 function refuseMirrorDisk(reply: FastifyReply, error: unknown): void {
   if (!(error instanceof MirrorDiskError)) throw error;
   void reply.code(mirrorDiskStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
+}
+
+/** Every other code is a refusal before any host command: 409 (platform 0017). */
+const poolAdditionStatus: Partial<Record<PoolAdditionErrorCode, 404 | 502 | 503>> = {
+  "not-found": 404,
+  "export-failed": 502,
+  "partition-failed": 502,
+  "clear-failed": 502,
+  "create-failed": 502,
+  "helper-unavailable": 503,
+};
+
+/** Sends Add a pool's refusal or failure as its status and `{code, message}`; anything else is rethrown (500). */
+function refusePoolAddition(reply: FastifyReply, error: unknown): void {
+  if (!(error instanceof PoolAdditionError)) throw error;
+  void reply.code(poolAdditionStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
 }
 
 /** A pool name outside ZFS's rules is `invalid-name` (devices 0006); anything else as `answerValidation` says. */
@@ -616,6 +638,62 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
 
   registerPreparationRoutes(app, disks);
   registerMirrorDiskRoutes(app, disks);
+  registerPoolAdditionRoutes(app, disks);
+}
+
+/** Add a pool's routes (platform 0017), from their contracts. */
+function registerPoolAdditionRoutes(app: FastifyInstance, disks: DiskDevices): void {
+  const typed = app.withTypeProvider<ZodTypeProvider>();
+  const { poolAdditions } = disks;
+
+  typed.route({
+    method: getPoolSpaceRoute.method,
+    url: getPoolSpaceRoute.path,
+    schema: { params: diskIdParamsSchema, response: { 200: getPoolSpaceRoute.response, ...preparationErrorSchemas } },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await poolAdditions.space(request.params.diskId);
+      } catch (error) {
+        refusePoolAddition(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: startPoolAdditionRoute.method,
+    url: startPoolAdditionRoute.path,
+    schema: {
+      params: diskIdParamsSchema,
+      body: startPoolAdditionRoute.body,
+      response: { 202: startPoolAdditionRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerPoolsValidation,
+    handler: async (request, reply) => {
+      try {
+        const addition = await poolAdditions.start(request.params.diskId, request.body);
+        void reply.code(202).send(addition);
+        return undefined;
+      } catch (error) {
+        refusePoolAddition(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: getPoolAdditionRoute.method,
+    url: getPoolAdditionRoute.path,
+    schema: { params: poolAdditionParamsSchema, response: { 200: getPoolAdditionRoute.response, ...errorSchemas } },
+    errorHandler: answerValidation,
+    handler: (request, reply) => {
+      const addition = poolAdditions.get(request.params.additionId);
+      if (addition !== null) return addition;
+      void reply.code(404).send(notFoundBody);
+      return undefined;
+    },
+  });
 }
 
 /** Add a mirror disk and Replace a mirror disk's routes (devices spec), from their contracts. */

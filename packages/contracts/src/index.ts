@@ -6,6 +6,7 @@ export * from "./disks.ts";
 export * from "./disk-events.ts";
 export * from "./preparation.ts";
 export * from "./mirror-disk.ts";
+export * from "./pool-addition.ts";
 export * from "./error.ts";
 export * from "./health.ts";
 export * from "./notices.ts";

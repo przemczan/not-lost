@@ -1,0 +1,36 @@
+# source: `zdb -l /dev/sdb2` after `zpool destroy accept-b`, the pool of nas-partition-single.txt, whose labels stay with the pool state DESTROYED (2)
+# Derived from nas-partition-single.txt, recorded on the NAS (NotLost 1.16.0, OpenZFS 2.4.4-pve1, Debian 13.8) on 2026-12-08, with state 2; the next acceptance on the NAS re-records it.
+------------------------------------
+LABEL 0
+------------------------------------
+    version: 5000
+    name: 'accept-b'
+    state: 2
+    txg: 30
+    pool_guid: 8695454736328299250
+    errata: 0
+    min_alloc: 4096
+    max_alloc: 4096
+    hostid: 68742937
+    hostname: 'pve-nas'
+    top_guid: 8181961632506193830
+    guid: 8181961632506193830
+    vdev_children: 1
+    vdev_tree:
+        type: 'disk'
+        id: 0
+        guid: 8181961632506193830
+        path: '/dev/disk/by-partuuid/fea75610-cfdf-41d5-a3ed-1dc4df0226bd'
+        whole_disk: 0
+        metaslab_array: 69
+        metaslab_shift: 29
+        ashift: 12
+        asize: 58994458624
+        min_alloc: 4096
+        is_log: 0
+        create_txg: 4
+    features_for_read:
+        com.delphix:hole_birth
+        com.delphix:embedded_data
+        com.klarasystems:vdev_zaps_v2
+    labels = 0 1 2 3

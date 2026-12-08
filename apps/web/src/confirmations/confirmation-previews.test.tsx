@@ -51,6 +51,29 @@ describe("Confirmation previews", () => {
     expect(screen.getByText("No partition or pool was found on it.")).toBeTruthy();
   });
 
+  it("shows a destroyed pool's label clear: the disk, the Partition and the old pool's name and GUID", () => {
+    render(
+      <div>
+        {renderConfirmationPreview({
+          operation: "partition.clearDestroyedPool",
+          busId: "2-1",
+          fingerprint: "1058:2621:WX12",
+          disk: "WD Elements 2TB",
+          partition: { number: 3, uuid: "c3-uuid", sizeBytes: 600_000_000_000 },
+          oldPool: { name: "old-backup", guid: "4242" },
+        })}
+      </div>,
+    );
+    expect(screen.getByText("WD Elements 2TB")).toBeTruthy();
+    const partition = within(screen.getByRole("region", { name: "Partition" }));
+    expect(partition.getByText("3")).toBeTruthy();
+    expect(partition.getByText("600 GB")).toBeTruthy();
+    expect(partition.getByText("c3-uuid")).toBeTruthy();
+    const pool = within(screen.getByRole("region", { name: "Destroyed pool" }));
+    expect(pool.getByText("old-backup")).toBeTruthy();
+    expect(pool.getByText("4242")).toBeTruthy();
+  });
+
   it("shows a pool destroy's name, GUID, sizes, disks and what is in it", () => {
     render(
       <div>

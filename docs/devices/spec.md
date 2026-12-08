@@ -11,6 +11,7 @@ What NotLost v1 does with USB backup disks and the pools on them. Read it for th
 - Keep a mirror pool working with one disk missing, and say so ([0007](decisions/0007-waking-leases-and-degraded-pools.md)).
 - Destroy an added pool; a disk left with no pool is forgotten ([0011](decisions/0011-destroying-a-pool.md)).
 - Remove a disk without destroying its data: its pools that live only on it leave NotLost and stay on the disk, and a mirror with its other side on another disk stays degraded ([0013](decisions/0013-removing-a-disk.md)).
+- Add a pool to an added disk, in free space of its GPT, on an empty partition, or on a partition left by a destroyed pool, exporting its other pools for the while ([platform 0017](../platform/decisions/0017-adding-a-pool-to-an-added-disk.md)).
 - Show each disk's **Health** from its SMART data, read while it is awake and kept while it sleeps ([0005](decisions/0005-disk-health.md)).
 
 ## Behaviour
@@ -48,6 +49,16 @@ For a blank or foreign USB disk with no pool on it ([0006](decisions/0006-disks-
 - **Resume**: `?busId=` opens the preparation at the first step not done. After a helper restart the helper has forgotten which disk is being prepared, so the page shows **Start again**, or **Go on to Add disk** once pools exist. An unplugged disk shows **Disk gone**.
 - **Entry points**: the Disks header, the empty states of Disks and Overview, and **Prepare this disk** on Add disk's refusal when the disk has no pool.
 - **Audit**: a wipe or a pool destroy that reached the host command writes an entry, on success and on failure. `disk-wipe` records the fingerprint, model, size, bus id, what went and the confirmation id; `pool-destroy` the name, GUID and confirmation id. For an added Pool, `pool-destroy` names the Pool and its first Disk and records the name, GUID, layout, size and used, the Disks' labels, the Disks forgotten and the confirmation id ([0011](decisions/0011-destroying-a-pool.md)). A refusal before any command writes none.
+
+## Add a pool
+
+For a Disk that is added already ([platform 0017](../platform/decisions/0017-adding-a-pool-to-an-added-disk.md)). Each Add makes one Single Pool, with Prepare's fixed defaults; several Pools mean several Adds.
+
+- **Space**: the Disk's power is woken, never its Pools, and its spaces are listed: free space of its GPT (whole MiB, at least 64 MiB, sized in GB or TB or the rest of it), an empty Partition, or a Partition left by a destroyed pool. Any other Partition is shown with its reason and never used. A Disk with an MBR or no table (`wrong-table`), a Whole-disk Pool (`whole-disk-pool`) or nothing free (`no-space`) offers none; the Disk page's layout says why.
+- **Refused** with `409`, in this order, while the Disk isn't plugged in (`not-found`), for the space reasons above, while a Pool on it has a run (`run-active`), a browse session (`browsing`), a scrub (`scrub-running`) or a resilver (`resilvering`), or is open read-only (`read-only`), and while Remove disk, a mirror disk flow or another Add holds the Disk (`busy`). The name is checked as in Prepare (`name-taken`, `folder-not-empty`). A destroyed pool's Partition needs a typed confirmation of the old pool's name as its label holds it (`confirmation-required`).
+- **Steps**, on the Disk's queue, each stored as a pool addition before the next: export each imported Pool on the Disk by its GUID; write the new Partition (free space) or clear the old label (destroyed pool); `zpool create`; store the Pool and its member at once, linked to the Disk; import the exported Pools again. The Disk then sleeps as its setting says.
+- **Whatever happens**, the exported Pools are imported again, after a failure at any step and, at server start or when the helper connects again, after a restart. An Add cut short ends `done` when its Pool is stored, else `failed` (`interrupted`). A Pool that can't be imported again shows as not imported with the `failed` problem and the host's message.
+- **Audit**: `partition-clear` for a cleared label (Partition, old pool's name and GUID, confirmation id) and `pool-add` at the Add's end (the space, the Pools exported and whether each was imported again, the host's message on failure). A refusal before any host command writes none.
 
 ## Terms
 

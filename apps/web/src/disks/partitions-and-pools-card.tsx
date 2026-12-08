@@ -1,5 +1,6 @@
 import type { DiskDetail, DiskLayout, DiskLayoutUnreadReason, PoolSummary } from "@notlost/contracts";
 import {
+  Button,
   Card,
   CategorySwatch,
   categoryOfPartition,
@@ -10,9 +11,13 @@ import {
   type DiskLayoutSegment,
   type DiskLayoutSegmentColour,
 } from "@notlost/design-system";
+import { useId } from "react";
+import type * as React from "react";
 import { Link } from "react-router";
 import { poolLayoutLine, poolPath, PoolStateBadge } from "../pools/index.ts";
-import { MISSING_VALUE } from "../ui/index.ts";
+import { MISSING_VALUE, RouterButtonLink } from "../ui/index.ts";
+import { addPoolDisabledTexts } from "./add-pool/add-pool-labels.ts";
+import { addPoolPath } from "./disk-paths.ts";
 import { useDiskLayoutQuery } from "./disk-queries.ts";
 import { formatSize } from "./format-bytes.ts";
 
@@ -151,8 +156,40 @@ function unreadCaption(disk: DiskDetail, layout: DiskLayout | undefined, failed:
 }
 
 /**
+ * Add a pool, at the card's head: disabled with its reason when the layout read says the Disk offers no space (an MBR
+ * table, a Whole-disk Pool, or none left). While the layout isn't read it is offered: the page reads the Disk itself.
+ */
+function useAddPoolAction(disk: DiskDetail, layout: DiskLayout | undefined): { action: React.ReactNode; reason: React.ReactNode } {
+  const reasonId = useId();
+  const block = layout?.read === true ? layout.addPool : null;
+  if (block === null) {
+    return {
+      action: (
+        <RouterButtonLink variant="secondary" size="sm" to={addPoolPath(disk.id)}>
+          Add a pool
+        </RouterButtonLink>
+      ),
+      reason: null,
+    };
+  }
+  return {
+    action: (
+      <Button variant="secondary" size="sm" disabled aria-describedby={reasonId}>
+        Add a pool
+      </Button>
+    ),
+    reason: (
+      <p id={reasonId} className="m-0 type-body-sm text-fg-3">
+        {addPoolDisabledTexts[block]}
+      </p>
+    ),
+  };
+}
+
+/**
  * Partitions and pools: while the Disk is awake, its layout read from the host as a DiskLayoutBar, then a row per
  * partition with the Pool on it; otherwise the Pools as stored, with their Partition, and why the sizes aren't shown.
+ * Add a pool sits at its head.
  */
 export function PartitionsAndPoolsCard({ disk }: { readonly disk: DiskDetail }) {
   const awake = disk.state.power === "awake";
@@ -160,15 +197,23 @@ export function PartitionsAndPoolsCard({ disk }: { readonly disk: DiskDetail }) 
   const layout = awake ? query.data : undefined;
   const rows = layout?.read === true ? readRows(disk, layout) : storedRows(disk);
   const caption = unreadCaption(disk, layout, awake && query.isError);
+  const addPool = useAddPoolAction(disk, layout);
+  const footer =
+    caption === null && addPool.reason === null ? undefined : (
+      <div className="flex flex-col gap-1">
+        {addPool.reason}
+        {caption}
+      </div>
+    );
   if (rows.length === 0) {
     return (
-      <Card title="Partitions and pools">
+      <Card title="Partitions and pools" actions={addPool.action} {...(addPool.reason === null ? {} : { footer: addPool.reason })}>
         <p className="m-0 type-body text-fg-3">No pool on this disk.</p>
       </Card>
     );
   }
   return (
-    <Card title="Partitions and pools" padding="none" footer={caption}>
+    <Card title="Partitions and pools" padding="none" actions={addPool.action} footer={footer}>
       {layout?.read === true && (
         <div className="border-b border-solid border-border-subtle p-card">
           <DiskLayoutBar label="Disk layout" sizeBytes={layout.sizeBytes} segments={layoutSegments(rows, layout.sizeBytes)} />

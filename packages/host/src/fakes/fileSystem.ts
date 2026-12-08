@@ -13,6 +13,7 @@ import {
   type DatasetPropertyChanges,
   type DestroyCandidate,
   type DestroyOutcome,
+  type DeviceLabel,
   type DeviceRef,
   type FileSystemPort,
   type ImportablePool,
@@ -93,6 +94,7 @@ export class FakeFileSystem implements FileSystemPort {
     }
     pool.heldElsewhere = false;
     pool.imported = true;
+    this.devices?.setLabelState(pool.guid, "active");
     pool.readOnly = options !== undefined && "readOnly" in options;
     for (const [name, dataset] of pool.datasets) dataset.mounted = mountsOnImport(pool.datasets, name);
   }
@@ -102,6 +104,7 @@ export class FakeFileSystem implements FileSystemPort {
     for (const dataset of pool.datasets.values()) dataset.mounted = false;
     pool.imported = false;
     pool.readOnly = false;
+    this.devices?.setLabelState(pool.guid, "exported");
   }
   /**
    * An imported Single pool on the device, its root with `compression=lz4` and `atime=off`, and the device marked a
@@ -150,17 +153,21 @@ export class FakeFileSystem implements FileSystemPort {
     datasets.set(name, root);
     root.mounted = mountsOnImport(datasets, name);
     this.state.pools.set(name, pool);
-    this.devices.setPoolSignature(device, name);
+    this.devices.setPoolSignature(device, name, pool.guid);
     return importedPoolOf(pool);
   }
 
-  /** Drops an imported pool with its datasets, snapshots and clones; its device keeps the `zfs_member` label, as in ZFS. */
+  /**
+   * Drops an imported pool with its datasets, snapshots and clones; its device keeps the `zfs_member` label, its state
+   * now destroyed, as in ZFS.
+   */
   async destroyPool(name: string): Promise<void> {
     assertExistingPoolName(name);
     this.failures.check("destroyPool");
     this.state.refuseIfReadOnly(name, `cannot destroy '${name}'`);
-    this.state.requireImportedPool(name);
+    const pool = this.state.requireImportedPool(name);
     this.state.pools.delete(name);
+    this.devices?.setLabelState(pool.guid, "destroyed");
     for (const snapshot of this.state.snapshotsOf(name)) this.state.snapshots.splice(this.state.snapshots.indexOf(snapshot), 1);
     for (const clone of this.state.clones.keys()) if (poolOf(clone) === name) this.state.clones.delete(clone);
   }
@@ -232,7 +239,7 @@ export class FakeFileSystem implements FileSystemPort {
         `invalid vdev specification\nuse '-f' to override the following errors:\n${device} contains a filesystem or a partition table`,
       );
     }
-    this.devices.setPoolSignature(device, pool);
+    this.devices.setPoolSignature(device, pool, this.state.requireImportedPool(pool).guid);
     const { disk, partitionUuid, partitionNumber } = target;
     return { vdevGuid: this.state.nextGuid(), disk, partitionUuid, partitionNumber, wholeDisk: partitionNumber === null };
   }
@@ -550,6 +557,34 @@ export class FakeFileSystem implements FileSystemPort {
     this.failures.check("clearLabels");
     this.devices?.clearPoolSignature(device);
     this.clearedLabels.push(device);
+  }
+
+  /** As `zpool labelclear` without `-f`: clears a destroyed pool's label and refuses any other pool's. */
+  async clearDestroyedPoolLabels(device: DeviceRef): Promise<void> {
+    assertDeviceRef(device);
+    this.failures.check("clearDestroyedPoolLabels");
+    const label = this.devices?.labelAt(device) ?? null;
+    if (label !== null && label.state !== "destroyed") {
+      throw failure(
+        "unknown",
+        `labelclear operation failed.\n\tVdev ${device} is a member (${label.state.toUpperCase()}), of pool "${label.poolName}".\n\tUse '-f' to override the following error:`,
+      );
+    }
+    this.devices?.clearPoolSignature(device);
+    this.clearedLabels.push(device);
+  }
+
+  /** The label the fake disks hold on the device: `createPool` writes it active, export, import and destroy change its state. */
+  async readDeviceLabel(device: DeviceRef): Promise<DeviceLabel | null> {
+    assertDeviceRef(device);
+    this.failures.check("readDeviceLabel");
+    return this.devices?.labelAt(device) ?? null;
+  }
+
+  /** Seeds the label `readDeviceLabel` reads on a Partition of the fake disks, such as a destroyed pool's; null for none. */
+  seedDeviceLabel(device: DeviceRef, label: DeviceLabel | null): void {
+    if (this.devices === null) throw new Error("This fake file system has no disks.");
+    this.devices.setDeviceLabel(device, label);
   }
 }
 

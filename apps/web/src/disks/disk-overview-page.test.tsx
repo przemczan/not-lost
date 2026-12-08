@@ -186,6 +186,7 @@ describe("Disk › Overview", () => {
         { number: 3, sizeBytes: 400_000_000_000, poolId: null },
       ],
       wholeDiskPoolId: null,
+      addPool: null,
     };
     mockApi({ ...serve(makeDisk({ state: awake, pools: [tank, media] })), "GET /api/disks/d1/layout": () => Response.json(layout) });
     renderApp("/disks/d1");
@@ -228,7 +229,13 @@ describe("Disk › Overview", () => {
   });
 
   it("reads the layout once the disk's events say it woke", async () => {
-    const layout: DiskLayout = { read: true, sizeBytes: 2_000_000_000_000, partitions: [], wholeDiskPoolId: "p1" };
+    const layout: DiskLayout = {
+      read: true,
+      sizeBytes: 2_000_000_000_000,
+      partitions: [],
+      wholeDiskPoolId: "p1",
+      addPool: "whole-disk-pool",
+    };
     mockApi({ ...serve(makeDisk()), "GET /api/disks/d1/layout": () => Response.json(layout) });
     renderApp("/disks/d1");
 
@@ -240,7 +247,13 @@ describe("Disk › Overview", () => {
   });
 
   it("keeps a Whole-disk Pool on its one row, with Open pool", async () => {
-    const layout: DiskLayout = { read: true, sizeBytes: 2_000_000_000_000, partitions: [], wholeDiskPoolId: "p1" };
+    const layout: DiskLayout = {
+      read: true,
+      sizeBytes: 2_000_000_000_000,
+      partitions: [],
+      wholeDiskPoolId: "p1",
+      addPool: "whole-disk-pool",
+    };
     mockApi({ ...serve(makeDisk({ state: awake })), "GET /api/disks/d1/layout": () => Response.json(layout) });
     renderApp("/disks/d1");
 
@@ -248,6 +261,55 @@ describe("Disk › Overview", () => {
     expect(await card.findByRole("img", { name: "Disk layout: Whole disk, 2 TB" })).toBeTruthy();
     expect(card.getAllByRole("row")).toHaveLength(2);
     expect(card.getByRole("link", { name: "Open pool tank" }).getAttribute("href")).toBe("/pools/p1");
+  });
+
+  it("offers Add a pool on the Partitions and pools card when the disk has space for one", async () => {
+    const layout: DiskLayout = {
+      read: true,
+      sizeBytes: 4_000_000_000_000,
+      partitions: [{ number: 1, sizeBytes: 2_000_000_000_000, poolId: "p1" }],
+      wholeDiskPoolId: null,
+      addPool: null,
+    };
+    mockApi({ ...serve(makeDisk({ state: awake })), "GET /api/disks/d1/layout": () => Response.json(layout) });
+    const router = renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
+    await card.findByRole("img", { name: /Disk layout/ });
+    const action = card.getByRole("link", { name: "Add a pool" });
+    expect(action.getAttribute("href")).toBe("/disks/d1/add-pool");
+    fireEvent.click(action);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/d1/add-pool"));
+  });
+
+  it("offers Add a pool on an asleep disk, whose layout isn't read: the page reads it", async () => {
+    mockApi(serve(makeDisk()));
+    renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
+    expect(card.getByRole("link", { name: "Add a pool" })).toBeTruthy();
+  });
+
+  it.each([
+    ["wrong-table", "Add a pool needs a GPT partition table, and this disk has an MBR table or none."],
+    ["whole-disk-pool", "A pool uses the whole disk, so there is no room for another."],
+    ["no-space", "No free space or empty partition is left on this disk."],
+  ] as const)("disables Add a pool for %s, saying why", async (block, reason) => {
+    const layout: DiskLayout = {
+      read: true,
+      sizeBytes: 2_000_000_000_000,
+      partitions: block === "whole-disk-pool" ? [] : [{ number: 1, sizeBytes: 2_000_000_000_000, poolId: "p1" }],
+      wholeDiskPoolId: block === "whole-disk-pool" ? "p1" : null,
+      addPool: block,
+    };
+    mockApi({ ...serve(makeDisk({ state: awake })), "GET /api/disks/d1/layout": () => Response.json(layout) });
+    renderApp("/disks/d1");
+
+    const card = within(await screen.findByRole("region", { name: "Partitions and pools" }));
+    const action = await card.findByRole<HTMLButtonElement>("button", { name: "Add a pool" });
+    await waitFor(() => expect(action.disabled).toBe(true));
+    expect(card.getByText(reason).id).toBe(action.getAttribute("aria-describedby"));
+    expect(card.queryByRole("link", { name: "Add a pool" })).toBeNull();
   });
 
   it("says why an awake disk's layout wasn't read", async () => {

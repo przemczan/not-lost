@@ -41,6 +41,7 @@ export function destroyedText(preview: ConfirmationPreview): string {
   if (preview.operation === "disk.wipe") return `${preview.model ?? preview.product} wiped`;
   if (preview.operation === "pool.destroy") return `${preview.pool} destroyed`;
   if (preview.operation === "pool.replaceMirrorDisk") return `Replacing a disk of ${preview.pool}`;
+  if (preview.operation === "partition.clearDestroyedPool") return `${preview.oldPool.name}'s label cleared`;
   const more = preview.goes.datasets.length + preview.goes.zvols.length - 1;
   return `${preview.dataset}${more > 0 ? ` and ${more} more` : ""} destroyed, ${formatSize(preview.reclaimBytes)} freed`;
 }

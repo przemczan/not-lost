@@ -4,6 +4,7 @@ import type {
   DatasetDestroyPreview,
   DiskWipePreview,
   MirrorDiskReplacePreview,
+  PartitionClearPreview,
   PoolDestroyPreview,
   ZvolDestroyPreview,
   ZvolResizePreview,
@@ -213,6 +214,40 @@ export function MirrorDiskReplaceBody({
   );
 }
 
+/** A destroyed pool's label cleared: the Disk, the Partition with its number and size, and the old pool's name and GUID. */
+function PartitionClearBody({ preview }: { readonly preview: PartitionClearPreview }) {
+  return (
+    <>
+      <Facts
+        rows={[
+          { label: "Disk", value: preview.disk },
+          { label: "USB port", value: preview.busId, mono: true },
+          { label: "Fingerprint", value: preview.fingerprint, mono: true },
+        ]}
+      />
+      <section aria-label="Partition" className="flex flex-col gap-1 border-t border-solid border-border-subtle pt-2">
+        <h4 className="m-0 type-caption text-fg-3">Partition</h4>
+        <Facts
+          rows={[
+            { label: "Number", value: String(preview.partition.number) },
+            { label: "Size", value: formatSize(preview.partition.sizeBytes) },
+            { label: "Unique id", value: preview.partition.uuid, mono: true },
+          ]}
+        />
+      </section>
+      <section aria-label="Destroyed pool" className="flex flex-col gap-1 border-t border-solid border-border-subtle pt-2">
+        <h4 className="m-0 type-caption text-fg-3">Destroyed pool</h4>
+        <Facts
+          rows={[
+            { label: "Pool", value: preview.oldPool.name, mono: true },
+            { label: "GUID", value: preview.oldPool.guid, mono: true },
+          ]}
+        />
+      </section>
+    </>
+  );
+}
+
 /** What goes for each operation, as its preview says it; a later operation adds its entry here. */
 export const confirmationPreviews: { readonly [Operation in ConfirmationOperation]: (preview: PreviewOf<Operation>) => React.ReactNode } = {
   "dataset.destroy": (preview) => <DatasetDestroyBody preview={preview} />,
@@ -221,6 +256,7 @@ export const confirmationPreviews: { readonly [Operation in ConfirmationOperatio
   "disk.wipe": (preview) => <DiskWipeBody preview={preview} />,
   "pool.destroy": (preview) => <PoolDestroyBody preview={preview} />,
   "pool.replaceMirrorDisk": (preview) => <MirrorDiskReplaceBody preview={preview} />,
+  "partition.clearDestroyedPool": (preview) => <PartitionClearBody preview={preview} />,
 };
 
 /**
@@ -238,5 +274,6 @@ export function renderConfirmationPreview(preview: ConfirmationPreview): React.R
   if (preview.operation === "zvol.resize") return confirmationPreviews["zvol.resize"](preview);
   if (preview.operation === "disk.wipe") return confirmationPreviews["disk.wipe"](preview);
   if (preview.operation === "pool.replaceMirrorDisk") return confirmationPreviews["pool.replaceMirrorDisk"](preview);
+  if (preview.operation === "partition.clearDestroyedPool") return confirmationPreviews["partition.clearDestroyedPool"](preview);
   return confirmationPreviews["pool.destroy"](preview);
 }

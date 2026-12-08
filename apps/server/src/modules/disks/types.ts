@@ -16,12 +16,16 @@ import type {
   MirrorDiskErrorCode,
   MirrorDiskLostErrorCode,
   MirrorDiskQuery,
+  PoolAddition,
+  PoolAdditionErrorCode,
   PoolDestroyErrorCode,
   PoolDetail,
+  PoolSpaceView,
   PoolScan,
   PoolStatusView,
   PoolSummary,
   RemoveDiskResponse,
+  StartPoolAdditionBody,
   UpdateDiskBody,
   PreparationCandidate,
   UsbDiskListing,
@@ -92,6 +96,17 @@ export class MirrorDiskError extends Error {
   readonly code: MirrorDiskErrorCode;
 
   constructor(code: MirrorDiskErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+  }
+}
+
+/** Why Add a pool was refused or failed (platform 0017); the routes answer each with its status. */
+export class PoolAdditionError extends Error {
+  override name = "PoolAdditionError";
+  readonly code: PoolAdditionErrorCode;
+
+  constructor(code: PoolAdditionErrorCode, message: string, options?: ErrorOptions) {
     super(message, options);
     this.code = code;
   }
@@ -284,6 +299,8 @@ export interface DiskDevices {
   readonly preparations: DiskPreparations;
   /** Add a mirror disk and Replace a mirror disk (devices spec). */
   readonly mirrorDisks: MirrorDiskFlows;
+  /** Add a pool to an added Disk (platform 0017). */
+  readonly poolAdditions: PoolAdditionFlows;
 
   /** Stops the presence poll and the timers. */
   close(): void;
@@ -362,4 +379,17 @@ export interface MirrorDiskFlows {
   ): Promise<MirrorDiskChange>;
   /** "<pool>'s other disk is lost". Throws `MirrorDiskLostError`. */
   markLost(poolId: string, vdevGuid: string): void;
+}
+
+/**
+ * Add a pool to an added Disk (platform 0017): the Disk's spaces, then one Add on the Disk's queue that exports its
+ * Pools, makes the space, creates and stores the Pool, and imports the exported Pools again whatever happens. Each
+ * throws `PoolAdditionError`.
+ */
+export interface PoolAdditionFlows {
+  /** Wakes the Disk's power only and reads its spaces. */
+  space(diskId: string): Promise<PoolSpaceView>;
+  /** Checks the request on the Disk's queue, stores the addition and answers it at `exporting`; the Add goes on after. */
+  start(diskId: string, body: StartPoolAdditionBody): Promise<PoolAddition>;
+  get(additionId: string): PoolAddition | null;
 }

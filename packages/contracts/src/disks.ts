@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { confirmationArgument } from "./helper/confirmation.ts";
+import { poolSpaceBlockSchema } from "./pool-addition.ts";
 import { smartReportSchema } from "./smart.ts";
 
 /**
@@ -444,6 +445,7 @@ export type DiskLayoutUnreadReason = z.infer<typeof diskLayoutUnreadReasonSchema
 /**
  * A Disk's partitions and the Pool on each, read from the host only while the Disk is awake (reading
  * would wake it). `wholeDiskPoolId` is the Pool using the Whole disk, with no partitions of its own.
+ * `addPool` is why Add a pool offers nothing on this Disk, null when it offers a space (platform 0017).
  */
 export const diskLayoutSchema = z.discriminatedUnion("read", [
   z.strictObject({
@@ -451,6 +453,7 @@ export const diskLayoutSchema = z.discriminatedUnion("read", [
     sizeBytes: z.number().int().nonnegative(),
     partitions: z.array(diskLayoutPartitionSchema),
     wholeDiskPoolId: z.string().nullable(),
+    addPool: poolSpaceBlockSchema.nullable(),
   }),
   z.strictObject({ read: z.literal(false), reason: diskLayoutUnreadReasonSchema }),
 ]);

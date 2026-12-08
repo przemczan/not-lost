@@ -1,4 +1,4 @@
-# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE /dev/sdb, a new 1 TB USB disk with nothing on it
+# source: lsblk --json --bytes -o NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE,START,LOG-SEC /dev/sdb, a new 1 TB USB disk with nothing on it
 # Hand-written from util-linux's documented output format (lsblk(8)/wipefs(8) --json); the Acceptance Task re-records it on the NAS.
 {
    "blockdevices": [
@@ -9,7 +9,9 @@
          "size": 1000204886016,
          "fstype": null,
          "label": null,
-         "pttype": null
+         "pttype": null,
+         "start": null,
+         "log-sec": 512
       }
    ]
 }

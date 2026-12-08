@@ -381,6 +381,21 @@ export function assertDestroyTarget(name: string): void {
   if (!name.includes("/")) throw new InvalidDatasetTarget(name, "is a pool's root dataset, which only the pool's destroy removes");
 }
 
+/**
+ * The pool state a device's label holds (ZFS's `pool_state_t`): `active` (0), `exported` (1), `destroyed` (2), and
+ * `other` for any other (a spare, a cache device, uninitialized, unavailable, potentially active).
+ */
+export type DeviceLabelState = "active" | "exported" | "destroyed" | "other";
+
+/** What a device's label says of the pool it was last part of (platform 0017). */
+export interface DeviceLabel {
+  readonly poolName: string;
+  readonly poolGuid: string;
+  readonly state: DeviceLabelState;
+  /** The leaf's own `whole_disk`: the pool was made on the whole disk. */
+  readonly wholeDisk: boolean;
+}
+
 export interface FileSystemPort {
   /** Each pool's `layout` and `members` come from the ZFS label of each of its leaf devices (`zdb -l`), read-only. */
   listImportablePools(): Promise<ImportablePool[]>;
@@ -467,6 +482,17 @@ export interface FileSystemPort {
    * `InvalidBlockDevice` for anything but a `DeviceRef`, before anything is run.
    */
   clearLabels(device: DeviceRef): Promise<void>;
+  /**
+   * Removes a destroyed pool's label from a device, never forced, so the file system itself refuses an active or
+   * exported pool's label (platform 0017). Throws `InvalidBlockDevice` for anything but a `DeviceRef`, before anything
+   * is run, and `ZfsOperationFailed` when the host refuses.
+   */
+  clearDestroyedPoolLabels(device: DeviceRef): Promise<void>;
+  /**
+   * The file system's own label on a device, read-only (`zdb -l`), or `null` when it has none that names a pool.
+   * Throws `InvalidBlockDevice` for anything but a `DeviceRef`, before anything is run.
+   */
+  readDeviceLabel(device: DeviceRef): Promise<DeviceLabel | null>;
   /** The GPT partition type a Partition made for this file system gets. */
   readonly partitionType: string;
 }

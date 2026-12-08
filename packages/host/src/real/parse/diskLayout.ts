@@ -1,7 +1,10 @@
-import type { DiskLayout, DiskSignature, Partition } from "../../ports/diskPreparation.ts";
+import { freeSpacesOf, type DiskLayout, type DiskSignature, type Partition } from "../../ports/diskPreparation.ts";
 
-/** The `lsblk -o` columns `readLayout` asks for; `--json` names each key in lower case. */
-export const LSBLK_COLUMNS = "NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE";
+/** The `lsblk -o` columns `readLayout` asks for; `--json` names each key in lower case, `LOG-SEC` as `log-sec`. */
+export const LSBLK_COLUMNS = "NAME,PARTUUID,PARTTYPE,SIZE,FSTYPE,LABEL,PTTYPE,START,LOG-SEC";
+
+/** `START` counts 512-byte sectors whatever the disk's logical sector size: it is the kernel's own sysfs `start`. */
+const START_UNIT_BYTES = 512;
 
 export interface ParsedPartition extends Partition {
   /** The partition's kernel name, such as `sdb1` or `loop0p1`. */
@@ -24,12 +27,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const records = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(isRecord) : []);
 const textOrNull = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
-/** util-linux 2.33 and later print `--bytes` sizes as JSON numbers, older ones as strings. */
-function bytes(value: unknown, device: string): number {
-  const size = typeof value === "string" ? Number(value) : value;
-  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) throw new Error(`lsblk gave ${device} no size in bytes.`);
-  return size;
+/** util-linux 2.33 and later print numbers (`--bytes` sizes, `START`, `LOG-SEC`) as JSON numbers, older ones as strings. */
+function count(value: unknown, device: string, what: string): number {
+  const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 0) throw new Error(`lsblk gave ${device} no ${what}.`);
+  return number;
 }
+
+const bytes = (value: unknown, device: string): number => count(value, device, "size in bytes");
 
 /**
  * The partition number in a partition's kernel name: `sdb1` is 1 of `sdb`, `loop0p2` is 2 of `loop0`. `null` for a
@@ -43,7 +48,10 @@ export function partitionNumber(disk: string, name: string): number | null {
   return Number(match[1]);
 }
 
-/** `lsblk --json --bytes -o LSBLK_COLUMNS /dev/<disk>`: the disk's size, table type and partitions. */
+/**
+ * `lsblk --json --bytes -o LSBLK_COLUMNS /dev/<disk>`: the disk's size, logical sector size and table type, its
+ * partitions with their starts, and a GPT's free spaces.
+ */
 export function parseLsblkLayout(output: string, disk: string): ParsedLsblkLayout {
   const parsed = parseJson(output, "lsblk");
   const devices = isRecord(parsed) ? parsed["blockdevices"] : undefined;
@@ -61,15 +69,23 @@ export function parseLsblkLayout(output: string, disk: string): ParsedLsblkLayou
       number,
       uuid: textOrNull(child["partuuid"])?.toLowerCase() ?? "",
       typeGuid: textOrNull(child["parttype"])?.toUpperCase() ?? "",
+      startBytes: count(child["start"], name, "start sector") * START_UNIT_BYTES,
       sizeBytes: bytes(child["size"], name),
       fileSystem: textOrNull(child["fstype"]),
       label: textOrNull(child["label"]),
     });
   }
+  const sizeBytes = bytes(root["size"], disk);
+  const logicalSectorBytes = count(root["log-sec"], disk, "logical sector size");
+  if (logicalSectorBytes === 0) throw new Error(`lsblk gave ${disk} no logical sector size.`);
+  const tableType = pttype === "gpt" || pttype === "dos" ? pttype : null;
   return {
-    sizeBytes: bytes(root["size"], disk),
-    tableType: pttype === "gpt" || pttype === "dos" ? pttype : null,
+    sizeBytes,
+    logicalSectorBytes,
+    tableType,
     partitions: partitions.toSorted((a, b) => a.number - b.number),
+    // Only a GPT takes a new Partition (platform 0017): an MBR's gaps are never offered.
+    freeSpaces: tableType === "gpt" ? freeSpacesOf(sizeBytes, partitions) : [],
   };
 }
 

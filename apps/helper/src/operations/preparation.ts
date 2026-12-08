@@ -20,6 +20,7 @@ import { poolFolder } from "../guards/properties.ts";
 import { poolLockKey, usbLockKey } from "../locks.ts";
 import type { Handlers } from "../types.ts";
 import { journalConfirmed, journalConfirmedError, type ConfirmationArgument, type ConfirmedJournalLine } from "./confirmation.ts";
+import { createPoolOnStoredDisk } from "./poolAddition.ts";
 import { diskWipeSteps, poolDestroySteps, wipedDisk } from "./preparationSteps.ts";
 
 type PreparationOperationName = "disk.readLayout" | "disk.wipe" | "disk.writePartitionTable" | "pool.create" | "pool.destroy";
@@ -151,9 +152,12 @@ export function preparationHandlers(context: HelperContext): Handlers<Preparatio
     },
 
     // Single only; never `-f`. `/<name>` is where the pool's root dataset mounts, so a pool named `etc` can't hide /etc.
-    "pool.create": async ({ name, device: { busId, partition } }) => {
+    // With `storedDisk`, on an empty Partition of a stored Disk instead (platform 0017).
+    "pool.create": async ({ name, device, storedDisk }) => {
       const nameProblem = newPoolNameProblem(name);
       if (nameProblem !== null) throw invalidArguments(nameProblem);
+      if (storedDisk === true) return createPoolOnStoredDisk(context, name, device);
+      const { busId, partition } = device;
       return locks.run(usbLockKey(busId), async () => {
         const target = await diskTargets.diskBeingPrepared(busId);
         const ref = await poolDevice(target, busId, partition);

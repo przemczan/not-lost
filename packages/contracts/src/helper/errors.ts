@@ -27,7 +27,10 @@ export type HelperErrorCode = z.infer<typeof helperErrorCodeSchema>;
  * `not-a-zvol`, `invalid-size` (not a whole MiB of at least 1 MiB), `same-size` and `not-a-shrink` (a confirmation
  * asked for a grow) are the zvol operations' (devices 0010). `unsupported-layout`: `pool.attachMirrorDisk` on a pool
  * that isn't Single, or `pool.replaceMirrorDisk` on one that isn't a two-way Mirror. `pool-read-only`: an operation
- * that writes to a pool, on a pool imported read-only (devices 0012).
+ * that writes to a pool, on a pool imported read-only (devices 0012). Add a pool's (platform 0017): `not-stored`, a
+ * disk that isn't a stored Disk; `wrong-table`, no GPT; `whole-disk-pool`; `space-not-free`, a start that isn't a free
+ * space's or a size that doesn't fit it; `space-too-small`, under 64 MiB or not whole MiB; `partition-not-free`, a
+ * Partition that holds anything but what the operation takes.
  */
 export const helperErrorReasons = [
   "source-empty",
@@ -49,6 +52,12 @@ export const helperErrorReasons = [
   "confirmation-stale",
   "unsupported-layout",
   "pool-read-only",
+  "not-stored",
+  "wrong-table",
+  "whole-disk-pool",
+  "space-not-free",
+  "space-too-small",
+  "partition-not-free",
 ] as const;
 
 export const helperErrorReasonSchema = z.enum(helperErrorReasons);

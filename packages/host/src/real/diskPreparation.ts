@@ -4,10 +4,13 @@ import {
   fixedPartitionBytes,
   isEmptyLayout,
   newPartitionsProblem,
+  partitionChanges,
+  planPartitionInFreeSpace,
   usablePartitionBytes,
   type DiskLayout,
   type DiskPreparationPort,
   type NewPartition,
+  type NewPartitionInFreeSpace,
   type Partition,
 } from "../ports/diskPreparation.ts";
 import { isDeviceRef, type DeviceRef } from "../ports/fileSystem.ts";
@@ -108,6 +111,33 @@ export class RealDiskPreparationPort implements DiskPreparationPort {
       );
     }
     return written;
+  }
+
+  async addPartition(disk: string, asked: NewPartitionInFreeSpace): Promise<Partition> {
+    this.assertDiskName(disk);
+    const before = await this.readLayout(disk);
+    const planned = planPartitionInFreeSpace(before, asked);
+    if (typeof planned === "string") throw new DiskPreparationFailed(disk, "invalid-partitions", `${disk}: ${planned}`);
+    const { number, startBytes, sizeBytes } = planned;
+    // sgdisk counts in the disk's logical sectors; both ends are whole MiB, so whole sectors too.
+    const sector = before.logicalSectorBytes;
+    const first = startBytes / sector;
+    const last = (startBytes + sizeBytes) / sector - 1;
+    const typeGuid = asked.typeGuid.toUpperCase();
+    // Never `--clear` (a new table) and never `--force`: the kernel's exclusive open still refuses a disk in use.
+    await this.run(
+      disk,
+      ["sgdisk", `--new=${number}:${first}:${last}`, `--typecode=${number}:${typeGuid}`, `/dev/${disk}`],
+      DISK_WRITE_TIMEOUT_MS,
+    );
+    await this.settle(disk);
+    const after = (await this.readTable(disk)).partitions.map(({ device: _device, ...partition }) => partition);
+    const changes = partitionChanges(before.partitions, after, { number, startBytes, sizeBytes });
+    if (changes.length > 0)
+      throw new DiskPreparationFailed(disk, "layout-changed", `${disk} after writing partition ${number}: ${changes.join("; ")}.`);
+    const added = after.find((partition) => partition.number === number);
+    if (added === undefined) throw new DiskPreparationFailed(disk, "layout-changed", `${disk} shows no partition ${number}.`);
+    return added;
   }
 
   /** Reads the `/dev/disk/by-id/` links udev made, runs nothing. */

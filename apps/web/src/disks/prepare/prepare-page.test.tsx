@@ -35,8 +35,16 @@ const atPools = (overrides: Partial<DiskPreparation> = {}) =>
   wiped({
     step: "pools",
     partitions: [
-      { number: 1, uuid: "b1", typeGuid: "6A898CC3", sizeBytes: 1_000_000_000_000, fileSystem: null, label: null },
-      { number: 2, uuid: "b2", typeGuid: "6A898CC3", sizeBytes: 3_000_000_000_000, fileSystem: null, label: null },
+      { number: 1, uuid: "b1", typeGuid: "6A898CC3", startBytes: 1_048_576, sizeBytes: 1_000_000_000_000, fileSystem: null, label: null },
+      {
+        number: 2,
+        uuid: "b2",
+        typeGuid: "6A898CC3",
+        startBytes: 1_000_001_048_576,
+        sizeBytes: 3_000_000_000_000,
+        fileSystem: null,
+        label: null,
+      },
     ],
     pools: [makePreparationPool({ partition: 1 }), makePreparationPool({ partition: 2, sizeBytes: 3_000_000_000_000 })],
     ...overrides,

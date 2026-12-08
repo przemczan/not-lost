@@ -177,6 +177,60 @@ export const diskHealth = sqliteTable("disk_health", {
   readAt: text("read_at").notNull(),
 });
 
+/** How far an Add a pool got (platform 0017), kept equal to the contracts' `PoolAdditionStep`. */
+export const poolAdditionSteps = [
+  "exporting",
+  "exported",
+  "partition-written",
+  "label-cleared",
+  "pool-created",
+  "reimporting",
+  "done",
+  "failed",
+] as const;
+export type PoolAdditionStepValue = (typeof poolAdditionSteps)[number];
+
+/** The space an Add took, shaped as the contracts' `PoolAdditionSpace`: core doesn't depend on @notlost/contracts. */
+export type StoredPoolAdditionSpace =
+  | { readonly kind: "free-space"; readonly startBytes: number; readonly sizeBytes: number | "rest" }
+  | { readonly kind: "empty-partition" | "destroyed-pool"; readonly number: number };
+
+/** A Pool an Add exported, shaped as the contracts' `PoolAdditionExportedPool`. */
+export interface StoredExportedPool {
+  readonly guid: string;
+  readonly poolId: string | null;
+  readonly name: string;
+  readonly reimported: boolean | null;
+  readonly message: string | null;
+}
+
+/**
+ * An Add a pool on an added Disk (platform 0017), stored before each next step so a restart imports the Pools it
+ * exported again. `exported_pools` is recorded before the first export; `pool_id` is the new Pool once stored.
+ */
+export const poolAdditions = sqliteTable(
+  "pool_additions",
+  {
+    id: text("id").primaryKey(),
+    diskId: text("disk_id")
+      .notNull()
+      .references(() => disks.id, { onDelete: "cascade" }),
+    step: text("step", { enum: poolAdditionSteps }).notNull(),
+    space: text("space", { mode: "json" }).$type<StoredPoolAdditionSpace>().notNull(),
+    poolName: text("pool_name").notNull(),
+    exportedPools: text("exported_pools", { mode: "json" })
+      .$type<StoredExportedPool[]>()
+      .notNull()
+      .default(sql`'[]'`),
+    poolId: text("pool_id").references(() => pools.id, { onDelete: "set null" }),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    startedAt: text("started_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("pool_additions_disk_index").on(table.diskId, table.step)],
+);
+
 /**
  * An SMB share. `address` is the UNC path `//server/share`. The password is stored as a secret blob bound to
  * `id`, `address` and `username` (see docs/platform/helper-spec.md), so changing either needs the password again.

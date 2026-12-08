@@ -195,6 +195,8 @@ export const hostPartitionSchema = z.strictObject({
   uuid: z.string(),
   /** The GPT partition type, upper case. */
   typeGuid: z.string(),
+  /** Where it starts on the disk, in bytes. */
+  startBytes: z.number().int().nonnegative(),
   sizeBytes: z.number().int().nonnegative(),
   /** The file system or member type found on it, such as `zfs_member`; null for none. */
   fileSystem: z.string().nullable(),
@@ -203,11 +205,22 @@ export const hostPartitionSchema = z.strictObject({
 });
 export type HostPartition = z.infer<typeof hostPartitionSchema>;
 
+/** A gap of a GPT a new Partition can take, both ends on whole MiB, at least 64 MiB (platform 0017). */
+export const freeSpaceSchema = z.strictObject({
+  startBytes: z.number().int().nonnegative(),
+  sizeBytes: z.number().int().positive(),
+});
+export type FreeSpace = z.infer<typeof freeSpaceSchema>;
+
 /** A whole disk's partition table, partitions and signatures (platform 0015). */
 export const hostDiskLayoutSchema = z.strictObject({
   sizeBytes: z.number().int().nonnegative(),
+  /** The disk's logical sector size. */
+  logicalSectorBytes: z.number().int().positive(),
   tableType: z.enum(["gpt", "dos"]).nullable(),
   partitions: z.array(hostPartitionSchema).readonly(),
+  /** The free spaces of a GPT, by start; empty for any other table (platform 0017). */
+  freeSpaces: z.array(freeSpaceSchema).readonly(),
   /** Everything `wipefs` finds on the disk and its partitions, such as `gpt` on `sdb` or `zfs_member` on `sdb1`. */
   signatures: z.array(z.strictObject({ device: z.string(), type: z.string() })).readonly(),
 });
@@ -218,16 +231,69 @@ export const createdPoolSchema = z.strictObject({ name: z.string(), guid: z.stri
 export type CreatedPool = z.infer<typeof createdPoolSchema>;
 
 export const MAX_NEW_PARTITIONS = 16;
+/** GPT numbers a Partition can have. */
+export const MAX_GPT_PARTITION_NUMBER = 128;
 
 /** One partition `disk.writePartitionTable` writes: whole MiB, or `"rest"` on the last one only (checked by the helper). */
 export const newPartitionSizeSchema = z.union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.literal("rest")]);
 
-/** Where `pool.create` puts a pool: a Partition of a disk being prepared, by its number, or the Whole disk. */
+/**
+ * Where `pool.create` puts a pool: a Partition by its number, or the Whole disk. A disk being prepared has at most
+ * `MAX_NEW_PARTITIONS`; a stored Disk's Partition can have any GPT number, and never takes the Whole disk.
+ */
 export const poolDeviceSchema = z.strictObject({
   busId: busIdSchema,
-  partition: z.union([z.number().int().positive().max(MAX_NEW_PARTITIONS), z.literal("whole")]),
+  partition: z.union([z.number().int().positive().max(MAX_GPT_PARTITION_NUMBER), z.literal("whole")]),
 });
 export type PoolDevice = z.infer<typeof poolDeviceSchema>;
+
+/**
+ * Why a stored Disk offers no space for a new Pool (platform 0017): `wrong-table`, an MBR or no table;
+ * `whole-disk-pool`, a Pool fills the disk.
+ */
+export const poolSpaceDiskBlockSchema = z.enum(["wrong-table", "whole-disk-pool"]);
+export type PoolSpaceDiskBlock = z.infer<typeof poolSpaceDiskBlockSchema>;
+
+/**
+ * Why a Partition of a stored Disk can't take a new Pool (platform 0017): `file-system`, another file system;
+ * `pool-label`, an active or exported pool's label, the Disk's own Pools included; `known-pool`, a destroyed pool's
+ * label whose GUID is imported, importable or stored; `unknown-signature`, a signature the helper doesn't know, or one
+ * beside a ZFS label.
+ */
+export const partitionRefusalSchema = z.enum(["file-system", "pool-label", "known-pool", "unknown-signature"]);
+export type PartitionRefusal = z.infer<typeof partitionRefusalSchema>;
+
+/** A pool's name and GUID as a destroyed pool's label holds them. */
+export const destroyedPoolSchema = z.strictObject({ name: z.string(), guid: z.string() });
+export type DestroyedPool = z.infer<typeof destroyedPoolSchema>;
+
+/**
+ * A space of a stored Disk as Add a pool sees it (platform 0017): free space; an empty Partition; a Partition whose
+ * only signature is a destroyed pool's label; or a Partition refused with its reason and what was found (the file
+ * system's type, or the pool's name), for the screen.
+ */
+export const hostPoolSpaceSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("free-space"), startBytes: z.number().int().nonnegative(), sizeBytes: z.number().int().positive() }),
+  z.strictObject({ kind: z.literal("empty-partition"), number: z.number().int().positive(), sizeBytes: z.number().int().nonnegative() }),
+  z.strictObject({
+    kind: z.literal("destroyed-pool"),
+    number: z.number().int().positive(),
+    sizeBytes: z.number().int().nonnegative(),
+    oldPool: destroyedPoolSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("refused-partition"),
+    number: z.number().int().positive(),
+    sizeBytes: z.number().int().nonnegative(),
+    reason: partitionRefusalSchema,
+    /** What was found: the file system's or signature's type, or the pool's name; null when nothing names it. */
+    found: z.string().nullable(),
+  }),
+]);
+export type HostPoolSpace = z.infer<typeof hostPoolSpaceSchema>;
+
+/** A new Partition's size in free space: whole MiB of at least 64 MiB, or the rest of the free space (checked by the helper). */
+export const freeSpacePartitionSizeSchema = z.union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.literal("rest")]);
 
 /** A leaf vdev's GUID as ZFS prints it: decimal text, never 0. */
 export const vdevGuidSchema = z.string().regex(/^[1-9]\d{0,19}$/);
@@ -262,6 +328,7 @@ export const confirmationOperationSchema = z.enum([
   "disk.wipe",
   "pool.destroy",
   "pool.replaceMirrorDisk",
+  "partition.clearDestroyedPool",
 ]);
 export type ConfirmationOperation = z.infer<typeof confirmationOperationSchema>;
 
@@ -276,6 +343,12 @@ export const confirmationRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("pool.destroy"), target: poolNameSchema }),
   /** The pool, the leaf that leaves by its vdev GUID, and the USB disk being prepared that takes its place. */
   z.strictObject({ operation: z.literal("pool.replaceMirrorDisk"), target: poolNameSchema, member: vdevGuidSchema, busId: busIdSchema }),
+  /** A stored Disk's USB device by its bus id, and the Partition holding a destroyed pool's label by its number. */
+  z.strictObject({
+    operation: z.literal("partition.clearDestroyedPool"),
+    target: busIdSchema,
+    partition: z.number().int().positive().max(MAX_GPT_PARTITION_NUMBER),
+  }),
 ]);
 export type ConfirmationRequestArguments = z.infer<typeof confirmationRequestSchema>;
 
@@ -343,6 +416,18 @@ export const mirrorDiskReplacePreviewSchema = z.strictObject({
 });
 export type MirrorDiskReplacePreview = z.infer<typeof mirrorDiskReplacePreviewSchema>;
 
+export const partitionClearPreviewSchema = z.strictObject({
+  operation: z.literal("partition.clearDestroyedPool"),
+  busId: z.string(),
+  fingerprint: z.string(),
+  /** The disk by its model, else its USB product name, else its bus id, as `pool.destroy` names disks. */
+  disk: z.string(),
+  partition: z.strictObject({ number: z.number().int().positive(), uuid: z.string(), sizeBytes: z.number().int().nonnegative() }),
+  /** The pool whose label is cleared, as the label names it; its name is the phrase. */
+  oldPool: destroyedPoolSchema,
+});
+export type PartitionClearPreview = z.infer<typeof partitionClearPreviewSchema>;
+
 /** What the helper shows of a confirmed operation's target, keyed by operation. */
 export const confirmationPreviewSchema = z.discriminatedUnion("operation", [
   datasetDestroyPreviewSchema,
@@ -351,6 +436,7 @@ export const confirmationPreviewSchema = z.discriminatedUnion("operation", [
   diskWipePreviewSchema,
   poolDestroyPreviewSchema,
   mirrorDiskReplacePreviewSchema,
+  partitionClearPreviewSchema,
 ]);
 export type ConfirmationPreview = z.infer<typeof confirmationPreviewSchema>;
 
@@ -450,6 +536,53 @@ export const helperOperations = {
     }),
     z.strictObject({ partitions: z.array(hostPartitionSchema) }),
   ),
+  /**
+   * Reads only: a stored Disk's layout and what each space holds for Add a pool (platform 0017). Refused for a disk
+   * not behind USB, a system pool's disk and a disk that isn't stored; not for one whose pools are imported.
+   */
+  "disk.readPoolSpaces": operation(
+    "unary",
+    false,
+    busId,
+    z.strictObject({
+      layout: hostDiskLayoutSchema,
+      /** Why the disk offers no space at all; null when it may. */
+      blocked: poolSpaceDiskBlockSchema.nullable(),
+      /** Every free space and Partition, by start; empty when `blocked`. */
+      spaces: z.array(hostPoolSpaceSchema),
+    }),
+  ),
+  /**
+   * One new Partition of the file system's type into a free space of a stored Disk's GPT, under the guard "a stored
+   * Disk to add a pool to"; never `--clear` or `--force`. Checks after that every Partition that was there is
+   * unchanged (helper spec, disk.addPartition).
+   */
+  "disk.addPartition": operation(
+    "unary",
+    true,
+    z.strictObject({
+      busId: busIdSchema,
+      /** A free space's start, as `disk.readPoolSpaces` read it. */
+      startBytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      sizeBytes: freeSpacePartitionSizeSchema,
+    }),
+    z.strictObject({ partition: hostPartitionSchema }),
+  ),
+  /**
+   * Clears a destroyed pool's label from a stored Disk's Partition, after a typed confirmation of the old pool's name
+   * as read from the label (platform 0017); never forced. Answers once the commands ran, `ok: false` with the host's
+   * message when they failed; a refusal before any command is an error instead.
+   */
+  "partition.clearDestroyedPool": operation(
+    "unary",
+    true,
+    z.strictObject({
+      busId: busIdSchema,
+      partition: z.number().int().positive().max(MAX_GPT_PARTITION_NUMBER),
+      confirmation: confirmationArgument.optional(),
+    }),
+    z.strictObject({ ok: z.boolean(), message: z.string().nullable(), cleared: destroyedPoolSchema }),
+  ),
   /** Takes a bus ID like usb.spinDown; reads only, so it never wakes or changes the disk (helper spec, disk.readHealth). */
   "disk.readHealth": operation("unary", false, busId, smartReadingSchema),
 
@@ -462,11 +595,14 @@ export const helperOperations = {
     z.strictObject({ major: z.number(), minor: z.number(), patch: z.number(), raw: z.string() }),
   ),
   "pool.import": operation("unary", true, guid, nothing),
-  /** A Single pool on a Partition or the Whole disk of a disk being prepared; never `-f` (helper spec, pool.create). */
+  /**
+   * A Single pool on a Partition or the Whole disk of a disk being prepared, or with `storedDisk` on an empty
+   * Partition of a stored Disk (platform 0017); never `-f` (helper spec, pool.create).
+   */
   "pool.create": operation(
     "unary",
     true,
-    z.strictObject({ name: newPoolNameSchema, device: poolDeviceSchema }),
+    z.strictObject({ name: newPoolNameSchema, device: poolDeviceSchema, storedDisk: z.literal(true).optional() }),
     z.strictObject({ pool: importedPoolSchema }),
   ),
   /**
