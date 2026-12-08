@@ -122,6 +122,8 @@ interface DiskPreparationPort {
   wipe(disk: string): Promise<void>;
   /** Writes a new GPT on a disk with none. Answers each Partition's number and unique id. */
   writePartitionTable(disk: string, partitions: readonly NewPartition[]): Promise<Partition[]>;
+  /** The disk's `/dev/disk/by-id/usb-…` link, as a `DeviceRef` for a pool on the Whole disk. */
+  wholeDiskRef(disk: string): Promise<DeviceRef>;
 }
 ```
 
@@ -129,6 +131,7 @@ interface DiskPreparationPort {
 - `DiskLayout` is `{ sizeBytes, tableType: "gpt" | "dos" | null, partitions: Partition[], signatures: { device, type }[] }`. A `Partition` is `{ number, uuid, typeGuid, sizeBytes, fileSystem }`. `signatures` is everything `wipefs` finds on the disk and its partitions.
 - `NewPartition` is `{ sizeBytes | "rest", typeGuid }`, aligned to 1 MiB. The type comes from `FileSystemPort.partitionType`. ZFS's is `6A898CC3-1DD2-11B2-99A6-080020736631`, the type `zpool create` gives its own partitions.
 - A Pool on a Whole disk needs no partition table from NotLost: `zpool create` writes its own.
+- **Added with Prepare a disk:** `wholeDiskRef(disk)` answers the disk's `/dev/disk/by-id/usb-…` link whose realpath is the disk, which `pool.create` passes to `zpool create` for a Whole disk. It reads the links udev made and runs no command. It throws `DiskPreparationFailed` with reason `not-found` when no such link exists. `FileSystemPort.createPool` and `destroyPool` were already in the port above and are now built: `createPool` runs `zpool create -o ashift=12 -O compression=lz4 -O atime=off <name> <device>`, never `-f`, and `destroyPool` runs `zpool destroy <pool>`, never `-f`.
 - A wipe removes signatures and the partition table, not the data blocks. The data can't be used any more, but recovery tools could still read it. It isn't a secure erase, and the UI must not call it one.
 
 ### Moving the callers

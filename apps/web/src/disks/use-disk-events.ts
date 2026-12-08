@@ -2,6 +2,7 @@ import { diskEventSchema } from "@notlost/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { writeAddition, writeDisk, type DiskConnection } from "./disk-queries.ts";
+import { writePreparation } from "./prepare/prepare-queries.ts";
 
 export const DISK_EVENTS_URL = "/api/disks/events";
 
@@ -33,8 +34,10 @@ export function useDiskEvents(): DiskConnection {
       }
       const parsed = diskEventSchema.safeParse(data);
       if (!parsed.success) return;
-      if (parsed.data.type === "disk.state") writeDisk(queryClient, parsed.data.disk);
-      else writeAddition(queryClient, parsed.data.addition);
+      const event = parsed.data;
+      if (event.type === "disk.state") writeDisk(queryClient, event.disk);
+      else if (event.type === "disk.addition") writeAddition(queryClient, event.addition);
+      else writePreparation(queryClient, event.preparation);
     };
 
     const connect = () => {
@@ -50,6 +53,7 @@ export function useDiskEvents(): DiskConnection {
       });
       current.addEventListener("disk.state", onMessage);
       current.addEventListener("disk.addition", onMessage);
+      current.addEventListener("disk.preparation", onMessage);
     };
 
     connect();

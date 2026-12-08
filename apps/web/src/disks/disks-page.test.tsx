@@ -129,6 +129,17 @@ describe("Disks", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/disks/new"));
   });
 
+  it("offers Prepare a disk in the header and when there are no disks", async () => {
+    mockApi({ ...base, "GET /api/disks": () => Response.json({ disks: [] }) });
+    const router = renderApp("/disks");
+
+    expect(await screen.findByText("Add a disk that already has a ZFS pool, or prepare a new one.")).toBeTruthy();
+    const buttons = screen.getAllByRole("button", { name: "Prepare a disk" });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[1] ?? document.body);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/prepare"));
+  });
+
   it("keeps the header while loading", async () => {
     mockApi({ ...base, "GET /api/disks": () => new Promise<Response>(() => undefined) });
     renderApp("/disks");

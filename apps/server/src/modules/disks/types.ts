@@ -1,5 +1,9 @@
 import type {
+  AddPreparedDiskBody,
+  CreatePoolsBody,
+  DestroyPreparedPoolBody,
   DiskAddition,
+  DiskPreparation,
   DiskDetail,
   DiskProblemCode,
   DiskState,
@@ -9,7 +13,10 @@ import type {
   PoolStatusView,
   PoolSummary,
   UpdateDiskBody,
+  PreparationCandidate,
   UsbDiskListing,
+  WipeDiskBody,
+  WritePartitionsBody,
 } from "@notlost/contracts";
 
 export type LeaseId = string;
@@ -174,6 +181,62 @@ export interface DiskDevices {
   confirmAddition(additionId: string): Promise<void>;
   onAdditionChange(listener: (addition: DiskAddition) => void): () => void;
 
+  /** Prepare a disk (devices 0006). */
+  readonly preparations: DiskPreparations;
+
   /** Stops the presence poll and the timers. */
   close(): void;
+}
+
+/** Why a step of Prepare a disk was refused or failed; the routes answer each with its status. */
+export type PreparationErrorCode =
+  | "not-found"
+  | "already-added"
+  | "not-listed"
+  | "target-in-use"
+  | "target-system"
+  | "confirmation-required"
+  | "confirmation-mismatch"
+  | "confirmation-expired"
+  | "confirmation-stale"
+  | "not-prepared"
+  | "invalid-partitions"
+  | "duplicate-name"
+  | "name-taken"
+  | "not-created-here"
+  | "busy"
+  | "label-missing"
+  | "label-in-use"
+  | "wipe-failed"
+  | "partitions-failed"
+  | "destroy-failed"
+  | "helper-unavailable";
+
+export class PreparationError extends Error {
+  override name = "PreparationError";
+  readonly code: PreparationErrorCode;
+
+  constructor(code: PreparationErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+  }
+}
+
+/**
+ * Prepare a disk (devices 0006, platform 0016): wipe a USB disk that isn't added, partition it, create its Pools and add
+ * it. Each step runs on the disk's `usb:<busId>` queue and throws `PreparationError`; the view is read from the host
+ * each time.
+ */
+export interface DiskPreparations {
+  /** Every USB disk, an unbound one bound first so its layout can be read. */
+  candidates(): Promise<PreparationCandidate[]>;
+  get(busId: string): Promise<DiskPreparation>;
+  wipe(busId: string, body: WipeDiskBody): Promise<DiskPreparation>;
+  writePartitions(busId: string, body: WritePartitionsBody): Promise<DiskPreparation>;
+  createPools(busId: string, body: CreatePoolsBody): Promise<DiskPreparation>;
+  destroyPool(busId: string, body: DestroyPreparedPoolBody): Promise<DiskPreparation>;
+  /** Starts Add disk; its progress is the preparation's `addition`. */
+  add(busId: string, body: AddPreparedDiskBody): Promise<DiskPreparation>;
+  /** Called on every change of a preparation. Returns the unsubscribe. */
+  onChange(listener: (preparation: DiskPreparation) => void): () => void;
 }

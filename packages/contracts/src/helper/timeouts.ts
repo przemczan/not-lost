@@ -11,6 +11,9 @@ const SLOW_OPERATIONS: ReadonlySet<HelperOperationName> = new Set<HelperOperatio
   "dataset.destroy",
   "zvol.destroy",
   "confirmation.issue",
+  "disk.wipe",
+  "pool.create",
+  "pool.destroy",
 ]);
 
 /**

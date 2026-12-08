@@ -28,14 +28,16 @@ export interface HelperFakes {
   readonly smart: FakeSmartPort;
 }
 
+/** The ZFS host makes pools on the fake disks, so a pool created on a disk's stable path marks that disk. */
 export function createFakes(): HelperFakes {
-  const zfsHost = new FakeZfsHost();
+  const diskPreparation = new FakeDiskPreparation();
+  const zfsHost = new FakeZfsHost({ devices: diskPreparation });
   return {
     usb: new FakeUsbPort(),
     zfsHost,
     fileSystem: zfsHost.fileSystem,
     zfs: zfsHost.zfs,
-    diskPreparation: new FakeDiskPreparation(),
+    diskPreparation,
     smb: new FakeSmbPort(),
     rsync: new FakeRsyncPort(),
     smart: new FakeSmartPort(),

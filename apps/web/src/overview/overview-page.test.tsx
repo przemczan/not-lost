@@ -193,6 +193,15 @@ describe("Overview", () => {
     expect(calls.some((call) => call.url.includes("snapshot"))).toBe(false);
   });
 
+  it("offers Prepare a disk when there are no disks yet", async () => {
+    api({ disks: [] });
+    const router = renderApp("/");
+
+    expect(await screen.findByText("No disks yet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Prepare a disk" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/disks/prepare"));
+  });
+
   it("is all quiet with the next scheduled run when nothing needs attention", async () => {
     const at = inAnHour();
     api({ upcoming: [{ jobId: "j1", jobName: "Photos", poolId: "p1", diskIds: ["d1"], at }] });

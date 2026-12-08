@@ -29,6 +29,21 @@ What NotLost v1 does with USB backup disks and the pools on them. Read it for th
 - **Overlap**: each pool has an operation queue for import and export, and each disk one for power and health; a pool operation takes its disks' queues in disk-id order. Runs, browse sessions, Wake by hand, restarts, scrubs and resilvers hold leases on a pool (browse ends 10 minutes after the last request); a pool's lease keeps each of its disks awake ([0004](decisions/0004-operation-queue-and-leases.md), [0007](decisions/0007-waking-leases-and-degraded-pools.md)).
 - **Migration**: each disk stored before [0006](decisions/0006-disks-pools-and-partitions.md) became a disk with the same id and one whole-disk pool, with its jobs, runs, retention and pool problems moved to the pool; the user sees no change. The first wake fills in the pool's member and checks its layout: a pool found to span another disk is treated as on Add disk.
 
+## Prepare a disk
+
+For a blank or foreign USB disk with no pool on it ([0006](decisions/0006-disks-pools-and-partitions.md)). The page is `/disks/prepare`.
+
+- **Which disks**: only USB disks. Internal disks are never offered. A disk that is added already, in use or a system disk is shown disabled with its reason.
+- **Steps**: Pick, Wipe, Partitions, Pools, Add disk.
+  - **Wipe** needs a typed confirmation and writes the audit entry "Wipe disk". A wipe removes signatures and partition tables, not the data blocks; it is not a secure erase.
+  - **Partitions**: Whole disk, or 1 to 16 partitions sized in GB or TB, rounded down to whole MiB, the last one optionally **Rest of the disk**.
+  - **Pools**: one Single pool per partition, with ashift 12, lz4 compression and atime off. These aren't editable. Mirrors come later, through Add a mirror disk.
+  - **Add disk** adds the disk with every pool on it. It then sleeps as its setting says.
+- **Back out**: destroys only the pools this preparation created, after a typed confirmation, with the audit entry "Destroy pool". The partition is blank again.
+- **Resume**: `?busId=` opens the preparation at the first step not done. After a helper restart the helper has forgotten which disk is being prepared, so the page shows **Start again**, or **Go on to Add disk** once pools exist. An unplugged disk shows **Disk gone**.
+- **Entry points**: the Disks header, the empty states of Disks and Overview, and **Prepare this disk** on Add disk's refusal when the disk has no pool.
+- **Audit**: a wipe or a pool destroy that reached the host command writes an entry, on success and on failure. `disk-wipe` records the fingerprint, model, size, bus id, what went and the confirmation id; `pool-destroy` the name, GUID and confirmation id. A refusal before any command writes none.
+
 ## Terms
 
 - **Disk**: a USB disk the app manages, the physical thing: label, fingerprint, power, sleep settings and Health.

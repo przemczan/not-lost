@@ -5,7 +5,7 @@ import { poolPath, PoolStateBadge } from "../pools/index.ts";
 import { DiskLastRunCell, DiskNextRunCell, DiskQueueCell } from "../sync/index.ts";
 import { MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
 import { AddDiskDialog } from "./add-disk-dialog.tsx";
-import { ADD_DISK_PATH } from "./disk-paths.ts";
+import { ADD_DISK_PATH, PREPARE_DISK_PATH } from "./disk-paths.ts";
 import { partitionLabel } from "./disk-labels.ts";
 import { useDisksQuery } from "./disk-queries.ts";
 import { DiskSpace } from "./disk-space.tsx";
@@ -83,10 +83,22 @@ export function DisksPage({ addingDisk = false }: DisksPageProps) {
   const disks = useDisksQuery();
   const data = disks.data;
   const openAdd = () => void navigate(ADD_DISK_PATH);
+  const openPrepare = () => void navigate(PREPARE_DISK_PATH);
 
   return (
     <>
-      <PageHeader title="Disks" description="The disks NotLost keeps safe." actions={<Button onClick={openAdd}>Add disk</Button>} />
+      <PageHeader
+        title="Disks"
+        description="The disks NotLost keeps safe."
+        actions={
+          <>
+            <Button variant="secondary" onClick={openPrepare}>
+              Prepare a disk
+            </Button>
+            <Button onClick={openAdd}>Add disk</Button>
+          </>
+        }
+      />
       {disks.isPending && <PageLoading label="Loading disks…" />}
       {/* A failed refetch keeps the list it has: the event stream or the polling brings it up to date again. */}
       {disks.isError && data === undefined && (
@@ -98,8 +110,15 @@ export function DisksPage({ addingDisk = false }: DisksPageProps) {
             <EmptyState
               icon="hard-drive"
               title="No disks yet"
-              description="Add a USB disk to keep your copies on it."
-              action={<Button onClick={openAdd}>Add disk</Button>}
+              description="Add a disk that already has a ZFS pool, or prepare a new one."
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button variant="secondary" onClick={openPrepare}>
+                    Prepare a disk
+                  </Button>
+                  <Button onClick={openAdd}>Add disk</Button>
+                </div>
+              }
             />
           </Card>
         ) : (

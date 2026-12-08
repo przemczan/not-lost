@@ -12,6 +12,8 @@ export const auditActionSchema = z.enum([
   "dataset-destroy",
   "zvol-destroy",
   "zvol-shrink",
+  "disk-wipe",
+  "pool-destroy",
 ]);
 
 export type AuditAction = z.infer<typeof auditActionSchema>;

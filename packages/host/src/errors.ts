@@ -86,6 +86,17 @@ export class InvalidDatasetTarget extends HostError {
   }
 }
 
+/** A pool name ZFS doesn't take, or one it keeps for itself (`mirror`, `log`). Thrown before anything is run. */
+export class InvalidPoolName extends HostError {
+  override name = "InvalidPoolName";
+  readonly pool: string;
+
+  constructor(pool: string, reason: string) {
+    super(`${JSON.stringify(pool)} is not a pool name: ${reason}`);
+    this.pool = pool;
+  }
+}
+
 /** A zvol size the port never sends: not a whole number of MiB, or below 1 MiB. Thrown before anything is run. */
 export class InvalidZvolSize extends HostError {
   override name = "InvalidZvolSize";

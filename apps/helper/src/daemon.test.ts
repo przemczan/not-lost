@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:net";
+import { helperOperations, type HelperOperationName } from "@notlost/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { request } from "./frame/testClient.ts";
 import { controllableRun } from "./testing/controllableRun.ts";
 import { relocateMountpoints } from "./testing/context.ts";
+import { writeBlockTree } from "./testing/blockTree.ts";
 import { startTestHelper, type TestHelper } from "./testing/startTestHelper.ts";
 
 const SHARE_ID = "11111111-1111-4111-8111-111111111111";
@@ -143,5 +145,64 @@ describe("property refusals through the daemon", () => {
     expect(reply).toEqual([
       { type: "error", code: "NotAllowed", message: expect.any(String), reason: "property-not-applicable", property: "quotaBytes" },
     ]);
+  });
+});
+
+describe("Prepare a disk through the daemon", () => {
+  it("wipes, partitions, creates a pool and destroys it, journalling the confirmations without the typed text", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "d-"));
+    directories.push(tmpDir);
+    const poolsRoot = join(tmpDir, "root");
+    mkdirSync(poolsRoot);
+    const blockUsage = writeBlockTree(join(tmpDir, "tree"), { disks: [{ name: "sdx", majorMinor: "8:16" }] });
+    const helper = await startTestHelper({ tmpDir, blockUsage, mountpointRoots: { pools: poolsRoot, others: [] } });
+    helpers.push(helper);
+    helper.fakes.usb.addDevice({
+      busId: "2-4",
+      vendor: "1058",
+      product: "25A3",
+      serial: "S1",
+      bound: true,
+      blockDevices: ["sdx"],
+      model: "Elements",
+    });
+    helper.fakes.diskPreparation.addDisk({ name: "sdx", partitions: [{ sizeBytes: 1024 * 1024 * 1024, fileSystem: "ext4" }] });
+    const raw = async (operation: HelperOperationName, args: Record<string, unknown>): Promise<unknown> => {
+      const [line] = await request(helper.socketPath, operation, args);
+      if (line?.["type"] !== "result") throw new Error(`${operation} answered ${JSON.stringify(line)}`);
+      return line["result"];
+    };
+    const { result: issued } = helperOperations["confirmation.issue"];
+
+    expect(await raw("disk.readLayout", { busId: "2-4" })).toMatchObject({ beingPrepared: false, createdPools: [] });
+    const wipeIssued = issued.parse(await raw("confirmation.issue", { operation: "disk.wipe", target: "2-4" }));
+    expect(wipeIssued.phrase).toBe("Elements");
+    const wipeId = wipeIssued.confirmationId;
+    expect(await raw("disk.wipe", { busId: "2-4", confirmation: { id: wipeId, typed: "Elements" } })).toMatchObject({ ok: true });
+    expect(await raw("disk.writePartitionTable", { busId: "2-4", partitions: [{ sizeBytes: "rest" }] })).toMatchObject({
+      partitions: [{ number: 1 }],
+    });
+    const created = helperOperations["pool.create"].result.parse(
+      await raw("pool.create", { name: "media", device: { busId: "2-4", partition: 1 } }),
+    );
+    const { guid } = created.pool;
+    expect(await raw("disk.readLayout", { busId: "2-4" })).toMatchObject({ beingPrepared: true, createdPools: [{ name: "media", guid }] });
+    const destroyIssued = issued.parse(await raw("confirmation.issue", { operation: "pool.destroy", target: "media" }));
+    const destroyId = destroyIssued.confirmationId;
+    expect(await raw("pool.destroy", { pool: "media", confirmation: { id: destroyId, typed: "media" } })).toEqual({
+      ok: true,
+      message: null,
+      guid,
+    });
+    expect(await raw("disk.readLayout", { busId: "2-4" })).toMatchObject({ createdPools: [] });
+
+    const journalled = helper.host.logger.lines.filter((line) => line.message === "confirmed operation");
+    expect(journalled.map((line) => line.fields)).toEqual([
+      expect.objectContaining({ operation: "confirmation.issue:disk.wipe", identity: "1058:25A3:S1", confirmationId: wipeId }),
+      { operation: "disk.wipe", target: "2-4", identity: "1058:25A3:S1", confirmationId: wipeId, outcome: "ok" },
+      expect.objectContaining({ operation: "confirmation.issue:pool.destroy", identity: guid, confirmationId: destroyId }),
+      { operation: "pool.destroy", target: "media", identity: guid, confirmationId: destroyId, outcome: "ok" },
+    ]);
+    for (const line of helper.host.logger.lines) expect(line.fields).not.toHaveProperty("typed");
   });
 });

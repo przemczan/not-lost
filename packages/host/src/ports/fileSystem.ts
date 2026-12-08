@@ -1,4 +1,4 @@
-import { InvalidBlockDevice, InvalidDatasetProperty, InvalidDatasetTarget, InvalidZvolSize } from "../errors.ts";
+import { InvalidBlockDevice, InvalidDatasetProperty, InvalidDatasetTarget, InvalidPoolName, InvalidZvolSize } from "../errors.ts";
 
 /**
  * The file-system-neutral port for Pools, Datasets and mounting (platform 0015). ZFS is its only implementation.
@@ -298,6 +298,51 @@ export function assertDeviceRef(device: string): void {
 }
 
 /**
+ * A pool `createPool` makes (platform 0015). Prepare a disk makes Single pools only (devices 0006); a Mirror is made
+ * later by attaching a second device.
+ */
+export interface NewPool {
+  readonly name: string;
+  readonly layout: "single";
+  /** One stable path: a Partition's by-partuuid ref or the Whole disk's by-id ref. */
+  readonly devices: readonly [DeviceRef];
+}
+
+/** ZFS's pool name syntax: a letter first, then letters, digits, `_`, `-`, `.` and `:`. */
+const POOL_NAME = /^[A-Za-z][A-Za-z0-9_.:-]*$/;
+/**
+ * Names `zpool` keeps for vdev types (zpool-create(8): names beginning with `mirror`, `raidz`, `draid` or `spare`, and
+ * the other vdev keywords as they are), and `c<digit>…`, which it reads as a device.
+ */
+const RESERVED_POOL_NAME = /^(mirror|raidz|draid|spare)|^(log|cache|special|dedup)$|^c\d/;
+export const MAX_POOL_NAME_LENGTH = 128;
+
+/** Why a pool can't be given this name, or `null` when it can. */
+export function newPoolNameProblem(name: string): string | null {
+  if (name.length === 0 || name.length > MAX_POOL_NAME_LENGTH) return `A pool name has 1 to ${MAX_POOL_NAME_LENGTH} characters.`;
+  if (!POOL_NAME.test(name)) return "A pool name starts with a letter and has only letters, digits, _, -, . and :.";
+  if (RESERVED_POOL_NAME.test(name)) return `ZFS keeps the name ${JSON.stringify(name)} for itself.`;
+  return null;
+}
+
+/** Throws `InvalidPoolName` for a name `newPoolNameProblem` refuses. Adapters call it before running anything. */
+export function assertPoolName(name: string): void {
+  const problem = newPoolNameProblem(name);
+  if (problem !== null) throw new InvalidPoolName(name, problem);
+}
+
+/** Any name ZFS lets a pool have, a space included, as one made elsewhere may: never an option, a dataset or a snapshot. */
+const EXISTING_POOL_NAME = /^[A-Za-z][A-Za-z0-9_.: -]{0,254}$/;
+
+/**
+ * Throws `InvalidPoolName` unless `name` can be an existing pool's: looser than `assertPoolName`, as a pool made
+ * elsewhere may have a name a new pool doesn't get. Adapters call it before running anything on a pool by name.
+ */
+export function assertExistingPoolName(name: string): void {
+  if (!EXISTING_POOL_NAME.test(name)) throw new InvalidPoolName(name, "is not the name of a pool");
+}
+
+/**
  * Throws `InvalidDatasetTarget` unless `name` is a dataset or zvol below a pool's root: `pool/a`, never `pool` (that
  * is the pool's destroy), a snapshot (`@`), a bookmark (`#`), an empty part or a leading `-`. Adapters call it before
  * running anything.
@@ -317,6 +362,17 @@ export interface FileSystemPort {
   /** Never forced unless asked. Throws `PoolInUseElsewhere` when another system holds the pool. */
   importPool(guid: string, options?: { readonly force?: boolean }): Promise<void>;
   exportPool(pool: string): Promise<void>;
+  /**
+   * Creates a Single pool on one device with `ashift=12`, `compression=lz4` and `atime=off`, never `-f`, so a device
+   * with a label or in use makes it fail, and answers it as `listImportedPools` reads it back. Throws `InvalidPoolName`
+   * and `InvalidBlockDevice` before running anything; `ZfsOperationFailed` (`exists`, `busy`) as ZFS answers.
+   */
+  createPool(pool: NewPool): Promise<ImportedPool>;
+  /**
+   * Destroys an imported pool, never `-f`, so a busy mount makes it fail. Throws `InvalidPoolName` before running
+   * anything for a name no pool can have (`assertExistingPoolName`); the device keeps its ZFS label, as ZFS leaves it.
+   */
+  destroyPool(pool: string): Promise<void>;
   /** An imported pool's status, its members with their vdev GUIDs. Throws when the pool isn't imported. */
   poolStatus(pool: string): Promise<PoolStatus>;
   /** Starts a scrub; one already running counts as started. Throws while the pool is resilvering. */

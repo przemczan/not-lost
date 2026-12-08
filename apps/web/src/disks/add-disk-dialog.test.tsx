@@ -305,6 +305,36 @@ describe("Add disk", () => {
       expect(screen.queryByRole("button", { name: "Open disk" })).toBeNull();
     });
 
+    it("offers to prepare a disk with no pool, with the disk picked", async () => {
+      mockApi({
+        ...base,
+        "GET /api/usb-disks": devices(makeUsbDisk()),
+        "POST /api/disk-additions": started,
+        "GET /api/disk-additions/a1": () =>
+          Response.json(makeAddition({ status: "refused", step: null, refusal: { code: "no-pool", message: "No pool." } })),
+      });
+      const router = renderApp("/disks/new");
+      await begin();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Prepare this disk" }));
+      await waitFor(() => expect(`${router.state.location.pathname}${router.state.location.search}`).toBe("/disks/prepare?busId=2-1"));
+    });
+
+    it("offers Prepare this disk only for a disk with no pool", async () => {
+      mockApi({
+        ...base,
+        "GET /api/usb-disks": devices(makeUsbDisk()),
+        "POST /api/disk-additions": started,
+        "GET /api/disk-additions/a1": () =>
+          Response.json(makeAddition({ status: "refused", step: null, refusal: { code: "already-added", message: "Added." } })),
+      });
+      renderApp("/disks/new");
+      await begin();
+
+      expect(await screen.findByRole("button", { name: "Back" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Prepare this disk" })).toBeNull();
+    });
+
     it("shows a failure as an error alert", async () => {
       mockApi({
         ...base,

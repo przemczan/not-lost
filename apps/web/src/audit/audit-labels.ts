@@ -12,4 +12,6 @@ export const auditActionLabels: Record<AuditAction, string> = {
   "dataset-destroy": "Destroy dataset",
   "zvol-destroy": "Destroy zvol",
   "zvol-shrink": "Shrink zvol",
+  "disk-wipe": "Wipe disk",
+  "pool-destroy": "Destroy pool",
 };

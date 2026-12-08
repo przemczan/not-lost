@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { openDatabase } from "@notlost/core";
+import type { BlockUsageOptions } from "../blockUsage.ts";
 import type { MountpointRoots } from "../guards/properties.ts";
 import { startHelper, type RunningHelper } from "../server.ts";
 import { createFakes, createTestHost, type HelperFakes, type TestHost } from "./context.ts";
@@ -12,6 +13,8 @@ export interface StartTestHelperOptions {
   readonly rootPool?: string | null;
   /** Where a mountpoint may be set, such as below the test's own folder. */
   readonly mountpointRoots?: MountpointRoots;
+  /** Proc and sysfs trees the guards read block usage from, such as ones `writeBlockTree` made. */
+  readonly blockUsage?: BlockUsageOptions;
   readonly withoutKey?: boolean;
 }
 
@@ -39,6 +42,7 @@ export async function startTestHelper(options: StartTestHelperOptions): Promise<
     protectedPools: options.protectedPools ?? [],
     detectRootPool: async () => options.rootPool ?? null,
     ...(options.mountpointRoots === undefined ? {} : { mountpointRoots: options.mountpointRoots }),
+    ...(options.blockUsage === undefined ? {} : { blockUsage: options.blockUsage }),
     logger: host.logger,
     version: "0.0.0-test",
   });

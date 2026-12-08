@@ -4,7 +4,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { additionQueryKey, diskQueryKey, disksQueryKey, usePollInterval, DiskConnectionContext } from "./disk-queries.ts";
-import { installEventSource, makeAddition, makeDisk, MockEventSource, summaryOf } from "./test-helpers.ts";
+import { preparationQueryKey } from "./prepare/prepare-queries.ts";
+import { installEventSource, makeAddition, makeDisk, makePreparation, MockEventSource, summaryOf } from "./test-helpers.ts";
 import { RECONNECT_MS, useDiskEvents } from "./use-disk-events.ts";
 
 function setup() {
@@ -51,6 +52,13 @@ describe("useDiskEvents", () => {
     queryClient.setQueryData<DiskList>(disksQueryKey, { disks: [] });
     act(() => MockEventSource.latest().emit("disk.state", { type: "disk.state", disk: makeDisk({ id: "d5" }) }));
     expect(queryClient.getQueryData<DiskList>(disksQueryKey)?.disks.map((disk) => disk.id)).toEqual(["d5"]);
+  });
+
+  it("writes a disk.preparation into its query", () => {
+    const { queryClient } = setup();
+    const preparation = makePreparation({ step: "partitions", beingPrepared: true });
+    act(() => MockEventSource.latest().emit("disk.preparation", { type: "disk.preparation", preparation }));
+    expect(queryClient.getQueryData(preparationQueryKey("2-1"))).toEqual(preparation);
   });
 
   it("writes a disk.addition into its query", () => {

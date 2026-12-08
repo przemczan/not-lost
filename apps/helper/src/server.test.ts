@@ -289,12 +289,20 @@ describe("logging", () => {
   it("never logs the typed text of a confirmation, whatever the request is refused for", async () => {
     const { socketPath, host } = await start();
     const confirmation = { id: randomUUID(), typed: "WD Elements typed-secret" };
-    expect(await request(socketPath, "disk.wipe", { busId: "2-4", confirmation })).toEqual([errorLine("UnknownOperation")]);
+    expect(await request(socketPath, "disk.wipe", { busId: "2-4", confirmation })).toEqual([errorLine("NotFound")]);
+    expect(await request(socketPath, "pool.destroy", { pool: "tank", confirmation })).toEqual([errorLine("NotFound")]);
     expect(await request(socketPath, "pool.export", { pool: "tank", confirmation })).toEqual([errorLine("InvalidArguments")]);
-    await vi.waitFor(() => expect(host.logger.lines).toHaveLength(2));
+    const requestLines = () => host.logger.lines.filter((line) => line.message?.startsWith("helper request") === true);
+    await vi.waitFor(() => expect(requestLines()).toHaveLength(3));
     const logged = JSON.stringify(host.logger.lines);
     for (const argument of ["typed-secret", "typed"]) expect(logged).not.toContain(argument);
-    expect(host.logger.lines.map((line) => line.fields["outcome"])).toEqual(["refused", "refused"]);
+    expect(requestLines().map((line) => line.fields["outcome"])).toEqual(["refused", "refused", "refused"]);
+    // The confirmed operations journal their confirmation id too, refused or not.
+    const journalled = host.logger.lines.filter((line) => line.message?.startsWith("confirmed operation") === true);
+    expect(journalled.map((line) => [line.fields["operation"], line.fields["confirmationId"]])).toEqual([
+      ["disk.wipe", confirmation.id],
+      ["pool.destroy", confirmation.id],
+    ]);
   });
 });
 

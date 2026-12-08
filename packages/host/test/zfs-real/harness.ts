@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, rmdir, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { FileSystemHarness } from "../../src/contract/fileSystem.contract.ts";
@@ -12,6 +13,13 @@ const POOL_PREFIX = "notlost-test-";
 const POOL_SIZE_BYTES = 128 * 1024 * 1024;
 
 const newPoolName = () => `${POOL_PREFIX}${randomBytes(4).toString("hex")}`;
+const LOOP_DEVICE = /^\/dev\/loop\d+$/;
+const PARTUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Whether the tools `blankDevice` needs are there; without them the create and destroy cases are skipped. */
+const canMakeLoopDevices = ["losetup", "sgdisk", "udevadm"].every(
+  (tool) => spawnSync(tool, ["--version"], { stdio: "ignore" }).status === 0,
+);
 
 /**
  * Real pools on sparse files in a fresh directory, with `ZfsFileSystem` and `RealZfsPort` on one runner, as
@@ -24,6 +32,9 @@ async function filePools() {
   const fileSystem = new ZfsFileSystem({ runner, deviceDirectories: [directory] });
   const zfsPort = new RealZfsPort({ runner });
   const created: string[] = [];
+  /** Pools the contract creates through the port on a loop device, and the loop devices, by the path losetup gave. */
+  const portPools: string[] = [];
+  const loopDevices: string[] = [];
   const zpool = (...args: string[]) => runChecked(runner, ["zpool", ...args], { timeoutMs: 120_000 });
   const zfs = (...args: string[]) => runChecked(runner, ["zfs", ...args], { timeoutMs: 60_000 });
 
@@ -68,7 +79,32 @@ async function filePools() {
     createSnapshot: async (dataset: string, name: string) => {
       await zfs("snapshot", `${dataset}@${name}`);
     },
+    /**
+     * A loop device on a sparse file, attached with `--partscan`, with one GPT partition of the ZFS type, by its
+     * `/dev/disk/by-partuuid/` link once udev made it.
+     */
+    blankDevice: async () => {
+      const poolName = newPoolName();
+      const file = await sparseFile(`${poolName}-disk`);
+      const loop = (await runChecked(runner, ["losetup", "--find", "--show", "--partscan", file], { timeoutMs: 60_000 })).stdout.trim();
+      if (!LOOP_DEVICE.test(loop)) throw new Error(`losetup attached ${JSON.stringify(loop)}, not a loop device.`);
+      loopDevices.push(loop);
+      await runChecked(runner, ["sgdisk", "--new=1:0:0", `--typecode=1:${fileSystem.partitionType}`, loop], { timeoutMs: 60_000 });
+      await runChecked(runner, ["udevadm", "settle"], { timeoutMs: 120_000 });
+      const uuid = (await runChecked(runner, ["lsblk", "-no", "PARTUUID", `${loop}p1`], { timeoutMs: 30_000 })).stdout.trim();
+      if (!PARTUUID.test(uuid)) throw new Error(`${loop}p1 has no partition unique id: ${JSON.stringify(uuid)}.`);
+      portPools.push(poolName);
+      return { device: `/dev/disk/by-partuuid/${uuid}`, poolName };
+    },
     cleanup: async () => {
+      // A pool a case left on a loop device goes first, or its device can't be detached. Each name is exactly one
+      // this harness gave out; one that was never made or is already destroyed makes the destroy fail, harmlessly.
+      for (const name of portPools) {
+        await runner.run(["zpool", "destroy", "-f", name], { timeoutMs: 120_000 });
+        // ZFS made the default mountpoint `/<name>`; removed only when empty.
+        await rmdir(path.join("/", name)).catch(() => undefined);
+      }
+      for (const loop of loopDevices) await runner.run(["losetup", "--detach", loop], { timeoutMs: 60_000 });
       for (const name of created) {
         // Exported pools must be imported to be destroyed. Both names are exactly one this harness created.
         await runner.run(["zpool", "import", "-f", "-d", directory, name], { timeoutMs: 120_000 });
@@ -79,7 +115,10 @@ async function filePools() {
   };
 }
 
-/** No `labelledDevice`: a file-backed vdev has no `/dev/disk/by-…` path to clear. */
+/**
+ * No `labelledDevice`: a file-backed vdev has no `/dev/disk/by-…` path to clear. `blankDevice` is a loop device's
+ * partition, when losetup, sgdisk and udevadm are there; otherwise the create and destroy cases are skipped.
+ */
 export async function realFileSystemHarness(): Promise<FileSystemHarness> {
   const pools = await filePools();
   return {
@@ -90,6 +129,7 @@ export async function realFileSystemHarness(): Promise<FileSystemHarness> {
     createExportedMirrorPool: pools.createExportedMirrorPool,
     createSnapshot: pools.createSnapshot,
     createClone: pools.createClone,
+    ...(canMakeLoopDevices ? { blankDevice: pools.blankDevice } : {}),
     cleanup: pools.cleanup,
   };
 }

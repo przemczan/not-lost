@@ -42,6 +42,9 @@ export async function loopDeviceHarness(): Promise<DiskPreparationHarness> {
       await run("udevadm", "settle");
       return path.basename(device);
     },
+    // A loop device has no `usb-` link: udev names none for it.
+    addDiskWithoutUsbLink: async (sizeBytes) => path.basename(await attach(sizeBytes)),
+    usbLinkOf: () => null,
     async cleanup() {
       for (const device of attached) await runner.run(["losetup", "--detach", device], { timeoutMs: 60_000 });
       await rm(directory, { recursive: true, force: true });

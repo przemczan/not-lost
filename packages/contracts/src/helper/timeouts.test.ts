@@ -9,6 +9,10 @@ describe("operationTimeoutMs", () => {
     expect(operationTimeoutMs("pool.importForce")).toBe(300_000);
     expect(operationTimeoutMs("pool.export")).toBe(300_000);
     expect(operationTimeoutMs("zfs.destroySnapshots")).toBe(300_000);
+    expect(operationTimeoutMs("disk.wipe")).toBe(300_000);
+    expect(operationTimeoutMs("pool.create")).toBe(300_000);
+    expect(operationTimeoutMs("pool.destroy")).toBe(300_000);
+    expect(operationTimeoutMs("disk.writePartitionTable")).toBe(60_000);
   });
 
   it("leaves runs, entries and file streams without one", () => {

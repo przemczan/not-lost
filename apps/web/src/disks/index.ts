@@ -15,7 +15,7 @@ export { leaseLabel, leaseUntil, partitionLabel, problemLabels, type BadgeTone }
 export { DiskHealthBadge, DiskHealthIcon } from "./disk-health.tsx";
 export { DiskSpace } from "./disk-space.tsx";
 export { DiskStateBadge } from "./disk-state-badge.tsx";
-export { ADD_DISK_PATH } from "./disk-paths.ts";
+export { ADD_DISK_PATH, PREPARE_DISK_PATH, prepareDiskPath } from "./disk-paths.ts";
 export { formatSize } from "./format-bytes.ts";
 export { ImportAnyway } from "./import-anyway.tsx";
 export { useDiskEvents } from "./use-disk-events.ts";

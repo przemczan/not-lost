@@ -530,24 +530,4 @@ export const confirmPortRoute = {
   body: confirmPortBodySchema,
 } as const;
 
-export const diskStateEventSchema = z.strictObject({ type: z.literal("disk.state"), disk: diskDetailSchema });
-
-export const diskAdditionEventSchema = z.strictObject({ type: z.literal("disk.addition"), addition: diskAdditionSchema });
-
-export const diskEventSchema = z.discriminatedUnion("type", [diskStateEventSchema, diskAdditionEventSchema]);
-
-export type DiskEvent = z.infer<typeof diskEventSchema>;
-
-/**
- * `GET /api/disks/events`: a full-state stream. On connect one `disk.state` per disk, then `disk.state` on each
- * change and `disk.addition` for each step of an addition. The SSE `event:` name is the event's `type`, and
- * `data:` is the event's JSON. No ids; a heartbeat comment goes out every 25 s.
- */
-export const diskEventsRoute = {
-  method: "GET",
-  path: "/api/disks/events",
-  stream: "full-state" satisfies StreamKind,
-  events: diskEventSchema,
-} as const;
-
 export const DISK_EVENTS_HEARTBEAT_MS = 25_000;

@@ -93,3 +93,19 @@ export async function partitionUuidOf(name: string, { devRoot = "/dev" }: BlockD
   }
   return null;
 }
+
+/**
+ * The name of the `/dev/disk/by-id/usb-…` link that resolves to the whole disk `disk` (`sdb`), as udev names it for a
+ * disk behind a USB bridge; the first by name when there are several. Null when none does, such as for a disk not
+ * behind USB or a partition's `-part1` link, which resolves to the partition.
+ */
+export async function usbByIdLinkOf(disk: string, { devRoot = "/dev" }: BlockDeviceLocations = {}): Promise<string | null> {
+  const target = await realpathOrNull(path.join(devRoot, disk));
+  if (target === null) return null;
+  const directory = path.join(devRoot, "disk/by-id");
+  const links = (await readdir(directory).catch(() => [])).filter((link) => link.startsWith("usb-"));
+  for (const link of links.toSorted((a, b) => a.localeCompare(b))) {
+    if ((await realpathOrNull(path.join(directory, link))) === target) return link;
+  }
+  return null;
+}

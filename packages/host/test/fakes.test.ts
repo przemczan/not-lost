@@ -4,7 +4,7 @@ import { FakeRsyncPort } from "../src/fakes/rsync.ts";
 import { FakeSmartPort, healthySmartReport } from "../src/fakes/smart.ts";
 import { FakeSmbPort } from "../src/fakes/smb.ts";
 import { FakeUsbPort } from "../src/fakes/usb.ts";
-import { FakeDiskPreparation } from "../src/fakes/diskPreparation.ts";
+import { FakeDiskPreparation, fakeWholeDiskRef } from "../src/fakes/diskPreparation.ts";
 import { FakeZfsHost } from "../src/fakes/zfsHost.ts";
 import { FAKE_POOL_FREE_BYTES } from "../src/fakes/zfsState.ts";
 import type { RsyncEvent } from "../src/ports/rsync.ts";
@@ -467,6 +467,66 @@ describe("FakeDiskPreparation", () => {
     await expect(disks.wipe("sdb")).rejects.toMatchObject({ reason: "command-failed" });
     expect(disks.wiped).toEqual([]);
     await expect(disks.readLayout("sdc")).rejects.toMatchObject({ reason: "not-found" });
+  });
+
+  it("gives a disk a usb by-id link unless seeded without one, and resolves each stable path", async () => {
+    const disks = new FakeDiskPreparation();
+    disks.addDisk({ name: "sdb", partitions: [{ sizeBytes: 1 << 20 }] });
+    disks.addDisk({ name: "sdc", usbLink: false });
+    expect(await disks.wholeDiskRef("sdb")).toBe("/dev/disk/by-id/usb-Fake_Disk_sdb-0:0");
+    await expect(disks.wholeDiskRef("sdc")).rejects.toMatchObject({ name: "DiskPreparationFailed", disk: "sdc", reason: "not-found" });
+    const [partition] = (await disks.readLayout("sdb")).partitions;
+    expect(disks.resolveRef(`/dev/disk/by-partuuid/${partition?.uuid}`)).toEqual({
+      disk: "sdb",
+      partitionUuid: partition?.uuid,
+      partitionNumber: 1,
+      inUse: false,
+    });
+    expect(disks.resolveRef(fakeWholeDiskRef("sdb"))).toEqual({ disk: "sdb", partitionUuid: null, partitionNumber: null, inUse: true });
+    expect(disks.resolveRef(fakeWholeDiskRef("sdc"))).toBeNull();
+    expect(() => disks.resolveRef("/dev/sdb")).toThrow(InvalidBlockDevice);
+  });
+});
+
+describe("FakeFileSystem pools on FakeDiskPreparation disks", () => {
+  it("makes a pool on a whole disk, which ZFS partitions, and leaves its label after the destroy", async () => {
+    const devices = new FakeDiskPreparation();
+    devices.addDisk({ name: "sdb", sizeBytes: 1 << 30 });
+    const host = new FakeZfsHost({ devices });
+    const ref = await devices.wholeDiskRef("sdb");
+    const pool = await host.fileSystem.createPool({ name: "vault", layout: "single", devices: [ref] });
+    expect(pool).toMatchObject({ name: "vault", layout: "single", devices: ["sdb"], health: "ONLINE" });
+    expect(pool.members).toEqual([
+      { vdevGuid: expect.any(String), disk: "sdb", partitionUuid: null, partitionNumber: null, wholeDisk: true },
+    ]);
+    const layout = await devices.readLayout("sdb");
+    expect(layout.tableType).toBe("gpt");
+    expect(layout.partitions).toEqual([expect.objectContaining({ number: 1, fileSystem: "zfs_member", label: "vault" })]);
+
+    await host.fileSystem.destroyPool("vault");
+    expect(await host.fileSystem.listImportedPools()).toEqual([]);
+    expect((await devices.readLayout("sdb")).signatures).toContainEqual({ device: "sdb1", type: "zfs_member" });
+    // The label stays, so a new pool without -f is refused, as ZFS refuses it.
+    await expect(host.fileSystem.createPool({ name: "vault", layout: "single", devices: [ref] })).rejects.toMatchObject({
+      name: "ZfsOperationFailed",
+    });
+  });
+
+  it("makes a pool on a Partition with a fresh GUID, and finds no device without disks", async () => {
+    const devices = new FakeDiskPreparation();
+    devices.addDisk({ name: "sdb", partitions: [{ sizeBytes: 1 << 30 }] });
+    const host = new FakeZfsHost({ devices });
+    const [partition] = (await devices.readLayout("sdb")).partitions;
+    const ref = `/dev/disk/by-partuuid/${partition?.uuid}`;
+    const pool = await host.fileSystem.createPool({ name: "vault", layout: "single", devices: [ref] });
+    expect(pool.members).toEqual([
+      { vdevGuid: expect.any(String), disk: "sdb", partitionUuid: partition?.uuid, partitionNumber: 1, wholeDisk: false },
+    ]);
+    expect(pool.guid).not.toBe(pool.members[0]?.vdevGuid);
+    expect((await devices.readLayout("sdb")).partitions[0]).toMatchObject({ fileSystem: "zfs_member", label: "vault" });
+    await expect(new FakeZfsHost().fileSystem.createPool({ name: "vault", layout: "single", devices: [ref] })).rejects.toMatchObject({
+      reason: "not-found",
+    });
   });
 });
 

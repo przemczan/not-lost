@@ -2,6 +2,8 @@ import type {
   ConfirmationOperation,
   ConfirmationPreview,
   DatasetDestroyPreview,
+  DiskWipePreview,
+  PoolDestroyPreview,
   ZvolDestroyPreview,
   ZvolResizePreview,
 } from "@notlost/contracts";
@@ -94,16 +96,90 @@ function ZvolResizeBody({ preview }: { readonly preview: ZvolResizePreview }) {
   );
 }
 
+/** Rows of what a target is: a label and its value. */
+interface Fact {
+  readonly label: string;
+  readonly value: string;
+  /** A name or an id, in mono. */
+  readonly mono?: boolean;
+}
+
+function Facts({ rows }: { readonly rows: readonly Fact[] }) {
+  return (
+    <dl className="m-0 flex flex-col gap-1 type-body-sm">
+      {rows.map(({ label, value, mono }) => (
+        <div key={label} className="flex justify-between gap-3">
+          <dt className="text-fg-2">{label}</dt>
+          <dd className={`m-0 min-w-0 text-right break-all text-fg-1${mono === true ? " font-mono" : ""}`}>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+/** A wipe: the disk (model, size, USB port, fingerprint), each Partition with its size and file system, and the pools found. */
+function DiskWipeBody({ preview }: { readonly preview: DiskWipePreview }) {
+  const { goes } = preview;
+  const partitions = goes.partitions.map(
+    (partition) => `Partition ${partition.number} · ${formatSize(partition.sizeBytes)} · ${partition.fileSystem ?? "no file system"}`,
+  );
+  return (
+    <>
+      <Facts
+        rows={[
+          { label: "Disk", value: preview.model ?? preview.product },
+          { label: "Size", value: formatSize(preview.sizeBytes) },
+          { label: "USB port", value: preview.busId, mono: true },
+          { label: "Fingerprint", value: preview.fingerprint, mono: true },
+        ]}
+      />
+      {partitions.length === 0 && goes.pools.length === 0 ? (
+        <p className="m-0 type-body-sm text-fg-3">No partition or pool was found on it.</p>
+      ) : (
+        <>
+          <GoesGroup title="Partitions" names={partitions} noun="partitions" />
+          <GoesGroup title="Pools" names={goes.pools} noun="pools" />
+        </>
+      )}
+    </>
+  );
+}
+
+/** A pool destroy: its name, GUID, size and allocated, its disks, then what is in it. */
+function PoolDestroyBody({ preview }: { readonly preview: PoolDestroyPreview }) {
+  const inside = [plural(preview.datasets, "dataset"), plural(preview.zvols, "zvol"), plural(preview.snapshots, "snapshot")].join(", ");
+  return (
+    <>
+      <Facts
+        rows={[
+          { label: "Pool", value: preview.pool, mono: true },
+          { label: "GUID", value: preview.guid, mono: true },
+          { label: "Size", value: formatSize(preview.sizeBytes) },
+          { label: "Allocated", value: formatSize(preview.allocatedBytes) },
+          { label: "Disks", value: preview.disks.join(", ") },
+        ]}
+      />
+      <p className="m-0 border-t border-solid border-border-subtle pt-2 type-body-sm text-fg-1">{inside}</p>
+    </>
+  );
+}
+
 /** What goes for each operation, as its preview says it; a later operation adds its entry here. */
 export const confirmationPreviews: { readonly [Operation in ConfirmationOperation]: (preview: PreviewOf<Operation>) => React.ReactNode } = {
   "dataset.destroy": (preview) => <DatasetDestroyBody preview={preview} />,
   "zvol.destroy": (preview) => <ZvolDestroyBody preview={preview} />,
   "zvol.resize": (preview) => <ZvolResizeBody preview={preview} />,
+  "disk.wipe": (preview) => <DiskWipeBody preview={preview} />,
+  "pool.destroy": (preview) => <PoolDestroyBody preview={preview} />,
 };
 
 /** Renders the preview by its operation. */
 export function renderConfirmationPreview(preview: ConfirmationPreview): React.ReactNode {
   if (preview.operation === "dataset.destroy") return confirmationPreviews["dataset.destroy"](preview);
   if (preview.operation === "zvol.destroy") return confirmationPreviews["zvol.destroy"](preview);
-  return confirmationPreviews["zvol.resize"](preview);
+  if (preview.operation === "zvol.resize") return confirmationPreviews["zvol.resize"](preview);
+  if (preview.operation === "disk.wipe") return confirmationPreviews["disk.wipe"](preview);
+  return confirmationPreviews["pool.destroy"](preview);
 }

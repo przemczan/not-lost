@@ -5,6 +5,7 @@ import { ConfirmationStore } from "./confirmations.ts";
 import { DatasetTargetGuard } from "./guards/datasetTarget.ts";
 import { DiskTargetGuard } from "./guards/diskTarget.ts";
 import { DEFAULT_MOUNTPOINT_ROOTS, type MountpointRoots } from "./guards/properties.ts";
+import { PoolTargetGuard } from "./guards/poolTarget.ts";
 import { PreparingDisks } from "./guards/preparingDisks.ts";
 import { LockTable } from "./locks.ts";
 import { PoolUse } from "./poolUse.ts";
@@ -31,6 +32,8 @@ export interface HelperContext {
   readonly diskTargets: DiskTargetGuard;
   /** The checks of a dataset or zvol a destructive operation names (platform 0016). */
   readonly datasetTargets: DatasetTargetGuard;
+  /** The checks of a pool a destructive operation names (platform 0016). */
+  readonly poolTargets: PoolTargetGuard;
   readonly preparingDisks: PreparingDisks;
   readonly confirmations: ConfirmationStore;
   readonly locks: LockTable;
@@ -92,20 +95,28 @@ export function createHelperContext(options: HelperContextOptions): HelperContex
   const preparingDisks = new PreparingDisks();
   const blockUsage = new BlockUsage(options.blockUsage);
   const poolUse = new PoolUse();
+  const diskTargets = new DiskTargetGuard({
+    usb: options.ports.usb,
+    fileSystem: options.ports.fileSystem,
+    diskPreparation: options.ports.diskPreparation,
+    blockUsage,
+    preparingDisks,
+    readKnownTargets,
+    isSystemPool: (name) => guard.isSystemPool(name),
+  });
   return {
     version: options.version,
     ports: options.ports,
     guard,
-    diskTargets: new DiskTargetGuard({
+    diskTargets,
+    datasetTargets: new DatasetTargetGuard({ guard, blockUsage, poolUse }),
+    poolTargets: new PoolTargetGuard({
       usb: options.ports.usb,
       fileSystem: options.ports.fileSystem,
-      diskPreparation: options.ports.diskPreparation,
-      blockUsage,
+      guard,
       preparingDisks,
-      readKnownTargets,
-      isSystemPool: (name) => guard.isSystemPool(name),
+      isStoredDisk: (fingerprint) => diskTargets.isStoredDisk(fingerprint),
     }),
-    datasetTargets: new DatasetTargetGuard({ guard, blockUsage, poolUse }),
     preparingDisks,
     confirmations: new ConfirmationStore(options.now === undefined ? {} : { now: options.now }),
     locks: new LockTable(),

@@ -1,6 +1,8 @@
 import {
   assertDestroyTarget,
   assertDeviceRef,
+  assertExistingPoolName,
+  assertPoolName,
   assertPropertiesApply,
   assertPropertyValues,
   assertZvolSize,
@@ -14,6 +16,7 @@ import {
   type FileSystemPort,
   type ImportablePool,
   type ImportedPool,
+  type NewPool,
   type PoolLayout,
   type PoolMember,
   type PoolStatus,
@@ -195,6 +198,28 @@ export class ZfsFileSystem implements FileSystemPort {
 
   async exportPool(pool: string): Promise<void> {
     await this.execute(["zpool", "export", pool], ZFS_POOL_TIMEOUT_MS);
+  }
+
+  /**
+   * `zpool create -o ashift=12 -O compression=lz4 -O atime=off <name> <device>`, never `-f`, so a device with a label,
+   * a file system or in use makes ZFS refuse it; then the new pool as `listImportedPools` reads it.
+   */
+  async createPool({ name, devices: [device] }: NewPool): Promise<ImportedPool> {
+    assertPoolName(name);
+    assertDeviceRef(device);
+    await this.execute(
+      ["zpool", "create", "-o", "ashift=12", "-O", "compression=lz4", "-O", "atime=off", name, device],
+      ZFS_POOL_TIMEOUT_MS,
+    );
+    const created = (await this.listImportedPools()).find((pool) => pool.name === name);
+    if (created === undefined) throw new ZfsOperationFailed("not-found", `Pool ${name} was created but isn't listed as imported.`);
+    return created;
+  }
+
+  /** `zpool destroy <name>`, never `-f`, so a busy mount makes it fail. */
+  async destroyPool(pool: string): Promise<void> {
+    assertExistingPoolName(pool);
+    await this.execute(["zpool", "destroy", pool], ZFS_POOL_TIMEOUT_MS);
   }
 
   /**

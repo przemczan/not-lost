@@ -1,5 +1,13 @@
 import {
+  addPreparedDiskRoute,
   additionIdParamsSchema,
+  createPoolsRoute,
+  destroyPreparedPoolRoute,
+  getPreparationRoute,
+  listPreparationCandidatesRoute,
+  preparationParamsSchema,
+  wipeDiskRoute,
+  writePartitionsRoute,
   confirmAdditionRoute,
   confirmPortRoute,
   DISK_EVENTS_HEARTBEAT_MS,
@@ -33,7 +41,14 @@ import type { FastifyInstance, FastifyError, FastifyReply, FastifyRequest } from
 import { z } from "zod";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { answerRequestError } from "../../request-error.ts";
-import { DiskError, type DiskDevices, type DiskErrorCode, type ManualSleepOptions } from "./types.ts";
+import {
+  DiskError,
+  PreparationError,
+  type DiskDevices,
+  type DiskErrorCode,
+  type ManualSleepOptions,
+  type PreparationErrorCode,
+} from "./types.ts";
 
 export interface DiskRoutesOptions {
   /** Milliseconds between the stream's heartbeat comments. */
@@ -57,6 +72,35 @@ const refusalStatus: Partial<Record<DiskErrorCode, 400 | 404 | 409>> = {
 };
 
 const errorSchemas = { 400: errorBodySchema, 404: errorBodySchema, 409: errorBodySchema } as const;
+
+/** Every other code is a refusal: 409 (devices 0006, platform 0016). */
+const preparationStatus: Partial<Record<PreparationErrorCode, 400 | 404 | 502 | 503>> = {
+  "invalid-partitions": 400,
+  "duplicate-name": 400,
+  "label-missing": 400,
+  "not-found": 404,
+  "wipe-failed": 502,
+  "partitions-failed": 502,
+  "destroy-failed": 502,
+  "helper-unavailable": 503,
+};
+
+const preparationErrorSchemas = { ...errorSchemas, 502: errorBodySchema, 503: errorBodySchema } as const;
+
+/** Sends a preparation's refusal or failure as its status and `{code, message}`; anything else is rethrown (500). */
+function refusePreparation(reply: FastifyReply, error: unknown): void {
+  if (!(error instanceof PreparationError)) throw error;
+  void reply.code(preparationStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
+}
+
+/** A pool name outside ZFS's rules is `invalid-name` (devices 0006); anything else as `answerValidation` says. */
+function answerPoolsValidation(error: FastifyError, request: FastifyRequest, reply: FastifyReply): void {
+  if (error.validation !== undefined && error.validation.some((issue) => issue.instancePath.endsWith("/name"))) {
+    void reply.code(400).send({ code: "invalid-name", message: error.message });
+    return;
+  }
+  answerValidation(error, request, reply);
+}
 
 /** For the 202 of an operation that continues in the background; it has no body. */
 const acceptedSchemas = { 202: z.undefined(), ...errorSchemas } as const;
@@ -157,6 +201,9 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
         }),
         disks.onAdditionChange((addition) => {
           send({ type: "disk.addition", addition });
+        }),
+        disks.preparations.onChange((preparation) => {
+          send({ type: "disk.preparation", preparation });
         }),
       ];
       raw.write(": connected\n\n");
@@ -427,6 +474,140 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
         return undefined;
       } catch (error) {
         refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  registerPreparationRoutes(app, disks);
+}
+
+/** Prepare a disk's routes (devices 0006), from their contracts. */
+function registerPreparationRoutes(app: FastifyInstance, disks: DiskDevices): void {
+  const typed = app.withTypeProvider<ZodTypeProvider>();
+  const { preparations } = disks;
+
+  typed.route({
+    method: listPreparationCandidatesRoute.method,
+    url: listPreparationCandidatesRoute.path,
+    schema: { response: { 200: listPreparationCandidatesRoute.response, ...preparationErrorSchemas } },
+    handler: async (_request, reply) => {
+      try {
+        return { candidates: await preparations.candidates() };
+      } catch (error) {
+        refusePreparation(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: getPreparationRoute.method,
+    url: getPreparationRoute.path,
+    schema: { params: preparationParamsSchema, response: { 200: getPreparationRoute.response, ...preparationErrorSchemas } },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await preparations.get(request.params.busId);
+      } catch (error) {
+        refusePreparation(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: wipeDiskRoute.method,
+    url: wipeDiskRoute.path,
+    schema: {
+      params: preparationParamsSchema,
+      body: wipeDiskRoute.body,
+      response: { 200: wipeDiskRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await preparations.wipe(request.params.busId, request.body);
+      } catch (error) {
+        refusePreparation(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: writePartitionsRoute.method,
+    url: writePartitionsRoute.path,
+    schema: {
+      params: preparationParamsSchema,
+      body: writePartitionsRoute.body,
+      response: { 200: writePartitionsRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await preparations.writePartitions(request.params.busId, request.body);
+      } catch (error) {
+        refusePreparation(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: createPoolsRoute.method,
+    url: createPoolsRoute.path,
+    schema: {
+      params: preparationParamsSchema,
+      body: createPoolsRoute.body,
+      response: { 200: createPoolsRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerPoolsValidation,
+    handler: async (request, reply) => {
+      try {
+        return await preparations.createPools(request.params.busId, request.body);
+      } catch (error) {
+        refusePreparation(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: destroyPreparedPoolRoute.method,
+    url: destroyPreparedPoolRoute.path,
+    schema: {
+      params: preparationParamsSchema,
+      body: destroyPreparedPoolRoute.body,
+      response: { 200: destroyPreparedPoolRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await preparations.destroyPool(request.params.busId, request.body);
+      } catch (error) {
+        refusePreparation(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: addPreparedDiskRoute.method,
+    url: addPreparedDiskRoute.path,
+    schema: {
+      params: preparationParamsSchema,
+      body: addPreparedDiskRoute.body,
+      response: { 202: addPreparedDiskRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        const preparation = await preparations.add(request.params.busId, request.body);
+        void reply.code(202).send(preparation);
+        return undefined;
+      } catch (error) {
+        refusePreparation(reply, error);
         return undefined;
       }
     },

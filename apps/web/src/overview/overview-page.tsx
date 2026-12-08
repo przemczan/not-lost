@@ -1,7 +1,7 @@
 import type { DiskSummary, RunPage } from "@notlost/contracts";
 import { Alert, Button, Card, CopyField, EmptyState, PageHeader } from "@notlost/design-system";
 import { useNavigate } from "react-router";
-import { ADD_DISK_PATH, DiskConnectionContext, useDiskEvents, useDisksQuery } from "../disks/index.ts";
+import { ADD_DISK_PATH, DiskConnectionContext, PREPARE_DISK_PATH, useDiskEvents, useDisksQuery } from "../disks/index.ts";
 import { ScheduleTimeline, useNotices } from "../sync/index.ts";
 import { formatTime, PageError, PageLoading } from "../ui/index.ts";
 import { DiskCards } from "./disk-cards.tsx";
@@ -13,15 +13,22 @@ import { RunningNow, scanningPools } from "./running-now.tsx";
 /** The command that brings nas-sync's jobs over, shown to a new install. */
 export const MIGRATE_NAS_SYNC_COMMAND = "sudo notlost migrate-nas-sync <config.json>";
 
-function NoDisksYet({ onAddDisk }: { readonly onAddDisk: () => void }) {
+function NoDisksYet({ onAddDisk, onPrepareDisk }: { readonly onAddDisk: () => void; readonly onPrepareDisk: () => void }) {
   return (
     <div className="flex flex-col gap-4">
       <Card>
         <EmptyState
           icon="hard-drive"
           title="No disks yet"
-          description="Add a USB disk to keep your copies on it."
-          action={<Button onClick={onAddDisk}>Add disk</Button>}
+          description="Add a disk that already has a ZFS pool, or prepare a new one."
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="secondary" onClick={onPrepareDisk}>
+                Prepare a disk
+              </Button>
+              <Button onClick={onAddDisk}>Add disk</Button>
+            </div>
+          }
         />
       </Card>
       <Card title="Moving from nas-sync?" subtitle="Run this on the NAS to bring your nas-sync jobs and disks over.">
@@ -96,7 +103,7 @@ function Overview() {
       ) : disks.data === undefined || notices.data === undefined || activeRuns.data === undefined ? (
         <PageLoading label="Loading the overview…" />
       ) : disks.data.disks.length === 0 ? (
-        <NoDisksYet onAddDisk={addDisk} />
+        <NoDisksYet onAddDisk={addDisk} onPrepareDisk={() => void navigate(PREPARE_DISK_PATH)} />
       ) : (
         <OverviewContent disks={disks.data.disks} notices={notices.data} activeRuns={activeRuns.data} />
       )}

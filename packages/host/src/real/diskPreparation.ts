@@ -10,7 +10,9 @@ import {
   type NewPartition,
   type Partition,
 } from "../ports/diskPreparation.ts";
+import { isDeviceRef, type DeviceRef } from "../ports/fileSystem.ts";
 import { KERNEL_DISK_NAME } from "../ports/usb.ts";
+import { usbByIdLinkOf, type BlockDeviceLocations } from "./blockDevices.ts";
 import { LSBLK_COLUMNS, parseLsblkLayout, parseWipefsSignatures, type ParsedLsblkLayout } from "./parse/diskLayout.ts";
 import { runChecked, type CommandRunner } from "./runner.ts";
 import { DISK_READ_TIMEOUT_MS, DISK_WRITE_TIMEOUT_MS, UDEV_SETTLE_TIMEOUT_MS } from "./timeouts.ts";
@@ -22,6 +24,8 @@ export interface RealDiskPreparationPortOptions {
    * is always a USB disk's `sd` name.
    */
   readonly allowLoopDevicesForTests?: boolean;
+  /** Where `wholeDiskRef` looks for a disk's `/dev/disk/by-id/` links. Tests point it at a temporary tree. */
+  readonly blockDevices?: BlockDeviceLocations;
 }
 
 const LOOP_DEVICE_NAME = /^loop\d+$/;
@@ -33,10 +37,12 @@ const LOOP_DEVICE_NAME = /^loop\d+$/;
 export class RealDiskPreparationPort implements DiskPreparationPort {
   private readonly runner: CommandRunner;
   private readonly allowLoopDevices: boolean;
+  private readonly blockDevices: BlockDeviceLocations;
 
-  constructor({ runner, allowLoopDevicesForTests = false }: RealDiskPreparationPortOptions) {
+  constructor({ runner, allowLoopDevicesForTests = false, blockDevices = {} }: RealDiskPreparationPortOptions) {
     this.runner = runner;
     this.allowLoopDevices = allowLoopDevicesForTests;
+    this.blockDevices = blockDevices;
   }
 
   async readLayout(disk: string): Promise<DiskLayout> {
@@ -102,6 +108,17 @@ export class RealDiskPreparationPort implements DiskPreparationPort {
       );
     }
     return written;
+  }
+
+  /** Reads the `/dev/disk/by-id/` links udev made, runs nothing. */
+  async wholeDiskRef(disk: string): Promise<DeviceRef> {
+    this.assertDiskName(disk);
+    const link = await usbByIdLinkOf(disk, this.blockDevices);
+    const ref = link === null ? null : `/dev/disk/by-id/${link}`;
+    if (ref === null || !isDeviceRef(ref)) {
+      throw new DiskPreparationFailed(disk, "not-found", `No /dev/disk/by-id/usb- link resolves to ${disk}.`);
+    }
+    return ref;
   }
 
   private assertDiskName(disk: string): void {

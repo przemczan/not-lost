@@ -4,6 +4,7 @@ import {
   busIdSchema,
   datasetNameSchema,
   fileViewSchema,
+  newPoolNameSchema,
   newSnapshotNameSchema,
   poolGuidSchema,
   poolNameSchema,
@@ -103,7 +104,7 @@ const importablePoolSchema = z.strictObject({
   members: z.array(hostPoolMemberSchema).readonly(),
 });
 
-const importedPoolSchema = z.strictObject({
+export const importedPoolSchema = z.strictObject({
   name: z.string(),
   guid: z.string(),
   sizeBytes: z.number(),
@@ -179,8 +180,67 @@ export const destroyGoesSchema = z.strictObject({
 });
 export type DestroyGoes = z.infer<typeof destroyGoesSchema>;
 
+/** A Partition of a disk, as `disk.readLayout` reads it (platform 0015). */
+export const hostPartitionSchema = z.strictObject({
+  number: z.number().int().positive(),
+  /** The GPT unique id, lower case. */
+  uuid: z.string(),
+  /** The GPT partition type, upper case. */
+  typeGuid: z.string(),
+  sizeBytes: z.number().int().nonnegative(),
+  /** The file system or member type found on it, such as `zfs_member`; null for none. */
+  fileSystem: z.string().nullable(),
+  /** The file system's label, such as a ZFS member's pool name; null for none. */
+  label: z.string().nullable(),
+});
+export type HostPartition = z.infer<typeof hostPartitionSchema>;
+
+/** A whole disk's partition table, partitions and signatures (platform 0015). */
+export const hostDiskLayoutSchema = z.strictObject({
+  sizeBytes: z.number().int().nonnegative(),
+  tableType: z.enum(["gpt", "dos"]).nullable(),
+  partitions: z.array(hostPartitionSchema).readonly(),
+  /** Everything `wipefs` finds on the disk and its partitions, such as `gpt` on `sdb` or `zfs_member` on `sdb1`. */
+  signatures: z.array(z.strictObject({ device: z.string(), type: z.string() })).readonly(),
+});
+export type HostDiskLayout = z.infer<typeof hostDiskLayoutSchema>;
+
+/** A pool `pool.create` made on a disk being prepared, until the disk is added or the pool destroyed. */
+export const createdPoolSchema = z.strictObject({ name: z.string(), guid: z.string() });
+export type CreatedPool = z.infer<typeof createdPoolSchema>;
+
+export const MAX_NEW_PARTITIONS = 16;
+
+/** One partition `disk.writePartitionTable` writes: whole MiB, or `"rest"` on the last one only (checked by the helper). */
+export const newPartitionSizeSchema = z.union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.literal("rest")]);
+
+/** Where `pool.create` puts a pool: a Partition of a disk being prepared, by its number, or the Whole disk. */
+export const poolDeviceSchema = z.strictObject({
+  busId: busIdSchema,
+  partition: z.union([z.number().int().positive().max(MAX_NEW_PARTITIONS), z.literal("whole")]),
+});
+export type PoolDevice = z.infer<typeof poolDeviceSchema>;
+
+/** The disk a `disk.wipe` named, as the audit log records a disk that has no `disks` row (platform 0016). */
+export const wipedDiskSchema = z.strictObject({
+  busId: z.string(),
+  fingerprint: z.string(),
+  model: z.string().nullable(),
+  sizeBytes: z.number().nullable(),
+});
+export type WipedDisk = z.infer<typeof wipedDiskSchema>;
+
+/** What a wipe takes: each partition with its size and file system, and the pools found on the disk, by name. */
+export const wipeGoesSchema = z.strictObject({
+  partitions: z
+    .array(z.strictObject({ number: z.number().int().positive(), sizeBytes: z.number().nonnegative(), fileSystem: z.string().nullable() }))
+    .readonly(),
+  pools: z.array(z.string()).readonly(),
+});
+export type WipeGoes = z.infer<typeof wipeGoesSchema>;
+
 /** The operations `confirmation.issue` issues for (platform 0016). Later Tasks add theirs here and a preview below. */
-export const confirmationOperationSchema = z.enum(["dataset.destroy", "zvol.destroy", "zvol.resize"]);
+export const confirmationOperationSchema = z.enum(["dataset.destroy", "zvol.destroy", "zvol.resize", "disk.wipe", "pool.destroy"]);
 export type ConfirmationOperation = z.infer<typeof confirmationOperationSchema>;
 
 /** The target each confirmed operation takes, keyed by operation. */
@@ -189,6 +249,9 @@ export const confirmationRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("zvol.destroy"), target: datasetNameSchema }),
   /** A shrink only: a confirmation for a grow or the same size is refused (devices 0010). */
   z.strictObject({ operation: z.literal("zvol.resize"), target: datasetNameSchema, sizeBytes: zvolSizeBytesSchema }),
+  /** A USB disk by its bus id. */
+  z.strictObject({ operation: z.literal("disk.wipe"), target: busIdSchema }),
+  z.strictObject({ operation: z.literal("pool.destroy"), target: poolNameSchema }),
 ]);
 export type ConfirmationRequestArguments = z.infer<typeof confirmationRequestSchema>;
 
@@ -219,11 +282,36 @@ export const zvolResizePreviewSchema = z.strictObject({
 });
 export type ZvolResizePreview = z.infer<typeof zvolResizePreviewSchema>;
 
+export const diskWipePreviewSchema = z.strictObject({
+  operation: z.literal("disk.wipe"),
+  ...wipedDiskSchema.shape,
+  /** The USB product name, the phrase when the disk has no model. */
+  product: z.string(),
+  goes: wipeGoesSchema,
+});
+export type DiskWipePreview = z.infer<typeof diskWipePreviewSchema>;
+
+export const poolDestroyPreviewSchema = z.strictObject({
+  operation: z.literal("pool.destroy"),
+  pool: z.string(),
+  guid: z.string(),
+  sizeBytes: z.number().nonnegative(),
+  allocatedBytes: z.number().nonnegative(),
+  /** Its disks, each by its model, else its USB product name, else its bus id: the helper doesn't know a Disk's label. */
+  disks: z.array(z.string()).readonly(),
+  datasets: z.number().int().nonnegative(),
+  zvols: z.number().int().nonnegative(),
+  snapshots: z.number().int().nonnegative(),
+});
+export type PoolDestroyPreview = z.infer<typeof poolDestroyPreviewSchema>;
+
 /** What the helper shows of a confirmed operation's target, keyed by operation. */
 export const confirmationPreviewSchema = z.discriminatedUnion("operation", [
   datasetDestroyPreviewSchema,
   zvolDestroyPreviewSchema,
   zvolResizePreviewSchema,
+  diskWipePreviewSchema,
+  poolDestroyPreviewSchema,
 ]);
 export type ConfirmationPreview = z.infer<typeof confirmationPreviewSchema>;
 
@@ -287,6 +375,40 @@ export const helperOperations = {
   "usb.unbind": operation("unary", true, busId, nothing),
   /** Takes a bus ID, never a device path: the helper finds the device's own block devices itself (helper spec, usb.spinDown). */
   "usb.spinDown": operation("unary", true, busId, nothing),
+  /**
+   * Reads only: the disk's layout, whether it is being prepared, and the pools this preparation created on it. Refused
+   * as `disk.wipe` is for a system or in-use disk, the created pools aside (helper spec, disk.readLayout).
+   */
+  "disk.readLayout": operation(
+    "unary",
+    false,
+    busId,
+    z.strictObject({ layout: hostDiskLayoutSchema, beingPrepared: z.boolean(), createdPools: z.array(createdPoolSchema) }),
+  ),
+  /**
+   * Clears ZFS labels, every signature and the partition table, after a typed confirmation; the disk is then being
+   * prepared (platform 0016). Answers once the commands ran, `ok: false` with the host's message when they failed; a
+   * refusal before any command is an error instead.
+   */
+  "disk.wipe": operation(
+    "unary",
+    true,
+    z.strictObject({ busId: busIdSchema, confirmation: confirmationArgument.optional() }),
+    z.strictObject({ ok: z.boolean(), message: z.string().nullable(), disk: wipedDiskSchema, goes: wipeGoesSchema }),
+  ),
+  /** A new GPT on a disk being prepared, every partition of the file system's type (helper spec, disk.writePartitionTable). */
+  "disk.writePartitionTable": operation(
+    "unary",
+    true,
+    z.strictObject({
+      busId: busIdSchema,
+      partitions: z
+        .array(z.strictObject({ sizeBytes: newPartitionSizeSchema }))
+        .min(1)
+        .max(MAX_NEW_PARTITIONS),
+    }),
+    z.strictObject({ partitions: z.array(hostPartitionSchema) }),
+  ),
   /** Takes a bus ID like usb.spinDown; reads only, so it never wakes or changes the disk (helper spec, disk.readHealth). */
   "disk.readHealth": operation("unary", false, busId, smartReadingSchema),
 
@@ -299,6 +421,23 @@ export const helperOperations = {
     z.strictObject({ major: z.number(), minor: z.number(), patch: z.number(), raw: z.string() }),
   ),
   "pool.import": operation("unary", true, guid, nothing),
+  /** A Single pool on a Partition or the Whole disk of a disk being prepared; never `-f` (helper spec, pool.create). */
+  "pool.create": operation(
+    "unary",
+    true,
+    z.strictObject({ name: newPoolNameSchema, device: poolDeviceSchema }),
+    z.strictObject({ pool: importedPoolSchema }),
+  ),
+  /**
+   * `zpool destroy`, never `-f`, after a typed confirmation (platform 0016). Answers once the command ran, `ok: false`
+   * with the host's message when it failed; a refusal before any command is an error instead.
+   */
+  "pool.destroy": operation(
+    "unary",
+    true,
+    z.strictObject({ pool: poolNameSchema, confirmation: confirmationArgument.optional() }),
+    z.strictObject({ ok: z.boolean(), message: z.string().nullable(), guid: z.string() }),
+  ),
   "pool.importForce": operation("unary", true, guid, nothing),
   "pool.export": operation("unary", true, pool, nothing),
   /** Reads only, so it never wakes a disk; an imported pool only (helper spec, pool.status). */

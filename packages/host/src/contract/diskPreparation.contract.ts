@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DiskPreparationFailed, InvalidBlockDevice } from "../errors.ts";
 import { MIB, type DiskPreparationPort, type NewPartition } from "../ports/diskPreparation.ts";
+import type { DeviceRef } from "../ports/fileSystem.ts";
 import { ZFS_PARTITION_TYPE as ZFS_TYPE } from "../ports/zfs.ts";
 
 export interface DiskPreparationHarness {
@@ -11,6 +12,10 @@ export interface DiskPreparationHarness {
   addBlankDisk(sizeBytes: number): Promise<string>;
   /** A disk with a GPT of two partitions, by kernel name. */
   addUsedDisk(sizeBytes: number): Promise<string>;
+  /** A disk with nothing on it and no `/dev/disk/by-id/usb-…` link, by kernel name. */
+  addDiskWithoutUsbLink(sizeBytes: number): Promise<string>;
+  /** The `usb-` link a disk `addBlankDisk` added has, as `wholeDiskRef` answers it; null when its disks have none. */
+  usbLinkOf(disk: string): DeviceRef | null;
   cleanup(): Promise<void>;
 }
 
@@ -126,9 +131,25 @@ export function describeDiskPreparationContract(name: string, makeHarness: () =>
       await expect(port.readLayout("sdzz")).rejects.toMatchObject({ name: "DiskPreparationFailed", reason: "not-found" });
     });
 
+    it("answers a whole disk's usb by-id link as its stable path", async ({ skip }) => {
+      const disk = await harness.addBlankDisk(SMALL_DISK_BYTES);
+      const expected = harness.usbLinkOf(disk);
+      skip(expected === null);
+      const ref = await port.wholeDiskRef(disk);
+      expect(ref).toBe(expected);
+      expect(ref).toMatch(/^\/dev\/disk\/by-id\/usb-[^/]+$/);
+    });
+
+    it("answers not-found for a disk with no usb by-id link, and one that is not there", async () => {
+      const disk = await harness.addDiskWithoutUsbLink(SMALL_DISK_BYTES);
+      await expect(port.wholeDiskRef(disk)).rejects.toMatchObject({ name: "DiskPreparationFailed", disk, reason: "not-found" });
+      await expect(port.wholeDiskRef("sdzz")).rejects.toMatchObject({ name: "DiskPreparationFailed", reason: "not-found" });
+    });
+
     const invalidNames = ["sdb1", "/dev/sdb", "../sda", "nvme0n1", "", "sdB"];
     it.each(invalidNames)("refuses the disk name %j before running anything", async (disk) => {
       await expect(port.readLayout(disk)).rejects.toBeInstanceOf(InvalidBlockDevice);
+      await expect(port.wholeDiskRef(disk)).rejects.toBeInstanceOf(InvalidBlockDevice);
       await expect(port.wipe(disk)).rejects.toBeInstanceOf(InvalidBlockDevice);
       await expect(port.writePartitionTable(disk, [{ sizeBytes: "rest", typeGuid: ZFS_TYPE }])).rejects.toBeInstanceOf(InvalidBlockDevice);
     });

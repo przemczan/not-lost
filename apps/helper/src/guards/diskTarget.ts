@@ -46,6 +46,21 @@ export class DiskTargetGuard {
       .disks.some((disk) => usbFingerprint(disk.usbVendor, disk.usbProduct, disk.usbSerial) === fingerprint);
   }
 
+  /**
+   * A disk `disk.readLayout` may read: a listed USB disk in no system pool and not in use, the pools its preparation
+   * created aside. A stored Disk may be read too: whether it is one is for the caller to show.
+   */
+  async diskForRead(busId: string): Promise<DiskTarget> {
+    const { preparingDisks } = this.options;
+    const listed = await this.options.usb.listDisks();
+    preparingDisks.dropUnlisted(listed);
+    const target = diskOf(listed, busId);
+    await this.refuseSystemPoolDisk(target);
+    preparingDisks.dropStored((fingerprint) => this.isStoredDisk(fingerprint));
+    await this.refuseInUse(target, this.createdGuids(target));
+    return target;
+  }
+
   /** A disk `disk.wipe` may take: a USB disk that isn't a stored Disk, in no system pool and not in use. */
   async diskForWipe(busId: string): Promise<DiskTarget> {
     const listed = await this.options.usb.listDisks();
@@ -55,13 +70,13 @@ export class DiskTargetGuard {
     if (this.isStoredDisk(target.device.fingerprint)) {
       throw notAllowed(`USB device ${busId} is a stored Disk: remove it from NotLost before wiping it.`);
     }
-    await this.refuseInUse(target, {});
+    await this.refuseInUse(target, new Set());
     return target;
   }
 
   /**
-   * A disk being prepared that may be written to: in no system pool, not in use, and with no signature on it the
-   * preparation didn't write itself.
+   * A disk being prepared that may be written to: in no system pool, not in use (the pools its preparation created
+   * aside), and with no signature on it the preparation didn't write itself.
    */
   async diskBeingPrepared(busId: string, options: DiskBeingPreparedOptions = {}): Promise<DiskTarget> {
     const { preparingDisks } = this.options;
@@ -71,7 +86,9 @@ export class DiskTargetGuard {
     await this.refuseSystemPoolDisk(target);
     preparingDisks.dropStored((fingerprint) => this.isStoredDisk(fingerprint));
     if (!preparingDisks.has(target.device)) throw notAllowed(`USB device ${busId} is not a disk being prepared.`);
-    await this.refuseInUse(target, options);
+    const ignored = this.createdGuids(target);
+    if (options.poolGuid !== undefined) ignored.add(options.poolGuid);
+    await this.refuseInUse(target, ignored);
     const foreign = preparingDisks.foreignSignatures(target.device, await this.options.diskPreparation.readLayout(target.disk));
     if (foreign.length > 0) {
       const found = foreign.map(({ device, type }) => `${type} on ${device}`).join(", ");
@@ -91,8 +108,16 @@ export class DiskTargetGuard {
     }
   }
 
-  /** `target-in-use` when the disk or a partition of it is mounted, in swap, held, or a device of another imported pool. */
-  private async refuseInUse({ device, disk }: DiskTarget, { poolGuid }: DiskBeingPreparedOptions): Promise<void> {
+  /** The GUIDs of the pools the disk's preparation created, which don't make it in use for the preparation. */
+  private createdGuids({ device }: DiskTarget): Set<string> {
+    return new Set(this.options.preparingDisks.createdPools(device).map((pool) => pool.guid));
+  }
+
+  /**
+   * `target-in-use` when the disk or a partition of it is mounted, in swap, held, or a device of an imported pool
+   * other than the `ignored` ones.
+   */
+  private async refuseInUse({ device, disk }: DiskTarget, ignored: ReadonlySet<string>): Promise<void> {
     const use = await this.options.blockUsage.diskUse(disk);
     if (isDiskInUse(use)) {
       const uses = [
@@ -103,7 +128,7 @@ export class DiskTargetGuard {
       throw notAllowed(`USB device ${device.busId} is in use: ${uses.join(", ")}.`, "target-in-use");
     }
     const pool = (await this.options.fileSystem.listImportedPools()).find(
-      (candidate) => candidate.guid !== poolGuid && candidate.devices.includes(disk),
+      (candidate) => !ignored.has(candidate.guid) && candidate.devices.includes(disk),
     );
     if (pool !== undefined) throw notAllowed(`USB device ${device.busId} holds imported pool ${pool.name}.`, "target-in-use");
   }

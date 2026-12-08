@@ -11,6 +11,7 @@ import {
   type HelperOperationName,
 } from "@notlost/contracts";
 import type { Database } from "@notlost/core";
+import type { BlockUsageOptions } from "./blockUsage.ts";
 import { createHelperContext, type HelperContext, type HostPorts } from "./context.ts";
 import { HelperFailure, isRefusal, toHelperFailure } from "./failure.ts";
 import { dispatch } from "./frame/dispatch.ts";
@@ -33,6 +34,8 @@ export interface StartHelperOptions {
   readonly protectedPools: readonly string[];
   /** Tests only: where a mountpoint may be set. Default `/<pool>`, `/mnt`, `/media` and `/srv`. */
   readonly mountpointRoots?: MountpointRoots;
+  /** Tests only: the proc, sys and dev trees block usage is read from. Default `/proc`, `/sys` and `/dev`. */
+  readonly blockUsage?: BlockUsageOptions;
   readonly logger: HelperLogger;
   readonly version?: string;
   readonly detectRootPool?: () => Promise<string | null>;
@@ -74,6 +77,7 @@ export async function startHelper(options: StartHelperOptions): Promise<RunningH
     protectedPools: options.protectedPools,
     ...(options.detectRootPool === undefined ? {} : { detectRootPool: options.detectRootPool }),
     ...(options.mountpointRoots === undefined ? {} : { mountpointRoots: options.mountpointRoots }),
+    ...(options.blockUsage === undefined ? {} : { blockUsage: options.blockUsage }),
     logger: options.logger,
   });
   const settings: ConnectionSettings = {

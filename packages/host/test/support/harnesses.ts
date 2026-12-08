@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { RsyncHarness } from "../../src/contract/rsync.contract.ts";
@@ -14,7 +14,7 @@ import { FakeSmartPort } from "../../src/fakes/smart.ts";
 import { FakeSmbPort } from "../../src/fakes/smb.ts";
 import { FakeUsbPort } from "../../src/fakes/usb.ts";
 import { FakeZfsHost } from "../../src/fakes/zfsHost.ts";
-import { FakeDiskPreparation } from "../../src/fakes/diskPreparation.ts";
+import { FakeDiskPreparation, fakeWholeDiskRef } from "../../src/fakes/diskPreparation.ts";
 import { MIB } from "../../src/ports/diskPreparation.ts";
 import { RealDiskPreparationPort } from "../../src/real/diskPreparation.ts";
 import { RealRsyncPort } from "../../src/real/rsync.ts";
@@ -152,9 +152,12 @@ function seedPools(host: FakeZfsHost) {
 }
 
 export async function fakeFileSystemHarness(): Promise<FileSystemHarness> {
-  const host = new FakeZfsHost();
+  const devices = new FakeDiskPreparation();
+  const host = new FakeZfsHost({ devices });
   const createPool = seedPools(host);
   let mirrors = 0;
+  let blanks = 0;
+  const nextDisk = diskNames();
   return {
     port: host.fileSystem,
     listsMembers: true,
@@ -178,6 +181,14 @@ export async function fakeFileSystemHarness(): Promise<FileSystemHarness> {
       return Promise.resolve(host.addClone(snapshot, cloneName));
     },
     labelledDevice: () => Promise.resolve("/dev/disk/by-partuuid/3f2a5c1e-9b7d-4e0a-8c6f-1d2e3f4a5b6c"),
+    /** One blank Partition on a fake disk of its own, which the host's `createPool` resolves. */
+    async blankDevice() {
+      const disk = nextDisk();
+      devices.addDisk({ name: disk, partitions: [{ sizeBytes: 64 * MIB, typeGuid: host.fileSystem.partitionType }] });
+      const [partition] = (await devices.readLayout(disk)).partitions;
+      if (partition === undefined) throw new Error(`No partition on ${disk}.`);
+      return { device: `/dev/disk/by-partuuid/${partition.uuid}`, poolName: `newpool${++blanks}` };
+    },
     cleanup: () => Promise.resolve(),
   };
 }
@@ -215,9 +226,9 @@ function diskNames() {
 export async function fakeDiskPreparationHarness(): Promise<DiskPreparationHarness> {
   const port = new FakeDiskPreparation();
   const nextName = diskNames();
-  const add = (sizeBytes: number, partitions: { sizeBytes: number; typeGuid: string }[]) => {
+  const add = (sizeBytes: number, partitions: { sizeBytes: number; typeGuid: string }[], usbLink = true) => {
     const name = nextName();
-    port.addDisk({ name, sizeBytes, partitions });
+    port.addDisk({ name, sizeBytes, partitions, usbLink });
     return Promise.resolve(name);
   };
   return {
@@ -225,26 +236,45 @@ export async function fakeDiskPreparationHarness(): Promise<DiskPreparationHarne
     acceptsLoopDevices: false,
     addBlankDisk: (sizeBytes) => add(sizeBytes, []),
     addUsedDisk: (sizeBytes) => add(sizeBytes, usedDiskPartitions(sizeBytes)),
+    addDiskWithoutUsbLink: (sizeBytes) => add(sizeBytes, [], false),
+    usbLinkOf: (disk) => fakeWholeDiskRef(disk),
     cleanup: () => Promise.resolve(),
   };
 }
 
-/** The real adapter on a runner that answers lsblk, wipefs, sgdisk and udevadm from simulated disks. */
+const simulatedUsbLink = (disk: string) => `usb-Simulated_Disk_${disk}-0:0`;
+
+/**
+ * The real adapter on a runner that answers lsblk, wipefs, sgdisk and udevadm from simulated disks, and a `/dev` tree in
+ * a temporary directory with each disk's node and `/dev/disk/by-id/` links: a `usb-` link to the disk and its
+ * partition's `-part1` link, or only an `ata-` and a `wwn-` link for a disk not behind USB.
+ */
 export async function simulatedDiskPreparationHarness(): Promise<DiskPreparationHarness & { readonly simulator: DiskSimulator }> {
   const simulator = new DiskSimulator();
+  const devRoot = await makeTempDirectory();
+  const byId = path.join(devRoot, "disk/by-id");
+  await mkdir(byId, { recursive: true });
   const nextName = diskNames();
-  const add = (sizeBytes: number, partitions?: { sizeBytes: number; typeGuid: string }[]) => {
+  const add = async (sizeBytes: number, partitions?: { sizeBytes: number; typeGuid: string }[], usb = true) => {
     const name = nextName();
     simulator.addDisk(name, sizeBytes, partitions);
-    return Promise.resolve(name);
+    await writeFile(path.join(devRoot, name), "");
+    await writeFile(path.join(devRoot, `${name}1`), "");
+    const links = usb
+      ? { [simulatedUsbLink(name)]: name, [`${simulatedUsbLink(name)}-part1`]: `${name}1` }
+      : { [`ata-Simulated_Disk_${name}`]: name, [`wwn-0x5000${name}`]: name };
+    for (const [link, target] of Object.entries(links)) await symlink(`../../${target}`, path.join(byId, link));
+    return name;
   };
   return {
     simulator,
-    port: new RealDiskPreparationPort({ runner: simulator.runner }),
+    port: new RealDiskPreparationPort({ runner: simulator.runner, blockDevices: { devRoot } }),
     acceptsLoopDevices: false,
     addBlankDisk: (sizeBytes) => add(sizeBytes),
     addUsedDisk: (sizeBytes) => add(sizeBytes, usedDiskPartitions(sizeBytes)),
-    cleanup: () => Promise.resolve(),
+    addDiskWithoutUsbLink: (sizeBytes) => add(sizeBytes, undefined, false),
+    usbLinkOf: (disk) => `/dev/disk/by-id/${simulatedUsbLink(disk)}`,
+    cleanup: () => rm(devRoot, { recursive: true, force: true }),
   };
 }
 

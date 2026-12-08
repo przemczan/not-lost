@@ -229,3 +229,40 @@ describe("diskBeingPrepared", () => {
     expect(await refusalOf(host.context.diskTargets.diskBeingPrepared(BUS_ID))).toBe("none");
   });
 });
+
+describe("diskForRead", () => {
+  it("reads a stored Disk and a disk being prepared, but no system pool's disk", async () => {
+    const host = hostWith();
+    host.seedDisk(STORED);
+    expect(await refusalOf(host.context.diskTargets.diskForRead(BUS_ID))).toBe("none");
+    fakes.zfsHost.addPool({ name: "vault", imported: false, devices: ["sdx"] });
+    expect(await refusalOf(hostWith({ protectedPools: ["vault"] }).context.diskTargets.diskForRead(BUS_ID))).toBe(
+      "NotAllowed/target-system",
+    );
+  });
+
+  it("refuses a disk in use, and one holding an imported pool its preparation didn't create", async () => {
+    expect(await refusalOf(hostWith({ tree: { swaps: ["/dev/sdx1"] } }).context.diskTargets.diskForRead(BUS_ID))).toBe(
+      "NotAllowed/target-in-use",
+    );
+    const guid = fakes.zfsHost.addPool({ name: "fresh", imported: true, devices: ["sdx"] });
+    const host = hostWith();
+    expect(await refusalOf(host.context.diskTargets.diskForRead(BUS_ID))).toBe("NotAllowed/target-in-use");
+    host.context.preparingDisks.markPrepared(await listed());
+    host.context.preparingDisks.noteCreated(await listed(), { name: "fresh", guid });
+    expect(await refusalOf(host.context.diskTargets.diskForRead(BUS_ID))).toBe("none");
+    expect(await refusalOf(host.context.diskTargets.diskBeingPrepared(BUS_ID))).toBe("none");
+    host.context.preparingDisks.forgetPool(guid);
+    expect(await refusalOf(host.context.diskTargets.diskBeingPrepared(BUS_ID))).toBe("NotAllowed/target-in-use");
+  });
+
+  it("forgets the created pools when the disk is wiped again", async () => {
+    const guid = fakes.zfsHost.addPool({ name: "fresh", imported: true, devices: ["sdx"] });
+    const host = hostWith();
+    host.context.preparingDisks.markPrepared(await listed());
+    host.context.preparingDisks.noteCreated(await listed(), { name: "fresh", guid });
+    host.context.preparingDisks.markPrepared(await listed());
+    expect(host.context.preparingDisks.createdPools(await listed())).toEqual([]);
+    expect(await refusalOf(host.context.diskTargets.diskForWipe(BUS_ID))).toBe("NotAllowed/target-in-use");
+  });
+});

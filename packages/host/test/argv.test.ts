@@ -4,12 +4,14 @@ import {
   InvalidBlockDevice,
   InvalidDatasetProperty,
   InvalidDatasetTarget,
+  InvalidPoolName,
   InvalidZvolSize,
   SmbOperationFailed,
   ZfsOperationFailed,
 } from "../src/errors.ts";
-import { INVALID_DEVICE_REFS } from "../src/contract/fileSystem.contract.ts";
+import { INVALID_DEVICE_REFS, INVALID_EXISTING_POOL_NAMES, INVALID_NEW_POOL_NAMES } from "../src/contract/fileSystem.contract.ts";
 import { MIB } from "../src/ports/diskPreparation.ts";
+import { newPoolNameProblem } from "../src/ports/fileSystem.ts";
 import { RealDiskPreparationPort } from "../src/real/diskPreparation.ts";
 import { DISK_READ_TIMEOUT_MS, DISK_WRITE_TIMEOUT_MS, UDEV_SETTLE_TIMEOUT_MS, ZFS_POOL_TIMEOUT_MS } from "../src/real/timeouts.ts";
 import { RealSmbPort, mountArgv } from "../src/real/smb.ts";
@@ -437,6 +439,88 @@ describe("ZFS file system argv", () => {
     ]);
   });
 
+  describe("create and destroy a pool", () => {
+    const device = "/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917";
+
+    it("creates with zpool create, ashift 12, lz4 and no atime, never -f, then reads the new pool back", async () => {
+      const runner = new RecordingRunner()
+        .reply({})
+        .reply({ stdout: "other\t1\t1000\t0\t1000\tONLINE\nvault\t4242\t1000\t10\t990\tONLINE\n" })
+        .reply({ stdout: "" });
+      const pool = await new ZfsFileSystem({ runner }).createPool({ name: "vault", layout: "single", devices: [device] });
+      expect(runner.argvs).toEqual([
+        createArgv("vault", device),
+        ["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health"],
+        ["zpool", "status", "-P", "-L"],
+      ]);
+      expect(runner.calls[0]?.options.timeoutMs).toBe(ZFS_POOL_TIMEOUT_MS);
+      expect(pool).toMatchObject({ name: "vault", guid: "4242", health: "ONLINE" });
+      expect(runner.argvs.flat()).not.toContain("-f");
+    });
+
+    it("creates on a whole disk's by-id link as it is", async () => {
+      const wholeDisk = "/dev/disk/by-id/usb-WD_Elements_1234-0:0";
+      const runner = new RecordingRunner().reply({}).reply({ stdout: "vault\t4242\t1000\t10\t990\tONLINE\n" }).reply({ stdout: "" });
+      await new ZfsFileSystem({ runner }).createPool({ name: "vault", layout: "single", devices: [wholeDisk] });
+      expect(runner.argvs[0]).toEqual(createArgv("vault", wholeDisk));
+      expect(forbidden(runner.argvs[0], ["f"])).toBe(false);
+    });
+
+    it("turns a refused create into ZfsOperationFailed with ZFS's message, reading nothing back", async () => {
+      const runner = new RecordingRunner().reply({ exitCode: 1, stderr: "cannot create 'vault': pool already exists\n" });
+      await expect(new ZfsFileSystem({ runner }).createPool({ name: "vault", layout: "single", devices: [device] })).rejects.toMatchObject({
+        name: "ZfsOperationFailed",
+        reason: "exists",
+        message: "cannot create 'vault': pool already exists",
+      });
+      expect(runner.argvs).toHaveLength(1);
+    });
+
+    it("destroys with zpool destroy, never -f, and takes an existing pool's name a new pool can't have", async () => {
+      const { runner, port } = fileSystemSetup();
+      await port.destroyPool("vault");
+      await port.destroyPool("old pool");
+      expect(runner.argvs).toEqual([
+        ["zpool", "destroy", "vault"],
+        ["zpool", "destroy", "old pool"],
+      ]);
+      expect(runner.calls.map((call) => call.options.timeoutMs)).toEqual([ZFS_POOL_TIMEOUT_MS, ZFS_POOL_TIMEOUT_MS]);
+    });
+
+    it("turns a busy destroy into ZfsOperationFailed with ZFS's message", async () => {
+      const runner = new RecordingRunner().reply({ exitCode: 1, stderr: "cannot unmount '/vault': pool or dataset is busy\n" });
+      await expect(new ZfsFileSystem({ runner }).destroyPool("vault")).rejects.toMatchObject({
+        name: "ZfsOperationFailed",
+        reason: "busy",
+      });
+    });
+
+    it.each(INVALID_NEW_POOL_NAMES)("runs nothing to create a pool named %j", async (name) => {
+      const { runner, port } = fileSystemSetup();
+      await expect(port.createPool({ name, layout: "single", devices: [device] })).rejects.toBeInstanceOf(InvalidPoolName);
+      expect(runner.argvs).toEqual([]);
+    });
+
+    it.each(INVALID_DEVICE_REFS)("runs nothing to create a pool on %j", async (ref) => {
+      const { runner, port } = fileSystemSetup();
+      await expect(port.createPool({ name: "vault", layout: "single", devices: [ref] })).rejects.toBeInstanceOf(InvalidBlockDevice);
+      expect(runner.argvs).toEqual([]);
+    });
+
+    it.each(["logs", "cachepool", "specials", "dedupe"])(
+      "takes %j, as ZFS keeps log, cache, special and dedup only as they are",
+      (name) => {
+        expect(newPoolNameProblem(name)).toBeNull();
+      },
+    );
+
+    it.each(INVALID_EXISTING_POOL_NAMES)("runs nothing to destroy a pool named %j", async (name) => {
+      const { runner, port } = fileSystemSetup();
+      await expect(port.destroyPool(name)).rejects.toBeInstanceOf(InvalidPoolName);
+      expect(runner.argvs).toEqual([]);
+    });
+  });
+
   describe("pool status and scrub", () => {
     // Nothing resolves under this root, so a leaf's path is kept as a file's would be.
     const blockDevices = { devRoot: "/nonexistent/dev", sysfsRoot: "/nonexistent/sys" };
@@ -795,6 +879,14 @@ describe("disk preparation argv", () => {
     });
   });
 
+  it("finds a whole disk's usb by-id link without running anything, and refuses a bad name first", async () => {
+    const runner = new RecordingRunner();
+    const port = new RealDiskPreparationPort({ runner, blockDevices: { devRoot: "/nonexistent/dev" } });
+    await expect(port.wholeDiskRef("sdb")).rejects.toMatchObject({ name: "DiskPreparationFailed", disk: "sdb", reason: "not-found" });
+    await expect(port.wholeDiskRef("../sda")).rejects.toBeInstanceOf(InvalidBlockDevice);
+    expect(runner.argvs).toEqual([]);
+  });
+
   it("takes a loop device's name only when built for the loop-device tests", async () => {
     const simulator = new DiskSimulator();
     simulator.addDisk("loop0", 64 * MIB, [{ sizeBytes: 32 * MIB, typeGuid: LINUX_DATA_TYPE, fileSystem: "ext4" }]);
@@ -816,6 +908,12 @@ describe("disk preparation argv", () => {
     await disks.writePartitionTable("sdc", [{ sizeBytes: "rest", typeGuid: ZFS_TYPE }]);
     const labels = new RecordingRunner();
     await new ZfsFileSystem({ runner: labels }).clearLabels("/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917");
+    const pools = new RecordingRunner();
+    const zfs = new ZfsFileSystem({ runner: pools });
+    await zfs.createPool({ name: "vault", layout: "single", devices: ["/dev/disk/by-id/usb-WD_Elements_1234-0:0"] }).catch(() => undefined);
+    await zfs.destroyPool("vault");
+    // `zpool labelclear` needs -f to clear a label at all; a pool is never created or destroyed with it.
+    for (const argv of pools.argvs) expect(argv).not.toContain("-f");
 
     const calls = [...simulator.runner.calls, ...labels.calls];
     expect(new Set(calls.map((call) => call.argv[0]))).toEqual(new Set(["lsblk", "wipefs", "sgdisk", "udevadm", "zpool"]));
@@ -828,6 +926,18 @@ describe("disk preparation argv", () => {
   });
 });
 
+const createArgv = (name: string, ref: string) => [
+  "zpool",
+  "create",
+  "-o",
+  "ashift=12",
+  "-O",
+  "compression=lz4",
+  "-O",
+  "atime=off",
+  name,
+  ref,
+];
 const statusOf = (name: string) => ({ stdout: readFixture(`zpool-status/${name}.txt`) });
 const guidStatusOf = (name: string) => ({ stdout: readFixture(`zpool-status/${name}.g.txt`) });
 const failed = (fixture: string) => ({ exitCode: 1, stderr: readFixture(`zfs/${fixture}`) });

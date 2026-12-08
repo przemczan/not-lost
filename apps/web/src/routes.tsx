@@ -7,6 +7,7 @@ import { DiskSettingsPage } from "./disks/disk-settings-page.tsx";
 import { DiskFilesPage, DiskJobsPage, DiskSnapshotsPage } from "./disks/disk-tab-pages.tsx";
 import { DisksLayout } from "./disks/disks-layout.tsx";
 import { DisksPage } from "./disks/disks-page.tsx";
+import { PreparePage } from "./disks/prepare/prepare-page.tsx";
 import { AppFrame } from "./frame/app-frame.tsx";
 import { OverviewPage } from "./overview/overview-page.tsx";
 import { NotFoundPage } from "./pages/not-found-page.tsx";
@@ -41,6 +42,7 @@ export const appRoutes: RouteObject[] = [
                 children: [
                   { index: true, element: <DisksPage /> },
                   { path: "new", element: <DisksPage addingDisk /> },
+                  { path: "prepare", element: <PreparePage /> },
                   {
                     path: ":diskId",
                     element: <DiskLayout />,

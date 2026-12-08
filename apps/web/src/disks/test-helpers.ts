@@ -2,6 +2,7 @@ import type {
   DiskAddition,
   DiskDetail,
   DiskHealth,
+  DiskPreparation,
   DiskState,
   DiskSummary,
   FoundPool,
@@ -9,6 +10,8 @@ import type {
   PoolScan,
   PoolStatusView,
   PoolSummary,
+  PreparationCandidate,
+  PreparationPool,
   SmartReport,
   UsbDiskListing,
 } from "@notlost/contracts";
@@ -262,6 +265,51 @@ export function makeAddition(overrides: Partial<DiskAddition> = {}): DiskAdditio
     diskId: null,
     pools: [],
     refusal: null,
+    ...overrides,
+  };
+}
+
+/** A USB disk Prepare a disk offers: an empty WD Elements 25A3 of 4 TB on port 2-1. */
+export function makeCandidate(overrides: Partial<PreparationCandidate> = {}): PreparationCandidate {
+  return {
+    busId: "2-1",
+    vendor: "1058",
+    product: "Elements 25A3",
+    serial: "WX44",
+    model: "WD Elements 25A3",
+    sizeBytes: 4_000_000_000_000,
+    layout: { empty: true, partitions: 0, fileSystems: [], pools: [] },
+    blocked: null,
+    ...overrides,
+  };
+}
+
+/** A Pool row of the Pools step: Partition 1 of 1 TB, not named yet. */
+export function makePreparationPool(overrides: Partial<PreparationPool> = {}): PreparationPool {
+  return { partition: 1, sizeBytes: 1_000_000_000_000, name: null, status: "waiting", message: null, guid: null, ...overrides };
+}
+
+/** The preparation of the disk on 2-1, at Wipe: nothing done yet, an old ext4 partition and the pool `old-backup` on it. */
+export function makePreparation(overrides: Partial<DiskPreparation> = {}): DiskPreparation {
+  return {
+    busId: "2-1",
+    disk: { vendor: "1058", product: "Elements 25A3", serial: "WX44", model: "WD Elements 25A3", sizeBytes: 4_000_000_000_000 },
+    step: "wipe",
+    beingPrepared: false,
+    startAgain: false,
+    diskGone: false,
+    partitions: [
+      { number: 1, uuid: "a1", typeGuid: "0FC63DAF", sizeBytes: 500_000_000_000, fileSystem: "ext4", label: null },
+      { number: 2, uuid: "a2", typeGuid: "6A898CC3", sizeBytes: 3_500_000_000_000, fileSystem: "zfs_member", label: "old-backup" },
+    ],
+    poolsFound: ["old-backup"],
+    wiped: null,
+    wholeDisk: false,
+    pools: [],
+    createdPools: [],
+    activity: null,
+    addition: null,
+    takenPoolNames: ["tank"],
     ...overrides,
   };
 }

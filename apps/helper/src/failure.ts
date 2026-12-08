@@ -3,9 +3,11 @@ import {
   CommandFailed,
   CommandNotFound,
   CommandTimedOut,
+  DiskPreparationFailed,
   InvalidBlockDevice,
   InvalidDatasetProperty,
   InvalidDatasetTarget,
+  InvalidPoolName,
   InvalidZvolSize,
   PoolInUseElsewhere,
   SmbOperationFailed,
@@ -94,7 +96,16 @@ export function toHelperFailure(error: unknown): HelperFailure {
   if (error instanceof UsbDeviceAbsent) return notFound(error.message);
   if (error instanceof InvalidBlockDevice) return invalidArguments(error.message);
   // The helper checks the target's type and the size first, so these are the port's own line of defence.
-  if (error instanceof InvalidDatasetTarget || error instanceof InvalidZvolSize) return invalidArguments(error.message);
+  if (error instanceof InvalidDatasetTarget || error instanceof InvalidZvolSize || error instanceof InvalidPoolName) {
+    return invalidArguments(error.message);
+  }
+  // The helper checks the partitions and the disk's emptiness first, so these are the port's own line of defence.
+  if (error instanceof DiskPreparationFailed) {
+    if (error.reason === "invalid-partitions") return invalidArguments(error.message);
+    if (error.reason === "not-empty") return notAllowed(error.message, "target-in-use");
+    if (error.reason === "not-found") return notFound(error.message);
+    return new HelperFailure("CommandFailed", error.message);
+  }
   // The helper checks each property against the target first, so this is the port's own line of defence.
   if (error instanceof InvalidDatasetProperty) {
     const property = datasetPropertyNameSchema.safeParse(error.property);

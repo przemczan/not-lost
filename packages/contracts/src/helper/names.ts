@@ -9,6 +9,14 @@ export const poolNameSchema = z
   .max(128)
   .regex(/^[A-Za-z][A-Za-z0-9_.:-]*$/);
 
+/** Names `zpool create` keeps for vdev types, and `c<digit>…`, which it reads as a device (the host's `newPoolNameProblem`). */
+const RESERVED_POOL_NAME = /^(mirror|raidz|draid|spare)|^(log|cache|special|dedup)$|^c\d/;
+
+/** A name for a new pool: a pool name ZFS doesn't keep for itself. */
+export const newPoolNameSchema = poolNameSchema
+  .min(1)
+  .refine((name) => !RESERVED_POOL_NAME.test(name), { message: "ZFS keeps this name for itself" });
+
 /** A dataset or the pool itself: components of ZFS syntax joined by `/`. */
 export const datasetNameSchema = z
   .string()

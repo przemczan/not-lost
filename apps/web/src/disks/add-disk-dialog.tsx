@@ -7,6 +7,7 @@ import { sendJsonFor } from "../fetch-json.ts";
 import { layoutLabels } from "../pools/index.ts";
 import { PageError } from "../ui/index.ts";
 import { additionStepLabels, additionSteps, partitionLabel } from "./disk-labels.ts";
+import { prepareDiskPath } from "./disk-paths.ts";
 import { additionQueryKey, useAdditionQuery, useUsbDisksQuery, usbDisksQueryKey } from "./disk-queries.ts";
 import { formatSize } from "./format-bytes.ts";
 import { StepList } from "./step-list.tsx";
@@ -280,10 +281,15 @@ function Reading({
         {data.refusal?.message}
       </Alert>
     );
+    // A disk with no pool can be prepared: Prepare a disk opens with it picked.
+    const prepare = data.refusal?.code === "no-pool";
     actions = (
       <>
         {close}
-        <Button onClick={onBack}>Back</Button>
+        <Button variant={prepare ? "secondary" : "primary"} onClick={onBack}>
+          Back
+        </Button>
+        {prepare && <Button onClick={() => void navigate(prepareDiskPath(data.busId))}>Prepare this disk</Button>}
       </>
     );
   } else {

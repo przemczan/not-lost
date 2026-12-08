@@ -3,6 +3,8 @@ export * from "./browse.ts";
 export * from "./confirmations.ts";
 export * from "./datasets.ts";
 export * from "./disks.ts";
+export * from "./disk-events.ts";
+export * from "./preparation.ts";
 export * from "./error.ts";
 export * from "./health.ts";
 export * from "./notices.ts";

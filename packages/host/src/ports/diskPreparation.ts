@@ -1,3 +1,5 @@
+import type { DeviceRef } from "./fileSystem.ts";
+
 /**
  * Reading, wiping and partitioning a whole Disk, whatever file system goes on it later (platform 0015). A disk is named
  * by its kernel name (`KERNEL_DISK_NAME`); any other name throws `InvalidBlockDevice` before anything is run.
@@ -88,4 +90,10 @@ export interface DiskPreparationPort {
    * do not fit (`invalid-partitions`), before writing anything. Answers each Partition's number and unique id.
    */
   writePartitionTable(disk: string, partitions: readonly NewPartition[]): Promise<Partition[]>;
+  /**
+   * The Whole disk's stable path, its `/dev/disk/by-id/usb-…` link, for a pool made on the whole disk. Throws
+   * `DiskPreparationFailed` with `not-found` when no `usb-` link resolves to the disk, so a disk not behind USB never
+   * gets one.
+   */
+  wholeDiskRef(disk: string): Promise<DeviceRef>;
 }

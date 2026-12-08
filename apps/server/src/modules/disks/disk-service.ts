@@ -16,9 +16,10 @@ import { DevicesCore, type DiskDevicesOptions } from "./devices-core.ts";
 import { DiskSide } from "./disk-side.ts";
 import { toSummary } from "./disk-state.ts";
 import { HealthReads } from "./health-reads.ts";
-import { requireDisk, requirePool } from "./links.ts";
+import { poolsOfDisk, requireDisk, requirePool } from "./links.ts";
 import { PoolSide } from "./pool-side.ts";
 import { PoolStatusReads } from "./pool-status.ts";
+import { Preparations } from "./preparation.ts";
 import { importedPool } from "./presence.ts";
 import type {
   AdditionRequest,
@@ -26,6 +27,7 @@ import type {
   BrowseEndReason,
   DatasetChangeOptions,
   DiskDevices,
+  DiskPreparations,
   LeaseId,
   ManualSleepOptions,
   PoolLeases,
@@ -41,6 +43,7 @@ export function createDiskDevices(options: DiskDevicesOptions): DiskDevices {
 class DevicesService implements DiskDevices {
   readonly ready: Promise<void>;
   readonly leases: PoolLeases;
+  readonly preparations: DiskPreparations;
   readonly #core: DevicesCore;
   readonly #pools: PoolSide;
   readonly #status: PoolStatusReads;
@@ -79,6 +82,17 @@ class DevicesService implements DiskDevices {
       onDiskAdded: (diskId) => {
         core.emitDisk(diskId);
         void core.presence.refresh();
+      },
+    });
+    this.preparations = new Preparations({
+      ...core.env,
+      db: core.db,
+      queue: core.queue,
+      audit: core.audit,
+      additions: this.#additions,
+      // The prepared disk was added with its Pools imported: it sleeps as its setting says.
+      onDiskAdded: (diskId) => {
+        for (const pool of poolsOfDisk(core.db, diskId)) this.#disks.sleepIdleDisksOf(pool.id);
       },
     });
     this.ready = core.presence.start();

@@ -3,6 +3,7 @@ import {
   InvalidBlockDevice,
   InvalidDatasetProperty,
   InvalidDatasetTarget,
+  InvalidPoolName,
   InvalidZvolSize,
   PoolInUseElsewhere,
   ZfsOperationFailed,
@@ -28,6 +29,11 @@ export interface FileSystemHarness {
   createClone?(snapshot: string, cloneName: string): Promise<void>;
   /** A device whose labels may be cleared. Absent when the host has none to spare, such as file-backed pools. */
   labelledDevice?(): Promise<DeviceRef>;
+  /**
+   * A device with nothing on it, by its stable path, for `createPool`, and a pool name no pool has, which cleanup
+   * destroys if a case left it. Absent when the host has none to spare.
+   */
+  blankDevice?(): Promise<{ device: DeviceRef; poolName: string }>;
   cleanup(): Promise<void>;
 }
 
@@ -44,6 +50,26 @@ export const INVALID_DEVICE_REFS = [
   "/dev/disk/by-partuuid/not-a-uuid",
   "/dev/disk/by-path/x",
 ];
+
+/** Names `createPool` refuses before running anything: empty, too long, not a letter first, ZFS's own, or a path or option. */
+export const INVALID_NEW_POOL_NAMES = [
+  "",
+  "1pool",
+  "-f",
+  "a/b",
+  "a@b",
+  "a b",
+  "mirror",
+  "raidz2",
+  "spares",
+  "log",
+  "cache",
+  "c0t0d0",
+  "x".repeat(129),
+];
+
+/** Names `destroyPool` refuses before running anything: no pool can have them. */
+export const INVALID_EXISTING_POOL_NAMES = ["", "-f", "a/b", "a@b", "a#b", "1pool"];
 
 /** The mountpoint a child named `leaf` inherits from `parent`. */
 function childMountpoint(parent: Dataset | undefined, leaf: string): string | null {
@@ -610,6 +636,63 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       const labelledDevice = harness.labelledDevice?.bind(harness);
       skip(labelledDevice === undefined);
       await expect(port.clearLabels(await labelledDevice!())).resolves.toBeUndefined();
+    });
+
+    describe("create and destroy a pool", () => {
+      it("creates a Single pool on a blank device, lz4 and no atime on its root, and destroys it", async ({ skip }) => {
+        const blankDevice = harness.blankDevice?.bind(harness);
+        skip(blankDevice === undefined);
+        const { device, poolName } = await blankDevice!();
+        const created = await port.createPool({ name: poolName, layout: "single", devices: [device] });
+        expect(created).toMatchObject({ name: poolName, guid: expect.stringMatching(/^\d+$/), health: "ONLINE", layout: "single" });
+        expect(created.members.length).toBeLessThanOrEqual(1);
+        for (const member of created.members) expect(member.partitionUuid === null).toBe(member.wholeDisk);
+        expect(await port.listImportedPools()).toContainEqual(expect.objectContaining({ name: poolName, guid: created.guid }));
+        expect((await port.listDatasets(poolName)).map((dataset) => dataset.name)).toEqual([poolName]);
+        const properties = await port.getProperties(poolName);
+        expect(properties.compression).toMatchObject({ value: "lz4", source: "local" });
+        expect(properties.accessTime).toMatchObject({ value: false, source: "local" });
+
+        await port.destroyPool(poolName);
+        expect((await port.listImportedPools()).map((pool) => pool.name)).not.toContain(poolName);
+        expect((await port.listImportablePools()).map((pool) => pool.name)).not.toContain(poolName);
+      });
+
+      it("refuses a device a pool is on, and a name a pool has, never forcing", async ({ skip }) => {
+        const blankDevice = harness.blankDevice?.bind(harness);
+        skip(blankDevice === undefined);
+        const first = await blankDevice!();
+        const second = await blankDevice!();
+        await port.createPool({ name: first.poolName, layout: "single", devices: [first.device] });
+        await expect(port.createPool({ name: second.poolName, layout: "single", devices: [first.device] })).rejects.toBeInstanceOf(
+          ZfsOperationFailed,
+        );
+        await expect(port.createPool({ name: first.poolName, layout: "single", devices: [second.device] })).rejects.toMatchObject({
+          name: "ZfsOperationFailed",
+          reason: "exists",
+        });
+        expect((await port.listImportedPools()).map((pool) => pool.name)).not.toContain(second.poolName);
+        await port.destroyPool(first.poolName);
+      });
+
+      it.each(INVALID_NEW_POOL_NAMES)("refuses to create a pool named %j before running anything", async (poolName) => {
+        const device = "/dev/disk/by-partuuid/3f2a5c1e-9b7d-4e0a-8c6f-1d2e3f4a5b6c";
+        await expect(port.createPool({ name: poolName, layout: "single", devices: [device] })).rejects.toBeInstanceOf(InvalidPoolName);
+      });
+
+      it.each(INVALID_DEVICE_REFS)("refuses to create a pool on %j before running anything", async (device) => {
+        await expect(port.createPool({ name: "fresh", layout: "single", devices: [device] })).rejects.toBeInstanceOf(InvalidBlockDevice);
+      });
+
+      it.each(INVALID_EXISTING_POOL_NAMES)("refuses to destroy a pool named %j before running anything", async (poolName) => {
+        await expect(port.destroyPool(poolName)).rejects.toBeInstanceOf(InvalidPoolName);
+      });
+
+      it("fails to destroy a pool that isn't imported, leaving it importable", async () => {
+        const pool = await harness.createExportedPool();
+        await expect(port.destroyPool(pool.name)).rejects.toMatchObject({ name: "ZfsOperationFailed", reason: "not-found" });
+        expect((await port.listImportablePools()).map((importable) => importable.guid)).toContain(pool.guid);
+      });
     });
 
     it("gives its partitions a GPT type GUID", () => {

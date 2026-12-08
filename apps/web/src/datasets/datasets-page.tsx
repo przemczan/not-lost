@@ -39,6 +39,8 @@ type Open =
 export function destroyedText(preview: ConfirmationPreview): string {
   if (preview.operation === "zvol.destroy") return `${preview.zvol} destroyed, ${formatSize(preview.reclaimBytes)} freed`;
   if (preview.operation === "zvol.resize") return `${preview.zvol} shrunk to ${formatSize(preview.sizeBytesAfter)}`;
+  if (preview.operation === "disk.wipe") return `${preview.model ?? preview.product} wiped`;
+  if (preview.operation === "pool.destroy") return `${preview.pool} destroyed`;
   const more = preview.goes.datasets.length + preview.goes.zvols.length - 1;
   return `${preview.dataset}${more > 0 ? ` and ${more} more` : ""} destroyed, ${formatSize(preview.reclaimBytes)} freed`;
 }

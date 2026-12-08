@@ -12,6 +12,7 @@ import { HelperFailure, isRefusal, notAllowed, toHelperFailure } from "../failur
 import { poolLockKey } from "../locks.ts";
 import { poolOfDataset, type KnownDataset } from "../targets.ts";
 import type { Handlers, HelperLogger } from "../types.ts";
+import { diskWipeSteps, poolDestroySteps } from "./preparationSteps.ts";
 
 /** The request `confirmation.issue` takes for each operation, keyed by operation. */
 export type ConfirmationRequestFor = {
@@ -181,6 +182,8 @@ export const confirmedOperations: { readonly [Operation in ConfirmationOperation
     "dataset.destroy": confirmed(datasetDestroySteps),
     "zvol.destroy": confirmed(zvolDestroySteps),
     "zvol.resize": confirmed(zvolResizeSteps),
+    "disk.wipe": confirmed(diskWipeSteps),
+    "pool.destroy": confirmed(poolDestroySteps),
   };
 
 function prepareConfirmation<Operation extends ConfirmationOperation>(

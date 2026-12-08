@@ -2,6 +2,8 @@ import { InvalidDatasetTarget, PoolInUseElsewhere } from "../errors.ts";
 import {
   assertDestroyTarget,
   assertDeviceRef,
+  assertExistingPoolName,
+  assertPoolName,
   assertPropertiesApply,
   assertPropertyValues,
   assertZvolSize,
@@ -14,9 +16,11 @@ import {
   type FileSystemPort,
   type ImportablePool,
   type ImportedPool,
+  type NewPool,
   type PoolStatus,
 } from "../ports/fileSystem.ts";
 import { ZFS_COMPRESSION_ALGORITHMS, ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
+import type { FakeDiskPreparation } from "./diskPreparation.ts";
 import { FailureInjector } from "./failure.ts";
 import {
   FAKE_POOL_ALLOCATED_BYTES,
@@ -47,9 +51,12 @@ export class FakeFileSystem implements FileSystemPort {
   /** Each device whose labels were cleared, in order. */
   readonly clearedLabels: DeviceRef[] = [];
   private readonly state: FakeZfsState;
+  private readonly devices: FakeDiskPreparation | null;
 
-  constructor(state: FakeZfsState) {
+  /** `devices` are the disks `createPool` makes pools on; without them, every device is missing. */
+  constructor(state: FakeZfsState, devices: FakeDiskPreparation | null = null) {
     this.state = state;
+    this.devices = devices;
   }
 
   async listImportablePools(): Promise<ImportablePool[]> {
@@ -68,19 +75,7 @@ export class FakeFileSystem implements FileSystemPort {
   }
   async listImportedPools(): Promise<ImportedPool[]> {
     this.failures.check("listImportedPools");
-    return [...this.state.pools.values()]
-      .filter((pool) => pool.imported)
-      .map(({ name, guid, devices, layout, members }) => ({
-        name,
-        guid,
-        devices,
-        layout,
-        members: [...members],
-        sizeBytes: FAKE_POOL_SIZE_BYTES,
-        allocatedBytes: FAKE_POOL_ALLOCATED_BYTES,
-        freeBytes: FAKE_POOL_FREE_BYTES,
-        health: "ONLINE",
-      }));
+    return [...this.state.pools.values()].filter((pool) => pool.imported).map(importedPoolOf);
   }
   async importPool(guid: string, { force = false }: { readonly force?: boolean } = {}): Promise<void> {
     this.failures.check("importPool");
@@ -99,6 +94,64 @@ export class FakeFileSystem implements FileSystemPort {
     for (const dataset of pool.datasets.values()) dataset.mounted = false;
     pool.imported = false;
   }
+  /**
+   * An imported Single pool on the device, its root with `compression=lz4` and `atime=off`, and the device marked a
+   * `zfs_member` of it. Refuses as `zpool create` without `-f` does: a name taken, a device that isn't there, and one
+   * with a partition table, a file system or a pool's label on it.
+   */
+  async createPool({ name, devices: [device] }: NewPool): Promise<ImportedPool> {
+    assertPoolName(name);
+    assertDeviceRef(device);
+    this.failures.check("createPool");
+    if (this.state.pools.has(name)) throw failure("exists", `cannot create '${name}': pool already exists`);
+    const target = this.devices?.resolveRef(device) ?? null;
+    if (this.devices === null || target === null) throw failure("not-found", `cannot open '${device}': no such device in /dev`);
+    if (target.inUse) {
+      throw failure(
+        "unknown",
+        `invalid vdev specification\nuse '-f' to override the following errors:\n${device} contains a filesystem or a partition table`,
+      );
+    }
+    const { disk, partitionUuid, partitionNumber } = target;
+    const datasets = new Map<string, FakeDataset>();
+    const pool: FakePool = {
+      name,
+      guid: this.state.nextGuid(),
+      imported: true,
+      heldElsewhere: false,
+      devices: [disk],
+      layout: "single",
+      members: [{ vdevGuid: this.state.nextGuid(), disk, partitionUuid, partitionNumber, wholeDisk: partitionNumber === null }],
+      datasets,
+      scan: null,
+    };
+    const root: FakeDataset = {
+      type: "filesystem",
+      mounted: false,
+      local: { compression: "lz4", accessTime: false },
+      canMount: "on",
+      encrypted: false,
+      usedBytes: 0,
+      sizeBytes: null,
+      sparse: null,
+    };
+    datasets.set(name, root);
+    root.mounted = mountsOnImport(datasets, name);
+    this.state.pools.set(name, pool);
+    this.devices.setPoolSignature(device, name);
+    return importedPoolOf(pool);
+  }
+
+  /** Drops an imported pool with its datasets, snapshots and clones; its device keeps the `zfs_member` label, as in ZFS. */
+  async destroyPool(name: string): Promise<void> {
+    assertExistingPoolName(name);
+    this.failures.check("destroyPool");
+    this.state.requireImportedPool(name);
+    this.state.pools.delete(name);
+    for (const snapshot of this.state.snapshotsOf(name)) this.state.snapshots.splice(this.state.snapshots.indexOf(snapshot), 1);
+    for (const clone of this.state.clones.keys()) if (poolOf(clone) === name) this.state.clones.delete(clone);
+  }
+
   /** Online, one member per seeded member with its vdev GUID and disk, and the pool's scan. */
   async poolStatus(name: string): Promise<PoolStatus> {
     this.failures.check("poolStatus");
@@ -381,6 +434,21 @@ export class FakeFileSystem implements FileSystemPort {
   async clearLabels(device: DeviceRef): Promise<void> {
     assertDeviceRef(device);
     this.failures.check("clearLabels");
+    this.devices?.clearPoolSignature(device);
     this.clearedLabels.push(device);
   }
+}
+
+function importedPoolOf({ name, guid, devices, layout, members }: FakePool): ImportedPool {
+  return {
+    name,
+    guid,
+    devices,
+    layout,
+    members: [...members],
+    sizeBytes: FAKE_POOL_SIZE_BYTES,
+    allocatedBytes: FAKE_POOL_ALLOCATED_BYTES,
+    freeBytes: FAKE_POOL_FREE_BYTES,
+    health: "ONLINE",
+  };
 }

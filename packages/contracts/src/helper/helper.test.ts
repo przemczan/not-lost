@@ -4,6 +4,7 @@ import {
   helperOperations,
   helperRequestSchema,
   isHelperOperation,
+  newPoolNameSchema,
   newSnapshotNameSchema,
   poolNameSchema,
   relativePathSchema,
@@ -82,6 +83,17 @@ describe("names", () => {
     expect(poolNameSchema.safeParse("-tank").success).toBe(false);
     expect(poolNameSchema.safeParse("ta\0nk").success).toBe(false);
     expect(poolNameSchema.safeParse("a".repeat(129)).success).toBe(false);
+  });
+
+  it.each(["mirror", "mirror2", "raidz1", "draid", "spares", "log", "cache", "special", "dedup", "c0t0d0"])(
+    "refuses %j, which ZFS keeps, for a new pool",
+    (name) => {
+      expect(newPoolNameSchema.safeParse(name).success).toBe(false);
+    },
+  );
+
+  it.each(["logs", "cachepool", "specials", "dedupe", "backup"])("takes %j for a new pool", (name) => {
+    expect(newPoolNameSchema.safeParse(name).success).toBe(true);
   });
 
   it("accepts only the app's snapshot names for a new snapshot", () => {

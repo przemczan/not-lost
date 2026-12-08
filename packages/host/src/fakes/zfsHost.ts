@@ -1,5 +1,6 @@
 import { MEBIBYTE, type PoolLayout, type PoolMember, type PoolScan } from "../ports/fileSystem.ts";
 import type { ZfsVersion } from "../ports/zfs.ts";
+import type { FakeDiskPreparation } from "./diskPreparation.ts";
 import { FakeFileSystem } from "./fileSystem.ts";
 import { FakeZfsPort } from "./zfs.ts";
 import {
@@ -27,9 +28,16 @@ export class FakeZfsHost {
   readonly zfs: FakeZfsPort;
   private readonly state: FakeZfsState;
 
-  constructor({ clock = () => Math.floor(Date.now() / 1000) }: { readonly clock?: () => number } = {}) {
+  /**
+   * `devices` are the disks `fileSystem.createPool` makes pools on, resolving each `DeviceRef` and marking it a
+   * `zfs_member`; without them, `createPool` finds no device.
+   */
+  constructor({
+    clock = () => Math.floor(Date.now() / 1000),
+    devices,
+  }: { readonly clock?: () => number; readonly devices?: FakeDiskPreparation } = {}) {
     this.state = new FakeZfsState(clock);
-    this.fileSystem = new FakeFileSystem(this.state);
+    this.fileSystem = new FakeFileSystem(this.state, devices ?? null);
     this.zfs = new FakeZfsPort(this.state);
   }
 
