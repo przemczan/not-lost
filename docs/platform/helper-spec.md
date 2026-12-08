@@ -24,12 +24,12 @@ A Task that needs a new operation or a changed argument rule edits this file, th
 
 A pool or USB device may be changed only if it is **known**:
 
-- a `disks` row matches it (the pool's GUID, never its name, which another pool can share; or the USB fingerprint: vendor, product and serial), or
+- a stored row matches it: a `pools` row by the pool's GUID, never its name, which another pool can share; or a `disks` row by the USB fingerprint: vendor, product and serial ([devices 0006](../devices/decisions/0006-disks-pools-and-partitions.md)), or
 - the helper itself bound or imported it since it started (an in-memory set, so Add disk can back out).
 
-The helper reads `disks` and `smb_shares` through `listKnownDisks(db)` and `readSmbShare(db, id)` from `@notlost/core`. They select **identity columns only**: no job, run or settings data. The database is opened read-only for each check, so the helper never holds a stale cache.
+The helper reads `disks`, `pools` and `smb_shares` through `listKnownDisks(db)` and `readSmbShare(db, id)` from `@notlost/core`. They select **identity columns only**: no job, run or settings data. The database is opened read-only for each check, so the helper never holds a stale cache.
 
-**System pools are never touched**: the pool holding `/` and every pool in `NOTLOST_PROTECTED_POOLS`. This check runs **before** the table lookup, so it holds even when a `disks` row names one.
+**System pools are never touched**: the pool holding `/` and every pool in `NOTLOST_PROTECTED_POOLS`. This check runs **before** the table lookup, so it holds even when a stored row names one.
 
 ### Known datasets
 

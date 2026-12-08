@@ -1,6 +1,6 @@
 # Sync
 
-Sync jobs (SMB share to USB disk), runs, schedules and history. Read it for the domain's decisions and open questions.
+Sync jobs (SMB share to a pool on a USB disk), runs, schedules and history. Read it for the domain's decisions and open questions.
 
 ## Links
 
@@ -10,13 +10,14 @@ Sync jobs (SMB share to USB disk), runs, schedules and history. Read it for the 
 
 ## Decisions
 
-- [0001: Sync job and terms](decisions/0001-sync-job-and-terms.md)
+- [0001: Sync job and terms](decisions/0001-sync-job-and-terms.md). Superseded in part by 0008.
 - [0002: Schedules](decisions/0002-schedules.md)
-- [0003: Runs, queue and overlap](decisions/0003-runs-queue-and-overlap.md)
+- [0003: Runs, queue and overlap](decisions/0003-runs-queue-and-overlap.md). Superseded in part by 0008.
 - [0004: rsync options and deletion](decisions/0004-rsync-options-and-deletion.md)
 - [0005: Failures, cancel and notices](decisions/0005-failures-cancel-and-notices.md)
 - [0006: Run history and logs](decisions/0006-run-history-and-logs.md)
-- [0007: Moving nas-sync config over](decisions/0007-nas-sync-import.md)
+- [0007: Moving nas-sync config over](decisions/0007-nas-sync-import.md). Superseded in part by 0008.
+- [0008: Jobs on a pool](decisions/0008-jobs-on-a-pool.md): a job copies to a folder in a pool, not on a disk; runs are queued per pool.
 
 ## Open questions
 

@@ -2,6 +2,8 @@
 
 A one-time management command imports `nas-sync` config: disks, jobs, encrypted passwords and the schedules that fit the picker.
 
+> Superseded in part by [0008](0008-jobs-on-a-pool.md): each imported device becomes a disk with one pool, and its jobs land on that pool.
+
 ## Context
 
 `nas-sync` keeps disks and tasks with plaintext passwords in `config.json`, and its crontab is the only record of schedules (see [research](../research/nas-sync.md)). The management command is in [platform 0005](../../platform/decisions/0005-management-command.md).

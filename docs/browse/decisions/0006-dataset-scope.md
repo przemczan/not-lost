@@ -2,6 +2,8 @@
 
 Disk › Files browses the whole disk as before, live and by snapshot name, and can also browse one dataset with that dataset's own snapshots. A dataset that doesn't have the snapshot being viewed points to the datasets below it that do, so a snapshot that only the child datasets hold can still be reached.
 
+> Superseded in part by [devices 0007](../../devices/decisions/0007-waking-leases-and-degraded-pools.md) and [snapshots 0006](../../snapshots/decisions/0006-snapshots-on-a-pool.md): one browse session per pool, and the whole-disk scope is the whole-pool scope.
+
 This amends [0005](0005-encrypted-disks-and-snapshot-view.md) (the snapshot view across the pool). It follows [snapshots 0005](../../snapshots/decisions/0005-snapshots-per-dataset.md), where snapshots are taken and kept per dataset. Decided with the user on 7 December 2026.
 
 ## Context

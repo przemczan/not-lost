@@ -2,6 +2,8 @@
 
 Wake binds the disk and polls every 2 s until its pool is importable, for up to 90 s. Sleep exports the pool, spins the disk down and unbinds it when no run or browse holds it; a per-disk setting sleeps it when the queue is empty.
 
+> Superseded in part by [0007](0007-waking-leases-and-degraded-pools.md): a pool is what is woken (each of its disks bound, then the pool imported), and a disk sleeps only when no pool on it is leased, exporting each pool on it first; a mirror pool with a disk missing imports degraded.
+
 ## Context
 
 `nas-sync` binds, waits a fixed 15 s, imports, and on standby unmounts datasets, exports and unbinds without checking the unbind ([research](../research/nas-sync.md)).
