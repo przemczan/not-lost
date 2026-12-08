@@ -1,15 +1,16 @@
-import { startAdditionRoute, type DiskAddition, type UsbDiskListing } from "@notlost/contracts";
+import { startAdditionRoute, type DiskAddition, type FoundPool, type UsbDiskListing } from "@notlost/contracts";
 import { Alert, Button, Dialog, EmptyState, Input, RadioGroup, type RadioGroupOption } from "@notlost/design-system";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { sendJsonFor } from "../fetch-json.ts";
-import { MISSING_VALUE, PageError } from "../ui/index.ts";
-import { additionStepLabels, additionSteps } from "./disk-labels.ts";
+import { layoutLabels } from "../pools/index.ts";
+import { PageError } from "../ui/index.ts";
+import { additionStepLabels, additionSteps, partitionLabel } from "./disk-labels.ts";
 import { additionQueryKey, useAdditionQuery, useUsbDisksQuery, usbDisksQueryKey } from "./disk-queries.ts";
 import { formatSize } from "./format-bytes.ts";
 import { StepList } from "./step-list.tsx";
-import { errorCode, errorMessage } from "./use-disk-action.ts";
+import { errorCode, errorMessage, useDiskWrite } from "./use-disk-action.ts";
 
 const LABEL_MISSING = "Enter a label.";
 
@@ -72,7 +73,7 @@ function PickDisk({ onClose, onStarted }: { readonly onClose: () => void; readon
   return (
     <Dialog
       title="Add disk"
-      description="Pick a USB disk the server sees. NotLost wakes it once to read its pool."
+      description="Pick a USB disk the server sees. NotLost wakes it once to read its pools."
       width={560}
       onClose={onClose}
       actions={
@@ -153,13 +154,34 @@ function refusalTitle(addition: DiskAddition): string {
   switch (addition.refusal?.code) {
     case "no-pool":
       return "No pool found on this disk";
-    case "several-pools":
-      return "More than one pool on this disk";
+    case "unsupported-layout":
+      return "This pool's layout isn't supported";
+    case "pool-already-added":
+      return "A pool on this disk is already added";
     case "already-added":
       return "This disk is already added";
     default:
       return "Couldn't read the disk";
   }
+}
+
+/** "Single · Whole disk", "Mirror · Partition 2", or the Layout alone while the place isn't known. */
+function foundPoolLine(pool: FoundPool): string {
+  const place = partitionLabel(pool);
+  return place === null ? layoutLabels[pool.layout] : `${layoutLabels[pool.layout]} · ${place}`;
+}
+
+function FoundPools({ pools }: { readonly pools: readonly FoundPool[] }) {
+  return (
+    <ul aria-label="Pools on this disk" className="m-0 flex list-none flex-col gap-2 p-0">
+      {pools.map((pool) => (
+        <li key={pool.guid} className="flex flex-col">
+          <span className="type-mono text-fg-1">{pool.name}</span>
+          <span className="type-caption text-fg-3">{foundPoolLine(pool)}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function Reading({
@@ -172,12 +194,33 @@ function Reading({
   readonly onBack: () => void;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const addition = useAdditionQuery(additionId);
   const data = addition.data;
+  // Once confirmed, the addition runs again (with no step) until the Disk is added or refused.
+  const [confirmed, setConfirmed] = useState(false);
+  const confirm = useDiskWrite(() => ({ url: `/api/disk-additions/${encodeURIComponent(additionId)}/confirm` }));
+
+  const sendConfirm = () =>
+    confirm.mutate(undefined, {
+      onSuccess: () => {
+        setConfirmed(true);
+        queryClient.setQueryData<DiskAddition>(additionQueryKey(additionId), (current) =>
+          current?.status === "found" ? { ...current, status: "running", step: null } : current,
+        );
+      },
+      // The addition moved on meanwhile (`not-applicable`): ask for it again so the dialog shows where it is.
+      onError: () => void addition.refetch(),
+    });
 
   const close = (
     <Button variant="secondary" onClick={onClose}>
       Close
+    </Button>
+  );
+  const cancel = (
+    <Button variant="secondary" onClick={onClose}>
+      Cancel
     </Button>
   );
 
@@ -188,22 +231,39 @@ function Reading({
     actions = close;
   } else if (data === undefined) {
     body = <p className="m-0 type-body text-fg-2">Starting…</p>;
-    actions = (
-      <Button variant="secondary" onClick={onClose}>
-        Cancel
-      </Button>
+    actions = cancel;
+  } else if (data.status === "found" || (confirmed && data.status === "running")) {
+    const adding = confirm.isPending || data.status === "running";
+    body = (
+      <div className="flex flex-col gap-4">
+        <p className="m-0 type-body text-fg-2">
+          NotLost found {data.pools.length === 1 ? "this pool" : "these pools"} on the disk. Nothing is saved until you add it.
+        </p>
+        <FoundPools pools={data.pools} />
+        {confirm.isError && (
+          <Alert tone="danger" title="Couldn't add the disk">
+            {errorMessage(confirm.error)}
+          </Alert>
+        )}
+      </div>
     );
-  } else if (data.status === "found" && data.diskId !== null) {
+    actions = (
+      <>
+        {cancel}
+        <Button loading={adding} onClick={sendConfirm}>
+          Add disk
+        </Button>
+      </>
+    );
+  } else if (data.status === "added" && data.diskId !== null) {
     const diskId = encodeURIComponent(data.diskId);
     body = (
-      <Alert tone="success" title="Pool found">
-        <span className="block">
-          Pool <span className="font-mono">{data.poolName ?? MISSING_VALUE}</span> on {data.label}.
-        </span>
-        <span className="block">
-          GUID <span className="font-mono">{data.poolGuid ?? MISSING_VALUE}</span>
-        </span>
-      </Alert>
+      <div className="flex flex-col gap-4">
+        <Alert tone="success" title="Disk added">
+          {data.label} is added with {data.pools.length === 1 ? "its pool" : `its ${data.pools.length} pools`}.
+        </Alert>
+        <FoundPools pools={data.pools} />
+      </div>
     );
     actions = (
       <>
@@ -234,17 +294,17 @@ function Reading({
         current={data.step}
       />
     );
-    actions = (
-      <Button variant="secondary" onClick={onClose}>
-        Cancel
-      </Button>
-    );
+    actions = cancel;
   }
 
   return (
     <Dialog
       title="Add disk"
-      description={data === undefined ? undefined : `Reading ${data.label}`}
+      description={
+        data === undefined
+          ? undefined
+          : `${confirmed || data.status === "found" || data.status === "added" ? "Adding" : "Reading"} ${data.label}`
+      }
       width={560}
       onClose={onClose}
       actions={actions}
@@ -254,7 +314,7 @@ function Reading({
   );
 }
 
-/** `/disks/new`: pick a USB disk, name it, and watch NotLost read its pool. Closing returns to Disks. */
+/** `/disks/new`: pick a USB disk, name it, and watch NotLost read its pools, then confirm them. Closing returns to Disks. */
 export function AddDiskDialog() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();

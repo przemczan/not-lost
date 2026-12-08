@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
-import { installEventSource, makeAddition, makeDisk, makeUsbDisk, MockEventSource, summaryOf } from "./test-helpers.ts";
+import { installEventSource, makeAddition, makeDisk, makeFoundPool, makeUsbDisk, MockEventSource, summaryOf } from "./test-helpers.ts";
 
 const base = {
   "GET /api/session": signedIn,
@@ -180,8 +180,8 @@ describe("Add disk", () => {
 
       const steps = await screen.findByRole("list", { name: "Reading the disk" });
       expect(steps.textContent).toContain("Waking the disk");
-      expect(steps.textContent).toContain("Waiting for the pool");
-      expect(steps.textContent).toContain("Finding the pool");
+      expect(steps.textContent).toContain("Waiting for the pools");
+      expect(steps.textContent).toContain("Finding the pools");
       expect(screen.getByText("Waking the disk").closest("li")?.getAttribute("aria-current")).toBe("step");
 
       act(() =>
@@ -190,23 +190,61 @@ describe("Add disk", () => {
           addition: makeAddition({ step: "finding-pool" }),
         }),
       );
-      await waitFor(() => expect(screen.getByText("Finding the pool").closest("li")?.getAttribute("aria-current")).toBe("step"));
+      await waitFor(() => expect(screen.getByText("Finding the pools").closest("li")?.getAttribute("aria-current")).toBe("step"));
     });
 
-    it("shows the pool found, with Create sync job and Open disk", async () => {
-      mockApi({
+    it("lists every pool found with its layout and place, and saves nothing until Add disk", async () => {
+      const calls = mockApi({
         ...base,
         "GET /api/usb-disks": devices(makeUsbDisk()),
         "POST /api/disk-additions": started,
         "GET /api/disk-additions/a1": () =>
-          Response.json(makeAddition({ status: "found", step: null, diskId: "d9", poolName: "tank", poolGuid: "42" })),
+          Response.json(
+            makeAddition({
+              status: "found",
+              step: null,
+              pools: [
+                makeFoundPool({ name: "tank", wholeDisk: false, partitionNumber: 1, partitionUuid: "u1" }),
+                makeFoundPool({ name: "vault", guid: "77", layout: "mirror", wholeDisk: false, partitionNumber: 2, partitionUuid: "u2" }),
+                makeFoundPool({ name: "old", guid: "88", wholeDisk: null }),
+              ],
+            }),
+          ),
+      });
+      renderApp("/disks/new");
+      await begin();
+
+      const pools = await screen.findByRole("list", { name: "Pools on this disk" });
+      const items = within(pools).getAllByRole("listitem");
+      expect(items.map((item) => item.textContent)).toEqual(["tankSingle · Partition 1", "vaultMirror · Partition 2", "oldSingle"]);
+      expect(screen.queryByRole("button", { name: "Open disk" })).toBeNull();
+      expect(calls.some((call) => call.url.endsWith("/confirm"))).toBe(false);
+    });
+
+    it("adds the disk on Add disk, then offers Create sync job and Open disk", async () => {
+      const found = makeAddition({ status: "found", step: null, pools: [makeFoundPool()] });
+      const calls = mockApi({
+        ...base,
+        "GET /api/usb-disks": devices(makeUsbDisk()),
+        "POST /api/disk-additions": started,
+        "GET /api/disk-additions/a1": () => Response.json(found),
+        "POST /api/disk-additions/a1/confirm": () => new Response(null, { status: 202 }),
       });
       const router = renderApp("/disks/new");
       await begin();
 
-      expect(await screen.findByText("Pool found")).toBeTruthy();
-      expect(within(screen.getByRole("dialog")).getByText("tank")).toBeTruthy();
-      expect(screen.getByText("42")).toBeTruthy();
+      expect((await screen.findByRole("list", { name: "Pools on this disk" })).textContent).toBe("tankSingle · Whole disk");
+      fireEvent.click(addButton());
+      await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.url === "/api/disk-additions/a1/confirm")).toBe(true));
+      await waitFor(() => expect(addButton().getAttribute("aria-busy")).toBe("true"));
+
+      act(() =>
+        MockEventSource.at("/api/disks/events").emit("disk.addition", {
+          type: "disk.addition",
+          addition: { ...found, status: "added", diskId: "d9" },
+        }),
+      );
+      expect(await screen.findByText("Disk added")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
       await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/jobs/new?diskId=d9"));
     });
@@ -217,7 +255,7 @@ describe("Add disk", () => {
         "GET /api/usb-disks": devices(makeUsbDisk()),
         "POST /api/disk-additions": started,
         "GET /api/disk-additions/a1": () =>
-          Response.json(makeAddition({ status: "found", step: null, diskId: "d9", poolName: "tank", poolGuid: "42" })),
+          Response.json(makeAddition({ status: "added", step: null, diskId: "d9", pools: [makeFoundPool()] })),
       });
       const router = renderApp("/disks/new");
       await begin();
@@ -226,10 +264,32 @@ describe("Add disk", () => {
       await waitFor(() => expect(router.state.location.pathname).toBe("/disks/d9"));
     });
 
+    it("shows why the confirm failed", async () => {
+      mockApi({
+        ...base,
+        "GET /api/usb-disks": devices(makeUsbDisk()),
+        "POST /api/disk-additions": started,
+        "GET /api/disk-additions/a1": () => Response.json(makeAddition({ status: "found", step: null, pools: [makeFoundPool()] })),
+        "POST /api/disk-additions/a1/confirm": () =>
+          Response.json({ code: "not-applicable", message: "This addition can't be confirmed now." }, { status: 409 }),
+      });
+      renderApp("/disks/new");
+      await begin();
+
+      await screen.findByRole("list", { name: "Pools on this disk" });
+      fireEvent.click(addButton());
+      expect(await screen.findByText("This addition can't be confirmed now.")).toBeTruthy();
+    });
+
     it.each([
       ["no-pool", "No pool found on this disk", "There is no ZFS pool on it."],
-      ["several-pools", "More than one pool on this disk", "It has two pools: tank and vault."],
+      [
+        "unsupported-layout",
+        "This pool's layout isn't supported",
+        "The pool vault is a raidz; NotLost manages Single and two-way Mirror pools only.",
+      ],
       ["already-added", "This disk is already added", "Its pool is on Backup B."],
+      ["pool-already-added", "A pool on this disk is already added", "The pool tank is already added on Backup B."],
     ] as const)("refuses with %s and its reason", async (code, title, message) => {
       mockApi({
         ...base,

@@ -192,6 +192,10 @@ class DevicesService implements DiskDevices {
     return this.#additions.get(additionId);
   }
 
+  confirmAddition(additionId: string): Promise<void> {
+    return this.#additions.confirm(additionId);
+  }
+
   onAdditionChange(listener: (addition: DiskAddition) => void): () => void {
     return this.#additions.onChange(listener);
   }

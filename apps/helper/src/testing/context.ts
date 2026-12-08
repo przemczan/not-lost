@@ -165,7 +165,9 @@ export function createTestHost(options: TestHostOptions): TestHost {
               : [
                   {
                     pool: { id: poolId, name: poolName ?? poolId, guid: poolGuid, layout: "single" },
-                    members: [{ diskId: id, vdevGuid, partitionUuid: null, wholeDisk: vdevGuid === null ? null : true }],
+                    members: [
+                      { diskId: id, vdevGuid, partitionUuid: null, partitionNumber: null, wholeDisk: vdevGuid === null ? null : true },
+                    ],
                   },
                 ],
         },

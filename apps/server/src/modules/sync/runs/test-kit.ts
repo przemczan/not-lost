@@ -282,7 +282,7 @@ export class RunHarness {
         },
         pools: pools.map((pool) => ({
           pool: { ...pool, layout: "single" as const },
-          members: [{ diskId, vdevGuid: null, partitionUuid: null, wholeDisk: null }],
+          members: [{ diskId, vdevGuid: null, partitionUuid: null, partitionNumber: null, wholeDisk: null }],
         })),
       },
       new Date().toISOString(),

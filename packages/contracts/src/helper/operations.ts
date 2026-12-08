@@ -87,6 +87,8 @@ export const hostPoolMemberSchema = z.strictObject({
   disk: z.string(),
   /** The GPT unique id (`PARTUUID`) of the Partition it is on; null for a Whole disk. */
   partitionUuid: z.string().nullable(),
+  /** The Partition's number on its disk, such as 2 for `sdb2`; null for a Whole disk. */
+  partitionNumber: z.number().int().positive().nullable(),
   wholeDisk: z.boolean(),
 });
 export type HostPoolMember = z.infer<typeof hostPoolMemberSchema>;

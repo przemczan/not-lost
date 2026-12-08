@@ -1,4 +1,4 @@
-import { readdir, realpath } from "node:fs/promises";
+import { readFile, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 export interface BlockDeviceLocations {
@@ -50,6 +50,13 @@ export async function resolveParentDisks(vdevs: readonly string[], locations: Bl
 export async function isPartition(name: string, { sysfsRoot = "/sys" }: BlockDeviceLocations = {}): Promise<boolean> {
   const entry = await realpathOrNull(path.join(sysfsRoot, "class/block", name));
   return entry !== null && (await realpathOrNull(path.join(entry, "partition"))) !== null;
+}
+
+/** A partition's number on its disk (`2` for `sdb2`), from `/sys/class/block/<name>/partition`; null when it is no partition. */
+export async function partitionNumberOf(name: string, { sysfsRoot = "/sys" }: BlockDeviceLocations = {}): Promise<number | null> {
+  const text = await readFile(path.join(sysfsRoot, "class/block", name, "partition"), "utf8").catch(() => null);
+  const number = text === null ? Number.NaN : Number.parseInt(text.trim(), 10);
+  return Number.isInteger(number) && number > 0 ? number : null;
 }
 
 /** The disk (`sdb`) of a partition (`sdb1`), or the name itself when it is not a partition. */

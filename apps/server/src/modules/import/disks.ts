@@ -9,7 +9,7 @@ export interface ImportedDisk {
   readonly added: boolean;
   readonly diskId: string;
   readonly label: string;
-  /** The Disk's one Pool, which the imported jobs sync to (devices 0006, sync 0008). */
+  /** The Disk's Pool nas-sync used, which the imported jobs sync to (devices 0006, sync 0008). */
   readonly poolId: string;
   readonly poolName: string;
   /** Where the pool's root dataset is mounted when imported: nas-sync's destinations are under it. */
@@ -38,7 +38,8 @@ function findListing(device: NasSyncDevice, listings: readonly UsbDiskListing[])
 function untilSettled(disks: DiskDevices, additionId: string): Promise<DiskAddition> {
   return new Promise((resolve) => {
     const settle = (addition: DiskAddition | null): boolean => {
-      if (addition === null || addition.additionId !== additionId || addition.status === "running") return false;
+      if (addition === null || addition.additionId !== additionId) return false;
+      if (addition.status !== "added" && addition.status !== "refused") return false;
       unsubscribe();
       resolve(addition);
       return true;
@@ -49,8 +50,8 @@ function untilSettled(disks: DiskDevices, additionId: string): Promise<DiskAddit
 }
 
 /**
- * Finds the nas-sync device among the attached USB disks and makes it a NotLost Disk with its one Pool through Add
- * disk, which wakes a sleeping disk once and puts it back to sleep. A disk that is already added is used as it is, so a
+ * Finds the nas-sync device among the attached USB disks and makes it a NotLost Disk with every Pool on it through Add
+ * disk, with no confirm, which wakes a sleeping disk once and puts it back to sleep. A disk that is already added is used as it is, so a
  * second import adds nothing.
  */
 export async function importDisk(deps: DiskImportDeps, device: NasSyncDevice): Promise<DiskImport> {
@@ -67,12 +68,12 @@ export async function importDisk(deps: DiskImportDeps, device: NasSyncDevice): P
 
   let additionId: string;
   try {
-    additionId = await disks.startAddition({ busId: listing.busId, label: device.label, expectedPoolName: device.pool });
+    additionId = await disks.startAddition({ busId: listing.busId, label: device.label, expectedPoolName: device.pool, confirm: true });
   } catch (error) {
     return notImported(messageOf(error));
   }
   const addition = await untilSettled(disks, additionId);
-  if (addition.status === "found" && addition.diskId !== null) {
+  if (addition.status === "added" && addition.diskId !== null) {
     const added = disks.get(addition.diskId);
     const pool = added === null ? undefined : poolNamed(added, device.pool);
     if (pool === undefined) return notImported(`It was added as ${addition.label}, but its pool ${device.pool} isn't listed.`);
@@ -86,8 +87,9 @@ export async function importDisk(deps: DiskImportDeps, device: NasSyncDevice): P
       poolRoot: "",
     });
   }
-  // Refused because its pool GUID is a known disk's, past the pool-mismatch check: that disk has this pool.
-  if (addition.refusal?.code === "already-added") return knownDisk(deps, device, (disk) => poolNamed(disk, device.pool) !== undefined);
+  // Refused because the disk or its pool's GUID is known, past the pool-mismatch check: that disk has this pool.
+  const known = addition.refusal?.code === "already-added" || addition.refusal?.code === "pool-already-added";
+  if (known) return knownDisk(deps, device, (disk) => poolNamed(disk, device.pool) !== undefined);
   return notImported(addition.refusal?.message ?? "Add disk failed.");
 }
 

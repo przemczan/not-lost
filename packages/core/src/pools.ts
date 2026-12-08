@@ -16,11 +16,13 @@ export interface NewPool {
 
 /**
  * What locates a member's device (devices 0006). Null while unknown: a migrated Pool's member until its first wake.
- * `partitionUuid` stays null for a Whole disk.
+ * `partitionUuid` and `partitionNumber` stay null for a Whole disk.
  */
 export interface MemberDevice {
   readonly vdevGuid: string | null;
   readonly partitionUuid: string | null;
+  /** The Partition's number on its Disk, read-only: what the screens show as "Partition 2". */
+  readonly partitionNumber: number | null;
   readonly wholeDisk: boolean | null;
 }
 
@@ -89,6 +91,11 @@ export function getPool(db: Db, id: string): PoolRow | undefined {
   return db.select().from(pools).where(eq(pools.id, id)).get();
 }
 
+/** The Pool with this GUID: a pool keeps its GUID whatever it is named (devices 0006). */
+export function getPoolByGuid(db: Db, guid: string): PoolRow | undefined {
+  return db.select().from(pools).where(eq(pools.guid, guid)).get();
+}
+
 /** The Pools with a member on the Disk, by name. */
 export function listPoolsOnDisk(db: Db, diskId: string): PoolRow[] {
   return db
@@ -120,17 +127,26 @@ export function listAllPoolMembers(db: Db): PoolMemberRow[] {
 }
 
 /**
- * Fills a member's device facts the first wake read from the host (a migrated Pool, devices 0006). Only a member
- * whose facts are still unknown is changed; returns whether one was.
+ * Fills a member's device facts a wake read from the host (devices 0006): all of them while still unknown (a migrated
+ * Pool's first wake), else only a partition number that changed. Returns whether the member changed.
  */
 export function fillPoolMember(db: Db, poolId: string, diskId: string, device: MemberDevice): boolean {
-  return (
-    db
+  return db.transaction((tx) => {
+    const ofMember = and(eq(poolMembers.poolId, poolId), eq(poolMembers.diskId, diskId));
+    const filled = tx
       .update(poolMembers)
       .set(device)
-      .where(and(eq(poolMembers.poolId, poolId), eq(poolMembers.diskId, diskId), isNull(poolMembers.vdevGuid)))
-      .run().changes > 0
-  );
+      .where(and(ofMember, isNull(poolMembers.vdevGuid)))
+      .run().changes;
+    if (filled > 0) return true;
+    return (
+      tx
+        .update(poolMembers)
+        .set({ partitionNumber: device.partitionNumber })
+        .where(and(ofMember, sql`${poolMembers.partitionNumber} IS NOT ${device.partitionNumber}`))
+        .run().changes > 0
+    );
+  });
 }
 
 /** The labels of the Pool's added Disks, by label, joined with ", ": what a run copies as its `disk_label`. */

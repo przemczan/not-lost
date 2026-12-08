@@ -3,6 +3,7 @@ import {
   getDisk,
   getPool,
   IN_MEMORY,
+  insertPool,
   listPoolMembers,
   migrate,
   openDatabase,
@@ -58,7 +59,7 @@ export function seedDisk(db: Db, seed: StoredDiskSeed): { readonly diskId: strin
       pools: [
         {
           pool: { id: poolId, name: seed.poolName, guid: seed.guid, layout: "single" },
-          members: [{ diskId: seed.id, vdevGuid, partitionUuid: null, wholeDisk: vdevGuid === null ? null : true }],
+          members: [{ diskId: seed.id, vdevGuid, partitionUuid: null, partitionNumber: null, wholeDisk: vdevGuid === null ? null : true }],
         },
       ],
     },
@@ -105,6 +106,17 @@ export interface KnownDisk {
   /** Its kernel names on the host, such as `sda`. */
   readonly blockDevices: readonly string[];
   addPool(): void;
+}
+
+export interface ExtraPoolSeed {
+  /** Default `second<diskId>`. */
+  readonly name?: string;
+  /** Default `9<the Disk's first Pool's GUID>`. */
+  readonly guid?: string;
+  /** Default false. */
+  readonly imported?: boolean;
+  /** The Partition it sits on, on the Disk's first block device. Default 3. */
+  readonly partitionNumber?: number;
 }
 
 /** A disk service on the fake host, an in-memory database and a recording audit log. Fake timers drive it. */
@@ -176,6 +188,27 @@ export class DiskHarness {
       });
     }
     return { id, poolId, busId, guid, poolName, blockDevices, addPool };
+  }
+
+  /**
+   * One more Single Pool on an added Disk, on a Partition of its own (number 3 by default): on the fake host and in the
+   * database, its stored member's facts unknown until its first wake. Returns its id, `pool-<name>`.
+   */
+  addPool(disk: KnownDisk, seed: ExtraPoolSeed = {}): string {
+    const name = seed.name ?? `second${disk.id}`;
+    const guid = seed.guid ?? `9${disk.guid}`;
+    const partitionNumber = seed.partitionNumber ?? 3;
+    const [device = "sda"] = disk.blockDevices;
+    const member = { vdevGuid: `8${guid}`, disk: device, partitionUuid: `part-${partitionNumber}`, partitionNumber, wholeDisk: false };
+    this.zfsHost.addPool({ name, guid, imported: seed.imported ?? false, devices: disk.blockDevices, members: [member] });
+    const poolId = `pool-${name}`;
+    insertPool(
+      this.database.db,
+      { id: poolId, name, guid, layout: "single" },
+      [{ diskId: disk.id, vdevGuid: null, partitionUuid: null, partitionNumber: null, wholeDisk: null }],
+      new Date().toISOString(),
+    );
+    return poolId;
   }
 
   /** The Disk's row as saved. */

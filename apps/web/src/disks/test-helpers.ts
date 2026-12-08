@@ -4,6 +4,7 @@ import type {
   DiskHealth,
   DiskState,
   DiskSummary,
+  FoundPool,
   PoolDetail,
   PoolScan,
   PoolStatusView,
@@ -127,7 +128,7 @@ export function makePool(overrides: Partial<PoolSummary> = {}): PoolSummary {
     name: "tank",
     guid: "1234567890123456789",
     layout: "single",
-    members: [{ diskId: "d1", diskLabel: "Backup A", partitionUuid: null, wholeDisk: true }],
+    members: [{ diskId: "d1", diskLabel: "Backup A", partitionUuid: null, partitionNumber: null, wholeDisk: true }],
     state: "not-imported",
     problem: null,
     space: null,
@@ -194,7 +195,7 @@ export function makeDisk(overrides: Partial<Omit<DiskDetail, "state">> & { state
     id: poolIdOf(id),
     name: poolName ?? "tank",
     guid: rest.poolGuid ?? "1234567890123456789",
-    members: [{ diskId: id, diskLabel: label, partitionUuid: null, wholeDisk: true }],
+    members: [{ diskId: id, diskLabel: label, partitionUuid: null, partitionNumber: null, wholeDisk: true }],
     state: full.poolImported ? "imported" : "not-imported",
     space: full.space,
     leases: full.leases,
@@ -238,6 +239,19 @@ export function makeUsbDisk(overrides: Partial<UsbDiskListing> = {}): UsbDiskLis
   };
 }
 
+/** A pool Add disk found: "tank", Single, on the whole disk. */
+export function makeFoundPool(overrides: Partial<FoundPool> = {}): FoundPool {
+  return {
+    name: "tank",
+    guid: "1234567890123456789",
+    layout: "single",
+    wholeDisk: true,
+    partitionUuid: null,
+    partitionNumber: null,
+    ...overrides,
+  };
+}
+
 export function makeAddition(overrides: Partial<DiskAddition> = {}): DiskAddition {
   return {
     additionId: "a1",
@@ -246,8 +260,7 @@ export function makeAddition(overrides: Partial<DiskAddition> = {}): DiskAdditio
     status: "running",
     step: "powering-on",
     diskId: null,
-    poolName: null,
-    poolGuid: null,
+    pools: [],
     refusal: null,
     ...overrides,
   };

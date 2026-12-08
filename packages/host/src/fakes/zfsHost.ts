@@ -48,7 +48,14 @@ export class FakeZfsHost {
     datasets = [],
   }: FakePoolSeed): string {
     const poolMembers =
-      members ?? (devices ?? []).map((disk) => ({ vdevGuid: this.state.nextGuid(), disk, partitionUuid: null, wholeDisk: true }));
+      members ??
+      (devices ?? []).map((disk) => ({
+        vdevGuid: this.state.nextGuid(),
+        disk,
+        partitionUuid: null,
+        partitionNumber: null,
+        wholeDisk: true,
+      }));
     const poolDevices = devices ?? [...new Set(poolMembers.map((member) => member.disk))];
     const pool: FakePool = {
       name,

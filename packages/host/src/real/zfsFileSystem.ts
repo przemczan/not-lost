@@ -25,6 +25,7 @@ import path from "node:path";
 import {
   isPartition,
   parentDisk,
+  partitionNumberOf,
   partitionUuidOf,
   partitionsOf,
   resolveBlockDevice,
@@ -159,13 +160,14 @@ export class ZfsFileSystem implements FileSystemPort {
     for (const candidate of candidates) {
       const label = await this.readLabel(path.join(this.blockDevices.devRoot ?? "/dev", candidate));
       if (label?.poolGuid !== guid) continue;
-      const partition = (await isPartition(candidate, this.blockDevices)) ? candidate : null;
+      const partition = !label.wholeDisk && (await isPartition(candidate, this.blockDevices)) ? candidate : null;
       return {
         label,
         member: {
           vdevGuid: label.vdevGuid,
           disk: await parentDisk(candidate, this.blockDevices),
-          partitionUuid: label.wholeDisk || partition === null ? null : await partitionUuidOf(partition, this.blockDevices),
+          partitionUuid: partition === null ? null : await partitionUuidOf(partition, this.blockDevices),
+          partitionNumber: partition === null ? null : await partitionNumberOf(partition, this.blockDevices),
           wholeDisk: label.wholeDisk,
         },
       };

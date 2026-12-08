@@ -1,4 +1,14 @@
-import type { AdditionStep, DiskLease, DiskProblemCode, DiskState, LeaseKind, PowerState, SleepStep, WakeStep } from "@notlost/contracts";
+import type {
+  AdditionStep,
+  DiskLease,
+  DiskProblemCode,
+  DiskState,
+  LeaseKind,
+  PoolMember,
+  PowerState,
+  SleepStep,
+  WakeStep,
+} from "@notlost/contracts";
 
 export const powerLabels: Record<PowerState, string> = {
   asleep: "Asleep",
@@ -42,11 +52,17 @@ export const sleepSteps: readonly SleepStep[] = ["unmounting", "exporting", "spi
 
 export const additionStepLabels: Record<AdditionStep, string> = {
   "powering-on": "Waking the disk",
-  "waiting-for-pool": "Waiting for the pool",
-  "finding-pool": "Finding the pool",
+  "waiting-for-pool": "Waiting for the pools",
+  "finding-pool": "Finding the pools",
 };
 
 export const additionSteps: readonly AdditionStep[] = ["powering-on", "waiting-for-pool", "finding-pool"];
+
+/** Where a Pool is on a Disk: "Whole disk" or "Partition 2"; null while it isn't known. */
+export function partitionLabel(member: Pick<PoolMember, "wholeDisk" | "partitionNumber">): string | null {
+  if (member.wholeDisk === true) return "Whole disk";
+  return member.partitionNumber === null ? null : `Partition ${member.partitionNumber}`;
+}
 
 export const leaseLabels: Record<LeaseKind, string> = {
   run: "A run",

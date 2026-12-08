@@ -28,7 +28,7 @@ export function seedDisk(db: Db, disk: { readonly id: string; readonly label?: s
       },
       pools: pools.map((pool) => ({
         pool: { ...pool, guid: `guid-${pool.id}`, layout: "single" as const },
-        members: [{ diskId: disk.id, vdevGuid: null, partitionUuid: null, wholeDisk: null }],
+        members: [{ diskId: disk.id, vdevGuid: null, partitionUuid: null, partitionNumber: null, wholeDisk: null }],
       })),
     },
     NOW,
@@ -40,7 +40,7 @@ export function seedMirrorPool(db: Db, pool: SeedPool, diskIds: readonly [string
   insertPool(
     db,
     { ...pool, guid: `guid-${pool.id}`, layout: "mirror" },
-    diskIds.map((diskId) => ({ diskId, vdevGuid: null, partitionUuid: null, wholeDisk: null })),
+    diskIds.map((diskId) => ({ diskId, vdevGuid: null, partitionUuid: null, partitionNumber: null, wholeDisk: null })),
     NOW,
   );
 }

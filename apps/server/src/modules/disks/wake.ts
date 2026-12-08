@@ -8,7 +8,10 @@ import { findDisk, memberOnDevice, type UsbDevice } from "./recognition.ts";
 import { DiskError, type AwakePool } from "./types.ts";
 
 export interface PoolWakeEnv extends WakeEnv {
-  /** The host's facts of a member on this Disk, read before the import: saved if the stored member's are still unknown. */
+  /**
+   * The host's facts of a member on this Disk, read before the import: saved if the stored member's are still unknown,
+   * and its partition number refreshed when it changed.
+   */
   readonly fillMember: (diskId: string, member: HostPoolMember) => void;
 }
 

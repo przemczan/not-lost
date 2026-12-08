@@ -1,10 +1,12 @@
 import type { DiskSummary } from "@notlost/contracts";
 import { Button, Card, DataTable, EmptyState, Icon, IconButton, Menu, PageHeader, type DataTableColumn } from "@notlost/design-system";
 import { Link, useNavigate } from "react-router";
+import { poolPath, PoolStateBadge } from "../pools/index.ts";
 import { DiskLastRunCell, DiskNextRunCell, DiskQueueCell } from "../sync/index.ts";
 import { MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
 import { AddDiskDialog } from "./add-disk-dialog.tsx";
 import { ADD_DISK_PATH } from "./disk-paths.ts";
+import { partitionLabel } from "./disk-labels.ts";
 import { useDisksQuery } from "./disk-queries.ts";
 import { DiskSpace } from "./disk-space.tsx";
 import { DiskStateBadge } from "./disk-state-badge.tsx";
@@ -24,6 +26,30 @@ function DiskRowMenu({ disk }: { readonly disk: DiskSummary }) {
   );
 }
 
+/** One line per Pool on the Disk, in Partition order: its name, where it is on the Disk, and its problem. */
+function DiskPools({ disk }: { readonly disk: DiskSummary }) {
+  if (disk.pools.length === 0) return MISSING_VALUE;
+  const lines = disk.pools.map((pool) => {
+    const member = pool.members.find((item) => item.diskId === disk.id);
+    return { pool, place: member === undefined ? null : partitionLabel(member), number: member?.partitionNumber ?? 0 };
+  });
+  return (
+    <span className="flex flex-col gap-1">
+      {lines
+        .toSorted((a, b) => a.number - b.number)
+        .map(({ pool, place }) => (
+          <span key={pool.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <Link to={poolPath(pool.id)} className="type-mono text-fg-1 hover:underline">
+              {pool.name}
+            </Link>
+            {place !== null && <span className="type-caption text-fg-3">{place}</span>}
+            {pool.problem !== null && <PoolStateBadge pool={pool} />}
+          </span>
+        ))}
+    </span>
+  );
+}
+
 const columns: DataTableColumn<DiskSummary>[] = [
   {
     key: "disk",
@@ -38,7 +64,7 @@ const columns: DataTableColumn<DiskSummary>[] = [
     ),
   },
   { key: "state", header: "State", render: (disk) => <DiskStateBadge state={disk.state} /> },
-  { key: "pool", header: "Pool", mono: true, render: (disk) => disk.poolName ?? MISSING_VALUE },
+  { key: "pools", header: "Pools", render: (disk) => <DiskPools disk={disk} /> },
   { key: "space", header: "Space", render: (disk) => <DiskSpace disk={disk} /> },
   { key: "queue", header: "Queue", render: (disk) => <DiskQueueCell diskId={disk.id} /> },
   { key: "lastRun", header: "Last run", render: (disk) => <DiskLastRunCell diskId={disk.id} /> },

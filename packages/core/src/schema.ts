@@ -129,6 +129,7 @@ export const poolMembers = sqliteTable(
     diskId: text("disk_id").references(() => disks.id, { onDelete: "cascade" }),
     vdevGuid: text("vdev_guid"),
     partitionUuid: text("partition_uuid"),
+    partitionNumber: integer("partition_number"),
     wholeDisk: integer("whole_disk", { mode: "boolean" }),
     missingSince: text("missing_since"),
   },

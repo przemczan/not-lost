@@ -91,8 +91,8 @@ describe("read-only operations", () => {
 
   it("lists each pool's layout and members as the labels give them", async () => {
     const members = [
-      { vdevGuid: "31", disk: "sdb", partitionUuid: "7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917", wholeDisk: false },
-      { vdevGuid: "32", disk: "sdc", partitionUuid: null, wholeDisk: true },
+      { vdevGuid: "31", disk: "sdb", partitionUuid: "7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917", partitionNumber: 2, wholeDisk: false },
+      { vdevGuid: "32", disk: "sdc", partitionUuid: null, partitionNumber: null, wholeDisk: true },
     ];
     host.fakes.zfsHost.addPool({ name: "mirrored", guid: "333", members });
     const importable = await handlers()["pool.listImportable"]({}, call);

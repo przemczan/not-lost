@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CommandTimedOut } from "../../src/errors.ts";
-import { isPartition, partitionUuidOf, partitionsOf, resolveParentDisks } from "../../src/real/blockDevices.ts";
+import { isPartition, partitionNumberOf, partitionUuidOf, partitionsOf, resolveParentDisks } from "../../src/real/blockDevices.ts";
 import { ZfsFileSystem } from "../../src/real/zfsFileSystem.ts";
 import { readFixture } from "../support/fixture.ts";
 import { RecordingRunner } from "../support/recordingRunner.ts";
@@ -82,13 +82,16 @@ describe("partitions and their unique ids", () => {
   });
   afterEach(() => rm(root, { recursive: true, force: true }));
 
-  it("tells partitions from disks, lists a disk's partitions and finds a partition's PARTUUID", async () => {
+  it("tells partitions from disks, lists a disk's partitions and finds a partition's PARTUUID and number", async () => {
     expect(await isPartition("sdb1", locations)).toBe(true);
     expect(await isPartition("sdc", locations)).toBe(false);
     expect(await partitionsOf("sdc", locations)).toEqual(["sdc1", "sdc9"]);
     expect(await partitionsOf("sdx", locations)).toEqual([]);
     expect(await partitionUuidOf("sdb1", locations)).toBe(UUID_B);
     expect(await partitionUuidOf("sdc", locations)).toBeNull();
+    expect(await partitionNumberOf("sdc9", locations)).toBe(9);
+    expect(await partitionNumberOf("sdc", locations)).toBeNull();
+    expect(await partitionNumberOf("sdx", locations)).toBeNull();
   });
 });
 
@@ -112,7 +115,7 @@ async function blockTree(root: string): Promise<{ devRoot: string; sysfsRoot: st
     await writeFile(path.join(dev, disk), "");
     for (const partition of partitions) {
       await mkdir(path.join(sys, "devices/block", disk, partition), { recursive: true });
-      await writeFile(path.join(sys, "devices/block", disk, partition, "partition"), "1\n");
+      await writeFile(path.join(sys, "devices/block", disk, partition, "partition"), `${partition.slice(disk.length)}\n`);
       await symlink(`../../devices/block/${disk}/${partition}`, path.join(sys, "class/block", partition));
       await writeFile(path.join(dev, partition), "");
     }
@@ -193,8 +196,8 @@ describe("ZfsFileSystem layout and members", () => {
       devices: ["sdb", "sdd"],
       layout: "mirror",
       members: [
-        { vdevGuid: "111222333444555666", disk: "sdb", partitionUuid: UUID_B, wholeDisk: false },
-        { vdevGuid: "222333444555666777", disk: "sdd", partitionUuid: UUID_D, wholeDisk: false },
+        { vdevGuid: "111222333444555666", disk: "sdb", partitionUuid: UUID_B, partitionNumber: 1, wholeDisk: false },
+        { vdevGuid: "222333444555666777", disk: "sdd", partitionUuid: UUID_D, partitionNumber: 1, wholeDisk: false },
       ],
     });
     expect(runner.argvs.filter((argv) => argv[0] === "zdb")).toEqual([
@@ -211,7 +214,7 @@ describe("ZfsFileSystem layout and members", () => {
     const [pool] = await new ZfsFileSystem({ runner, blockDevices }).listImportablePools();
     expect(pool).toMatchObject({
       layout: "single",
-      members: [{ vdevGuid: "3456789012345678901", disk: "sdc", partitionUuid: null, wholeDisk: true }],
+      members: [{ vdevGuid: "3456789012345678901", disk: "sdc", partitionUuid: null, partitionNumber: null, wholeDisk: true }],
     });
     expect(runner.argvs.filter((argv) => argv[0] === "zdb").map((argv) => path.basename(argv.at(-1) ?? ""))).toEqual(["sdc", "sdc1"]);
   });
@@ -238,7 +241,9 @@ describe("ZfsFileSystem layout and members", () => {
       },
     );
     const [pool] = await new ZfsFileSystem({ runner, blockDevices }).listImportablePools();
-    expect(pool?.members).toEqual([{ vdevGuid: "111222333444555666", disk: "sdb", partitionUuid: UUID_B, wholeDisk: false }]);
+    expect(pool?.members).toEqual([
+      { vdevGuid: "111222333444555666", disk: "sdb", partitionUuid: UUID_B, partitionNumber: 1, wholeDisk: false },
+    ]);
   });
 
   it("reads an imported pool's labels once while its leaves stay the same, and again once they change", async () => {

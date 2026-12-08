@@ -20,6 +20,8 @@ export interface PoolMember {
   readonly disk: string;
   /** The GPT unique id (`PARTUUID`, lower case) of the Partition it is on; null for a Whole disk. */
   readonly partitionUuid: string | null;
+  /** The Partition's number on its disk (`2` for `sdb2`, sysfs `partition`); null for a Whole disk. */
+  readonly partitionNumber: number | null;
   /** The label's `whole_disk`: ZFS made the pool on the whole disk and partitioned it itself. */
   readonly wholeDisk: boolean;
 }

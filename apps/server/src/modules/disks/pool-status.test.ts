@@ -30,8 +30,8 @@ describe("an imported Pool's status", () => {
       label: "Photos",
       storedVdevGuid: "7001",
       hostMembers: [
-        { vdevGuid: "7001", disk: "sda", partitionUuid: null, wholeDisk: true },
-        { vdevGuid: "7002", disk: "sdz", partitionUuid: null, wholeDisk: true },
+        { vdevGuid: "7001", disk: "sda", partitionUuid: null, partitionNumber: null, wholeDisk: true },
+        { vdevGuid: "7002", disk: "sdz", partitionUuid: null, partitionNumber: null, wholeDisk: true },
       ],
       hostLayout: "single",
     });

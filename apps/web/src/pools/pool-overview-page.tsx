@@ -11,7 +11,7 @@ import {
   type DataTableColumn,
 } from "@notlost/design-system";
 import { Link } from "react-router";
-import { errorMessage, formatSize, ImportAnyway } from "../disks/index.ts";
+import { errorMessage, formatSize, ImportAnyway, partitionLabel } from "../disks/index.ts";
 import { diskPath, DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
 import { damagedFilesLine, healthStateLabels, healthStateTones, lastScanLine, poolLayoutLine, scanTitles } from "./pool-labels.ts";
@@ -36,8 +36,7 @@ function DiskName({
   );
 }
 
-const placeOf = (member: PoolMember | undefined) =>
-  member?.wholeDisk === true ? "Whole disk" : member?.wholeDisk === false ? "Partition" : MISSING_VALUE;
+const placeOf = (member: PoolMember | undefined) => (member === undefined ? null : partitionLabel(member)) ?? MISSING_VALUE;
 
 /** The Pool's problem, in the words of Pool › Overview. */
 function PoolProblem({ pool, actions }: { readonly pool: PoolDetail; readonly actions: PoolActions }) {

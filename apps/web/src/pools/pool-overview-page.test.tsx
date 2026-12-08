@@ -95,6 +95,15 @@ describe("Pool › Overview", () => {
     expect(within(screen.getByRole("region", { name: "Scrub" })).getByText("Wake the pool to see its last scrub.")).toBeTruthy();
   });
 
+  it("shows a member on a Partition by its number", async () => {
+    const members = [{ diskId: "d1", diskLabel: "Backup A", partitionUuid: "a1b2", partitionNumber: 2, wholeDisk: false }];
+    serve(makePoolDetail({ members }));
+    renderApp("/pools/p1");
+
+    const status = within(await screen.findByRole("region", { name: "Status" }));
+    expect(status.getByText("Partition 2")).toBeTruthy();
+  });
+
   it("says it is reading the status of a pool imported before its first status read", async () => {
     serve(makePoolDetail(imported));
     renderApp("/pools/p1");

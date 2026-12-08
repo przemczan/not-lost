@@ -110,10 +110,13 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       const shapes = (importable?.members ?? []).map((member) => ({
         vdevGuid: /^\d+$/.test(member.vdevGuid),
         disk: member.disk !== "",
-        // A Whole disk's member has no Partition; a Partition's has its unique id.
+        // A Whole disk's member has no Partition; a Partition's has its unique id and number.
         partitionUuid: member.wholeDisk ? member.partitionUuid === null : typeof member.partitionUuid === "string",
+        partitionNumber: member.wholeDisk
+          ? member.partitionNumber === null
+          : Number.isInteger(member.partitionNumber) && (member.partitionNumber ?? 0) > 0,
       }));
-      expect(shapes).toEqual(shapes.map(() => ({ vdevGuid: true, disk: true, partitionUuid: true })));
+      expect(shapes).toEqual(shapes.map(() => ({ vdevGuid: true, disk: true, partitionUuid: true, partitionNumber: true })));
       await port.importPool(pool.guid);
       const imported = (await port.listImportedPools()).find((candidate) => candidate.guid === pool.guid);
       expect(imported?.layout).toBe(importable?.layout);

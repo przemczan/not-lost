@@ -261,7 +261,15 @@ describe("migration 0011: disks and pools", () => {
     expect(new Set(ids).size).toBe(6);
 
     expect(rows(database, "SELECT * FROM pool_members WHERE disk_id = 'd1'")).toEqual([
-      { pool_id: pools.get("d1")?.["id"], disk_id: "d1", vdev_guid: null, partition_uuid: null, whole_disk: null, missing_since: null },
+      {
+        pool_id: pools.get("d1")?.["id"],
+        disk_id: "d1",
+        vdev_guid: null,
+        partition_uuid: null,
+        partition_number: null,
+        whole_disk: null,
+        missing_since: null,
+      },
     ]);
     expect(rows(database, "SELECT count(*) AS n FROM pool_members")).toEqual([{ n: 6 }]);
     expect(rows(database, "SELECT pool_id, pool_name, disk_id, disk_name FROM audit_entries")).toEqual([
@@ -482,6 +490,34 @@ describe("migration 0011: disks and pools", () => {
     migrate(database);
 
     expect(dump(database)).toEqual(after);
+    database.sqlite.close();
+  });
+});
+
+describe("migration 0012: partition number", () => {
+  it("adds an empty partition number to each stored member", () => {
+    const database = migratedBefore("0012");
+    const at = "2026-01-01T00:00:00.000Z";
+    database.sqlite
+      .prepare(
+        `INSERT INTO disks (id, label, usb_vendor, usb_product, usb_serial, usb_port, created_at, updated_at)
+         VALUES ('d1', 'Photos', '1058', '2621', 'WX12', '2-1', '${at}', '${at}')`,
+      )
+      .run();
+    database.sqlite
+      .prepare(
+        `INSERT INTO pools (id, name, guid, layout, created_at, updated_at) VALUES ('p1', 'tank', '111', 'single', '${at}', '${at}')`,
+      )
+      .run();
+    database.sqlite
+      .prepare(`INSERT INTO pool_members (pool_id, disk_id, vdev_guid, partition_uuid, whole_disk) VALUES ('p1', 'd1', 'v1', 'part-1', 0)`)
+      .run();
+
+    migrate(database);
+
+    expect(database.sqlite.prepare("SELECT vdev_guid, partition_uuid, partition_number FROM pool_members").all()).toEqual([
+      { vdev_guid: "v1", partition_uuid: "part-1", partition_number: null },
+    ]);
     database.sqlite.close();
   });
 });

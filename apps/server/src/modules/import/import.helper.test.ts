@@ -220,7 +220,7 @@ describe("importing nas-sync on a real helper", () => {
     expect(output).toContain("  Job Photos on Backup A: id: This name is already used.");
     expect(output).toContain("  Job outside on Backup A: destination: it isn't a folder inside the pool's root, /tank.");
     expect(output).toContain(
-      "  Disk Backup B (2-2, pool vault): The pool on this disk is other, not vault. Its sync tasks weren't imported: b1.",
+      "  Disk Backup B (2-2, pool vault): The pools on this disk are other, not vault. Its sync tasks weren't imported: b1.",
     );
     expect(output).toContain("  Disk Backup C (3-1, pool gone): It isn't attached. Its sync tasks weren't imported: c1.");
     expect(output).toContain(`9-9 took a snapshot after each scheduled run (--snapshot): ${cron[0]}`);

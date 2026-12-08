@@ -1,4 +1,6 @@
 import {
+  additionIdParamsSchema,
+  confirmAdditionRoute,
   confirmPortRoute,
   DISK_EVENTS_HEARTBEAT_MS,
   diskDetailSchema,
@@ -38,8 +40,6 @@ export interface DiskRoutesOptions {
   readonly heartbeatMs?: number;
 }
 
-const additionParamsSchema = z.strictObject({ additionId: z.string().min(1) });
-
 const refusalStatus: Partial<Record<DiskErrorCode, 400 | 404 | 409>> = {
   "label-missing": 400,
   "label-in-use": 409,
@@ -53,6 +53,7 @@ const refusalStatus: Partial<Record<DiskErrorCode, 400 | 404 | 409>> = {
   "not-applicable": 409,
   "unknown-disk": 404,
   "unknown-pool": 404,
+  "unknown-addition": 404,
 };
 
 const errorSchemas = { 400: errorBodySchema, 404: errorBodySchema, 409: errorBodySchema } as const;
@@ -84,7 +85,8 @@ function refuse(reply: FastifyReply, error: unknown): void {
   if (error instanceof DiskError) {
     const status = refusalStatus[error.code];
     if (status !== undefined) {
-      const code = error.code === "unknown-disk" || error.code === "unknown-pool" ? "not-found" : error.code;
+      const code =
+        error.code === "unknown-disk" || error.code === "unknown-pool" || error.code === "unknown-addition" ? "not-found" : error.code;
       void reply.code(status).send({ code, message: error.message });
       return;
     }
@@ -239,13 +241,30 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
   typed.route({
     method: getAdditionRoute.method,
     url: getAdditionRoute.path,
-    schema: { params: additionParamsSchema, response: { 200: diskAdditionSchema, ...errorSchemas } },
+    schema: { params: additionIdParamsSchema, response: { 200: diskAdditionSchema, ...errorSchemas } },
     errorHandler: answerValidation,
     handler: (request, reply) => {
       const addition = disks.getAddition(request.params.additionId);
       if (addition !== null) return addition;
       void reply.code(404).send(notFoundBody);
       return undefined;
+    },
+  });
+
+  typed.route({
+    method: confirmAdditionRoute.method,
+    url: confirmAdditionRoute.path,
+    schema: { params: additionIdParamsSchema, response: acceptedSchemas },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        await startInBackground(app, disks.confirmAddition(request.params.additionId));
+        void reply.code(202).send(undefined);
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
     },
   });
 

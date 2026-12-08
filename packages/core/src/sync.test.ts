@@ -50,7 +50,7 @@ function addDiskWithPools(id: string, label: string, poolIds: readonly string[])
       disk: { id, label, usbVendor: "0781", usbProduct: "5583", usbSerial: id, usbPort: "2-1", usbModel: null, sizeBytes: null },
       pools: poolIds.map((poolId) => ({
         pool: { id: poolId, name: `pool-${poolId}`, guid: `guid-${poolId}`, layout: "single" as const },
-        members: [{ diskId: id, vdevGuid: `vdev-${poolId}`, partitionUuid: null, wholeDisk: true }],
+        members: [{ diskId: id, vdevGuid: `vdev-${poolId}`, partitionUuid: null, partitionNumber: null, wholeDisk: true }],
       })),
     },
     NOW,

@@ -1,24 +1,17 @@
 import { MONTHLY_LAST_DAY } from "@notlost/contracts";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { installEventSource, makeDisk, mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
+import { installEventSource, makeDisk, makePool, mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
 import { setHostTimeZone } from "../ui/index.ts";
 import { excludesOf, scheduleOf, trimSlashes } from "./job-form-values.ts";
 import { makeJob, makeRun } from "./test-helpers.ts";
 
-const disks = () =>
+const listOf = (...list: ReturnType<typeof makeDisk>[]) =>
   Response.json({
-    disks: [makeDisk({ id: "d1", label: "Backup A" }), makeDisk({ id: "d2", label: "Backup B" })].map(
-      ({ id, label, model, poolName, state, pools }) => ({
-        id,
-        label,
-        model,
-        poolName,
-        state,
-        pools,
-      }),
-    ),
+    disks: list.map(({ id, label, model, poolName, state, pools }) => ({ id, label, model, poolName, state, pools })),
   });
+
+const disks = () => listOf(makeDisk({ id: "d1", label: "Backup A" }), makeDisk({ id: "d2", label: "Backup B", poolName: "vault" }));
 
 const base = { "GET /api/session": signedIn, "GET /api/notices/summary": noUnseen, "GET /api/disks": disks };
 
@@ -31,7 +24,23 @@ function type(label: RegExp, value: string) {
 }
 
 async function diskOptionsLoaded() {
-  await screen.findByRole("option", { name: "Backup B" });
+  await screen.findByRole("option", { name: /^vault/, hidden: true });
+}
+
+const poolMenu = () => screen.getByRole("combobox", { name: /^Pool/ });
+
+/** The option rows of the Pool menu, each as its name and its second line. */
+const poolOptions = () =>
+  screen
+    .getAllByRole("option", { hidden: true })
+    .map((option) => [...option.querySelectorAll("span span")].map((line) => line.textContent));
+
+/** Opens the Pool menu and chooses the Pool named `name`. */
+function choosePool(name: string) {
+  fireEvent.click(poolMenu());
+  const option = screen.getAllByRole("option").find((item) => item.querySelector("span span")?.textContent === name);
+  if (option === undefined) throw new Error(`No pool ${name}.`);
+  fireEvent.click(option);
 }
 
 /** Fills the fields Create needs, on disk d1. */
@@ -58,12 +67,41 @@ function sentBody(calls: ReturnType<typeof mockApi>, method: string): unknown {
 describe("Create sync job", () => {
   beforeEach(installEventSource);
 
-  it("chooses the disk from ?diskId= and shows each field's error without sending", async () => {
+  it("lists every pool once, with its disks, its place and its problem", async () => {
+    const mirror = makePool({
+      id: "p9",
+      name: "shared",
+      layout: "mirror",
+      members: [
+        { diskId: "d1", diskLabel: "Backup A", partitionUuid: "u1", partitionNumber: 2, wholeDisk: false },
+        { diskId: "d2", diskLabel: "Backup B", partitionUuid: "u2", partitionNumber: 2, wholeDisk: false },
+      ],
+      problem: { code: "pool-in-use-elsewhere", message: "In use.", at: "2026-12-07T10:00:00.000Z" },
+    });
+    const a = makeDisk({ id: "d1", label: "Backup A" });
+    const b = makeDisk({ id: "d2", label: "Backup B", poolName: "vault" });
+    mockApi({
+      ...base,
+      "GET /api/disks": () => listOf({ ...a, pools: [...a.pools, mirror] }, { ...b, pools: [mirror, ...b.pools] }),
+    });
+    renderApp("/jobs/new?diskId=d2");
+    await diskOptionsLoaded();
+
+    expect(poolOptions()).toEqual([
+      ["tank", "on Backup A · Whole disk"],
+      ["shared", "on Backup A, Backup B · Partition 2 · In use elsewhere"],
+      ["vault", "on Backup B · Whole disk"],
+    ]);
+    // The Disk's first Pool is chosen.
+    expect(poolMenu().textContent).toBe("shared");
+  });
+
+  it("chooses the disk's pool from ?diskId= and shows each field's error without sending", async () => {
     const calls = mockApi(base);
     renderApp("/jobs/new?diskId=d2");
     await diskOptionsLoaded();
     expect(screen.getByRole("heading", { name: "Create sync job" })).toBeTruthy();
-    expect(field(/^Disk/).value).toBe("p2");
+    expect(poolMenu().textContent).toBe("vault");
 
     fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
     for (const message of [
@@ -107,7 +145,7 @@ describe("Create sync job", () => {
     type(/^Subfolder/, "/2024/");
     type(/^User name/, "backup");
     type(/^Password/, "secret");
-    fireEvent.change(field(/^Disk/), { target: { value: "p1" } });
+    choosePool("tank");
     type(/^Folder/, " /photos/ ");
     type(/^Exclude patterns/, "*.tmp\n\n  \n.DS_Store\n");
     fireEvent.click(screen.getByRole("switch", { name: /Mirror/ }));
@@ -337,7 +375,7 @@ describe("Edit sync job", () => {
     expect(field(/^Name/).value).toBe("Photos");
     expect(field(/^Exclude patterns/).value).toBe("*.tmp\n.DS_Store");
     expect(field(/^Password/).value).toBe("");
-    expect(field(/^Disk/).value).toBe("p1");
+    expect(poolMenu().textContent).toBe("tank");
     expect(screen.getByText(/Leave it empty to keep the saved password/)).toBeTruthy();
     expect(screen.queryByText("A run is in progress")).toBeNull();
 

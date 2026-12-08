@@ -23,6 +23,7 @@ export type DiskErrorCode =
   | "asleep"
   | "unknown-disk"
   | "unknown-pool"
+  | "unknown-addition"
   | "run-active"
   | "browse-open"
   | "scrub-running"
@@ -85,8 +86,10 @@ export interface DatasetChangeOptions {
 export interface AdditionRequest {
   readonly busId: string;
   readonly label: string;
-  /** The pool the disk must have, as the nas-sync import knows it; another pool refuses the addition with `pool-mismatch`. */
+  /** A pool the disk must have, as the nas-sync import knows it; a disk without it refuses the addition with `pool-mismatch`. */
   readonly expectedPoolName?: string;
+  /** Adds the Disk with every Pool found without waiting for the user's confirm, as the nas-sync import does. */
+  readonly confirm?: boolean;
 }
 
 /**
@@ -164,6 +167,11 @@ export interface DiskDevices {
   /** Throws `DiskError("label-missing" | "label-in-use" | "already-added" | "not-listed")`. */
   startAddition(request: AdditionRequest): Promise<string>;
   getAddition(additionId: string): DiskAddition | null;
+  /**
+   * Adds the Disk with every Pool a `found` addition lists. Throws `DiskError("unknown-addition")`, or
+   * `DiskError("not-applicable")` unless the addition is `found`; resolves once it is `added` or `refused`.
+   */
+  confirmAddition(additionId: string): Promise<void>;
   onAdditionChange(listener: (addition: DiskAddition) => void): () => void;
 
   /** Stops the presence poll and the timers. */

@@ -1,6 +1,6 @@
-import { insertPool, setDiskProblem } from "@notlost/core";
+import { setDiskProblem, setPoolProblem } from "@notlost/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DiskHarness, type KnownDisk } from "./test-kit.ts";
+import { DiskHarness } from "./test-kit.ts";
 import { runningScan } from "./testing.ts";
 
 let h: DiskHarness;
@@ -19,19 +19,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** A second Single Pool on the same Disk, on a Partition of its own, imported or not. */
-function secondPool(disk: KnownDisk, options: { readonly imported: boolean }): string {
-  const poolId = `second-${disk.id}`;
-  h.zfsHost.addPool({ name: `second${disk.id}`, guid: `9${disk.guid}`, imported: options.imported, devices: disk.blockDevices });
-  insertPool(
-    h.database.db,
-    { id: poolId, name: `second${disk.id}`, guid: `9${disk.guid}`, layout: "single" },
-    [{ diskId: disk.id, vdevGuid: null, partitionUuid: null, wholeDisk: null }],
-    new Date().toISOString(),
-  );
-  return poolId;
-}
-
 describe("a Disk and its Pool", () => {
   it("shows the Pool on the Disk and on its own", async () => {
     const disk = h.add({ imported: true, label: "Photos" });
@@ -44,7 +31,7 @@ describe("a Disk and its Pool", () => {
       guid: disk.guid,
       layout: "single",
       state: "imported",
-      members: [{ diskId: disk.id, diskLabel: "Photos", partitionUuid: null, wholeDisk: null }],
+      members: [{ diskId: disk.id, diskLabel: "Photos", partitionUuid: null, partitionNumber: null, wholeDisk: null }],
       problem: null,
       space: { sizeBytes: 1 << 30 },
       leases: [{ kind: "restart" }],
@@ -63,24 +50,31 @@ describe("a Disk and its Pool", () => {
 
 describe("the first wake of a Pool", () => {
   it("fills its member's unknown facts from the host before the import", async () => {
-    const disk = h.add({ hostMembers: [{ vdevGuid: "7001", disk: "sda", partitionUuid: "a1b2-c3", wholeDisk: false }] });
+    const disk = h.add({
+      hostMembers: [{ vdevGuid: "7001", disk: "sda", partitionUuid: "a1b2-c3", partitionNumber: 2, wholeDisk: false }],
+    });
     await h.disks.ready;
-    expect(h.members(disk.poolId)).toMatchObject([{ diskId: disk.id, vdevGuid: null, partitionUuid: null, wholeDisk: null }]);
+    expect(h.members(disk.poolId)).toMatchObject([
+      { diskId: disk.id, vdevGuid: null, partitionUuid: null, partitionNumber: null, wholeDisk: null },
+    ]);
     const release = h.client.hold("pool.import");
 
     const waking = h.disks.ensurePoolAwake(disk.poolId);
     await tick(0);
-    expect(h.members(disk.poolId)).toMatchObject([{ vdevGuid: "7001", partitionUuid: "a1b2-c3", wholeDisk: false }]);
+    expect(h.members(disk.poolId)).toMatchObject([{ vdevGuid: "7001", partitionUuid: "a1b2-c3", partitionNumber: 2, wholeDisk: false }]);
     release();
 
     await expect(waking).resolves.toMatchObject({ poolId: disk.poolId, poolName: disk.poolName });
     expect(h.disks.getPool(disk.poolId)?.members).toEqual([
-      { diskId: disk.id, diskLabel: `Disk ${disk.id}`, partitionUuid: "a1b2-c3", wholeDisk: false },
+      { diskId: disk.id, diskLabel: `Disk ${disk.id}`, partitionUuid: "a1b2-c3", partitionNumber: 2, wholeDisk: false },
     ]);
   });
 
   it("keeps the facts a member already has", async () => {
-    const disk = h.add({ storedVdevGuid: "5005", hostMembers: [{ vdevGuid: "7001", disk: "sda", partitionUuid: null, wholeDisk: true }] });
+    const disk = h.add({
+      storedVdevGuid: "5005",
+      hostMembers: [{ vdevGuid: "7001", disk: "sda", partitionUuid: null, partitionNumber: null, wholeDisk: true }],
+    });
     await h.disks.ready;
 
     await h.disks.ensurePoolAwake(disk.poolId);
@@ -88,12 +82,24 @@ describe("the first wake of a Pool", () => {
     expect(h.members(disk.poolId)).toMatchObject([{ vdevGuid: "5005", wholeDisk: true }]);
   });
 
+  it("refreshes the partition number when a wake finds a different one", async () => {
+    const hostMember = { vdevGuid: "7001", disk: "sda", partitionUuid: "a1b2-c3", partitionNumber: 3, wholeDisk: false };
+    const disk = h.add({ storedVdevGuid: "7001", hostMembers: [hostMember] });
+    await h.disks.ready;
+    expect(h.members(disk.poolId)).toMatchObject([{ vdevGuid: "7001", partitionNumber: null }]);
+
+    await h.disks.ensurePoolAwake(disk.poolId);
+
+    expect(h.members(disk.poolId)).toMatchObject([{ vdevGuid: "7001", partitionNumber: 3 }]);
+    expect(h.disks.getPool(disk.poolId)?.members).toMatchObject([{ partitionNumber: 3 }]);
+  });
+
   it("gives a Pool of another layout the problem unsupported-layout and never imports it", async () => {
     const disk = h.add({
       hostLayout: "mirror",
       hostMembers: [
-        { vdevGuid: "7001", disk: "sda", partitionUuid: null, wholeDisk: true },
-        { vdevGuid: "7002", disk: "sdz", partitionUuid: null, wholeDisk: true },
+        { vdevGuid: "7001", disk: "sda", partitionUuid: null, partitionNumber: null, wholeDisk: true },
+        { vdevGuid: "7002", disk: "sdz", partitionUuid: null, partitionNumber: null, wholeDisk: true },
       ],
     });
     await h.disks.ready;
@@ -157,7 +163,7 @@ describe("the problem a Disk shows", () => {
 describe("waking and sleeping a Pool", () => {
   it("imports only that Pool, and holds it by hand", async () => {
     const disk = h.add();
-    const other = secondPool(disk, { imported: false });
+    const other = h.addPool(disk, { imported: false });
     await h.disks.ready;
 
     await h.disks.wakePool(disk.poolId);
@@ -170,7 +176,7 @@ describe("waking and sleeping a Pool", () => {
 
   it("waking a Disk wakes its Pools", async () => {
     const disk = h.add();
-    const other = secondPool(disk, { imported: false });
+    const other = h.addPool(disk, { imported: false });
     await h.disks.ready;
 
     await h.disks.wake(disk.id);
@@ -191,7 +197,7 @@ describe("waking and sleeping a Pool", () => {
 
   it("sleeping a Pool keeps a Disk awake that another leased Pool holds", async () => {
     const disk = h.add({ imported: true });
-    const other = secondPool(disk, { imported: true });
+    const other = h.addPool(disk, { imported: true });
     await h.disks.ready;
     h.disks.leases.acquireRun(other, { runId: "run-1", keepAwake: false });
 
@@ -213,7 +219,7 @@ describe("waking and sleeping a Pool", () => {
 
   it("sleeping a Disk exports each of its Pools first", async () => {
     const disk = h.add({ imported: true });
-    const other = secondPool(disk, { imported: true });
+    const other = h.addPool(disk, { imported: true });
     await h.disks.ready;
 
     await h.disks.sleep(disk.id);
@@ -227,7 +233,7 @@ describe("waking and sleeping a Pool", () => {
 
   it("refuses a Disk's sleep while any Pool on it has a run", async () => {
     const disk = h.add({ imported: true });
-    const other = secondPool(disk, { imported: true });
+    const other = h.addPool(disk, { imported: true });
     await h.disks.ready;
     h.disks.leases.acquireRun(other, { runId: "run-1", keepAwake: false });
 
@@ -330,7 +336,7 @@ describe("exporting a Pool by hand", () => {
 
   it("keeps the Disk awake while another leased Pool holds it", async () => {
     const disk = h.add({ imported: true });
-    const other = secondPool(disk, { imported: true });
+    const other = h.addPool(disk, { imported: true });
     await h.disks.ready;
     h.disks.leases.acquireRun(other, { runId: "run-1", keepAwake: false });
 
@@ -365,7 +371,7 @@ describe("exporting a Pool by hand", () => {
 describe("leases on Pools", () => {
   it("a Disk doesn't sleep while any Pool on it is leased", async () => {
     const disk = h.add({ imported: true });
-    const other = secondPool(disk, { imported: true });
+    const other = h.addPool(disk, { imported: true });
     await h.disks.ready;
     const first = h.disks.leases.acquireRun(disk.poolId, { runId: "run-1", keepAwake: false });
     const second = h.disks.leases.acquireRun(other, { runId: "run-2", keepAwake: false });
@@ -441,5 +447,63 @@ describe("the queues", () => {
     release();
     await expect(waking).resolves.toMatchObject({ poolId: disk.poolId });
     expect(h.client.callsTo("pool.import")).toHaveLength(1);
+  });
+});
+
+describe("a Disk with several Pools", () => {
+  it("runs two wakes of its Pools one after the other, through the Disk's queue", async () => {
+    const disk = h.add();
+    const other = h.addPool(disk);
+    await h.disks.ready;
+    const release = h.client.hold("pool.import");
+
+    const first = h.disks.wakePool(disk.poolId);
+    const second = h.disks.wakePool(other);
+    await tick(0);
+    const firstImport = `pool.import ${JSON.stringify({ guid: disk.guid })}`;
+    expect(h.client.callsTo("pool.import")).toEqual([firstImport]);
+    // The second wake hasn't asked the helper anything yet: the first holds the Disk until its import is done.
+    expect(h.client.calls.at(-1)).toBe(firstImport);
+
+    release();
+    await Promise.all([first, second]);
+
+    const otherGuid = h.poolRow(other)?.guid;
+    expect(h.client.callsTo("pool.import")).toEqual([firstImport, `pool.import ${JSON.stringify({ guid: otherGuid })}`]);
+    // The first wake read its datasets to mount them before the second one imported.
+    const firstMounting = h.client.calls.indexOf(`dataset.list ${JSON.stringify({ pool: disk.poolName })}`);
+    expect(firstMounting).toBeGreaterThan(-1);
+    expect(firstMounting).toBeLessThan(h.client.calls.lastIndexOf(`pool.import ${JSON.stringify({ guid: otherGuid })}`));
+    expect(h.disks.getPool(disk.poolId)?.state).toBe("imported");
+    expect(h.disks.getPool(other)?.state).toBe("imported");
+  });
+
+  it("fills each Pool's own member from the host on its first wake", async () => {
+    const disk = h.add();
+    const other = h.addPool(disk, { partitionNumber: 3 });
+    await h.disks.ready;
+
+    await h.disks.wakePool(other);
+
+    expect(h.members(other)).toMatchObject([{ diskId: disk.id, partitionUuid: "part-3", partitionNumber: 3, wholeDisk: false }]);
+    expect(h.members(disk.poolId)).toMatchObject([{ vdevGuid: null, partitionNumber: null }]);
+  });
+
+  it("shows its own problem first, else the first problem among its Pools", async () => {
+    const disk = h.add({ imported: true });
+    const other = h.addPool(disk, { imported: true });
+    await h.disks.ready;
+    const at = "2026-01-01T00:00:00.000Z";
+    expect(h.disks.state(disk.id).problem).toBeNull();
+
+    setPoolProblem(h.database.db, other, { code: "locked", message: "second pool", at });
+    expect(h.disks.state(disk.id).problem).toEqual({ code: "locked", message: "second pool", at });
+
+    // The Pools come by name, and the Disk's own Pool sorts first.
+    setPoolProblem(h.database.db, disk.poolId, { code: "export-failed", message: "first pool", at });
+    expect(h.disks.state(disk.id).problem).toEqual({ code: "export-failed", message: "first pool", at });
+
+    setDiskProblem(h.database.db, disk.id, { code: "may-be-spinning", message: "the disk", at });
+    expect(h.disks.state(disk.id).problem).toEqual({ code: "may-be-spinning", message: "the disk", at });
   });
 });

@@ -143,6 +143,7 @@ function seedPools(host: FakeZfsHost) {
         vdevGuid: String(9000 + index),
         disk: `pooldisk${index}`,
         partitionUuid: `3f2a5c1e-9b7d-4e0a-8c6f-${String(index).padStart(12, "0")}`,
+        partitionNumber: 1,
         wholeDisk: false,
       },
     ];
@@ -164,6 +165,7 @@ export async function fakeFileSystemHarness(): Promise<FileSystemHarness> {
         vdevGuid: String(8000 + mirrors * 2 + index),
         disk: `mirror${mirrors}${side}`,
         partitionUuid: null,
+        partitionNumber: null,
         wholeDisk: true,
       }));
       return Promise.resolve({ name, guid: host.addPool({ name, members }) });

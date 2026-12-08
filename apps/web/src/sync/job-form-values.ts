@@ -18,7 +18,7 @@ export interface JobFormValues {
   sourceSubpath: string;
   username: string;
   password: string;
-  /** The Pool the job copies to: the "Disk" select lists each Disk by its label, with its Pool's id as the value. */
+  /** The Pool the job copies to, by its id. */
   poolId: string;
   destinationPath: string;
   mirror: boolean;

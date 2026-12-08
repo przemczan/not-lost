@@ -4,7 +4,7 @@ import { PageError, PageLoading } from "../ui/index.ts";
 import { JobForm } from "./job-form.tsx";
 import { useJob } from "./sync-queries.ts";
 
-/** `/jobs/new`: Create sync job, with the disk from `?diskId=` chosen first. */
+/** `/jobs/new`: Create sync job, with the first Pool of the Disk from `?diskId=` chosen first. */
 export function CreateJobPage() {
   const [search] = useSearchParams();
   const diskId = search.get("diskId") ?? undefined;

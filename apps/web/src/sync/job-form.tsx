@@ -1,8 +1,21 @@
-import { MONTHLY_LAST_DAY, type IsoWeekday, type JobDetail, type JobField } from "@notlost/contracts";
-import { Alert, Button, Card, Input, PasswordInput, SegmentedControl, Select, Switch, Tag, Textarea } from "@notlost/design-system";
+import { MONTHLY_LAST_DAY, type DiskSummary, type IsoWeekday, type JobDetail, type JobField, type PoolSummary } from "@notlost/contracts";
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  PasswordInput,
+  SegmentedControl,
+  Select,
+  SelectMenu,
+  Switch,
+  Tag,
+  Textarea,
+} from "@notlost/design-system";
 import { useId, useState } from "react";
 import { useNavigate } from "react-router";
-import { diskPoolId, useDisksQuery } from "../disks/index.ts";
+import { diskPoolId, partitionLabel, useDisksQuery } from "../disks/index.ts";
+import { poolStateBadge } from "../pools/index.ts";
 import { hostTimeZone } from "../ui/index.ts";
 import { jobPath } from "./job-actions.tsx";
 import {
@@ -21,22 +34,42 @@ import { useCreateJob, useUpdateJob } from "./sync-queries.ts";
 export const MIRROR_DESCRIPTION =
   "Deletes files on the disk that are gone from the share. As a guard, a run never deletes when the share couldn't be mounted or is empty: it fails instead.";
 
-/** Lists each Disk by its label; the value is the Disk's Pool's id, where the job copies to. */
-function DiskSelect({ value, error, onChange }: { value: string; error: string | undefined; onChange: (poolId: string) => void }) {
+/** "on Backup A · Whole disk", with the Pool's problem when it has one; a Mirror's Disks are joined. */
+function poolOptionLine(pool: PoolSummary): string {
+  const disks = pool.members.map((member) => member.diskLabel ?? member.diskId).filter((label) => label !== null);
+  const places = [...new Set(pool.members.map(partitionLabel).filter((place) => place !== null))];
+  const parts = [
+    disks.length === 0 ? null : `on ${disks.join(", ")}`,
+    ...places,
+    pool.problem === null ? null : poolStateBadge(pool).label,
+  ];
+  return parts.filter((part) => part !== null).join(" · ");
+}
+
+/** Every Pool NotLost knows, once, though the Disks list them each; a Mirror is on two Disks. */
+function knownPools(disks: readonly DiskSummary[]): PoolSummary[] {
+  const pools = new Map<string, PoolSummary>();
+  for (const pool of disks.flatMap((disk) => disk.pools)) if (!pools.has(pool.id)) pools.set(pool.id, pool);
+  return [...pools.values()];
+}
+
+/** Lists each Pool by its name, with its Disks and its place on them under it; the value is the Pool's id. */
+function PoolSelect({ value, error, onChange }: { value: string; error: string | undefined; onChange: (poolId: string) => void }) {
   const disks = useDisksQuery();
-  const options = (disks.data?.disks ?? []).flatMap((disk) => {
-    const poolId = diskPoolId(disk);
-    return poolId === null ? [] : [{ value: poolId, label: disk.label }];
-  });
+  const options = knownPools(disks.data?.disks ?? []).map((pool) => ({
+    value: pool.id,
+    label: pool.name,
+    description: poolOptionLine(pool),
+  }));
   return (
-    <Select
-      label="Disk"
+    <SelectMenu
+      label="Pool"
       required
-      placeholder={disks.isPending ? "Loading disks…" : "Choose a disk"}
+      placeholder={disks.isPending ? "Loading pools…" : "Choose a pool"}
       options={options}
       value={value}
       onChange={onChange}
-      {...(error === undefined ? (disks.isError ? { hint: "Couldn't load the disks." } : {}) : { error })}
+      {...(error === undefined ? (disks.isError ? { hint: "Couldn't load the pools." } : {}) : { error })}
     />
   );
 }
@@ -147,7 +180,7 @@ function ScheduleFields({
 export interface JobFormProps {
   /** The job to edit; left out to create one. */
   job?: JobDetail;
-  /** The disk chosen first on create (`?diskId=`). */
+  /** The Disk whose first Pool is chosen first on create (`?diskId=`). */
   initialDiskId?: string;
 }
 
@@ -159,7 +192,7 @@ export function JobForm({ job, initialDiskId }: JobFormProps) {
   const save = job === undefined ? create : update;
   const [values, setValues] = useState<JobFormValues>(() => (job === undefined ? emptyJobForm() : jobFormOf(job)));
   const [errors, setErrors] = useState<JobFieldErrors>({});
-  // The disk chosen first is chosen by its Pool, once the disks are known.
+  // The Disk chosen first (`?diskId=`) picks its first Pool, once the Disks are known.
   const disks = useDisksQuery();
   const [pendingDiskId, setPendingDiskId] = useState(job === undefined ? initialDiskId : undefined);
   if (pendingDiskId !== undefined && disks.data !== undefined) {
@@ -255,14 +288,14 @@ export function JobForm({ job, initialDiskId }: JobFormProps) {
           </div>
         </div>
       </Card>
-      <Card title="Destination" subtitle="Where on the disk the copy goes.">
+      <Card title="Destination" subtitle="The pool the copy goes to, and the folder in it.">
         <div className={fieldPairClasses}>
-          <DiskSelect value={values.poolId} error={errors.poolId} onChange={set("poolId")} />
+          <PoolSelect value={values.poolId} error={errors.poolId} onChange={set("poolId")} />
           <Input
             label="Folder"
             required
             placeholder="photos"
-            hint="A folder in the disk's pool. It is created on the first run."
+            hint="A folder in the pool, from its root. It is created on the first run."
             value={values.destinationPath}
             onChange={(event) => set("destinationPath")(event.target.value)}
             {...errorOf("destinationPath")}

@@ -1,7 +1,14 @@
-import { diskDetailSchema, diskStateEventSchema, diskListSchema, poolDetailSchema, poolStatusResponseSchema } from "@notlost/contracts";
+import {
+  diskAdditionSchema,
+  diskDetailSchema,
+  diskStateEventSchema,
+  diskListSchema,
+  poolDetailSchema,
+  poolStatusResponseSchema,
+} from "@notlost/contracts";
 import { recordHealth, setPoolProblem } from "@notlost/core";
 import { FakeSmartPort, FakeUsbPort, FakeZfsHost, healthySmartReport } from "@notlost/host/fakes";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { startTestServer, type TestServer } from "../../test-support.ts";
 import { seedDisk } from "./test-kit.ts";
 import { createFakeHelperClient, runningScan, type FakeHelperClient } from "./testing.ts";
@@ -147,6 +154,30 @@ describe("the disks routes", () => {
     expect(unlisted.statusCode).toBe(409);
     expect(unlisted.json()).toMatchObject({ code: "not-listed" });
     expect((await post("/api/disk-additions", { label: "x" })).statusCode).toBe(400);
+  });
+
+  it("confirms a found addition with a 202, and refuses one that isn't found", async () => {
+    await start();
+    usb.addDevice({ busId: "2-9", vendor: "0781", product: "5583", serial: "NEW", blockDevices: ["sdz"] });
+    zfsHost.addPool({ name: "backup", devices: ["sdz"] });
+    await server.app.services.disks.ready;
+    const { additionId } = (await post("/api/disk-additions", { busId: "2-9", label: "Backup" })).json<{ additionId: string }>();
+    const shown = async () =>
+      diskAdditionSchema.parse((await server.request({ method: "GET", url: `/api/disk-additions/${additionId}` })).json());
+    await vi.waitFor(async () => {
+      expect(await shown()).toMatchObject({ status: "found", pools: [{ name: "backup" }] });
+    });
+
+    expect((await post(`/api/disk-additions/${additionId}/confirm`)).statusCode).toBe(202);
+    await vi.waitFor(async () => {
+      expect(await shown()).toMatchObject({ status: "added", diskId: expect.any(String) });
+    });
+    const again = await post(`/api/disk-additions/${additionId}/confirm`);
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ code: "not-applicable" });
+    const unknown = await post("/api/disk-additions/nope/confirm");
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json()).toMatchObject({ code: "not-found" });
   });
 
   it("wakes a disk with a 202 and reports an unknown disk", async () => {

@@ -48,8 +48,8 @@ describe("findDisk", () => {
 
 describe("memberOnDevice", () => {
   const members = [
-    { vdevGuid: "11", disk: "sdb", partitionUuid: "uuid-b1", wholeDisk: false },
-    { vdevGuid: "12", disk: "sdc", partitionUuid: null, wholeDisk: true },
+    { vdevGuid: "11", disk: "sdb", partitionUuid: "uuid-b1", partitionNumber: 1, wholeDisk: false },
+    { vdevGuid: "12", disk: "sdc", partitionUuid: null, partitionNumber: null, wholeDisk: true },
   ];
 
   it("finds the pool member on one of the device's block devices", () => {

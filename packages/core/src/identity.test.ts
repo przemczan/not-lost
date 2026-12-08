@@ -15,7 +15,7 @@ describe("identity queries", () => {
         pools: [
           {
             pool: { id: "p1", name: "tank", guid: "42", layout: "single" },
-            members: [{ diskId: "d1", vdevGuid: "v1", partitionUuid: "part-1", wholeDisk: false }],
+            members: [{ diskId: "d1", vdevGuid: "v1", partitionUuid: "part-1", partitionNumber: 1, wholeDisk: false }],
           },
         ],
       },
@@ -29,7 +29,7 @@ describe("identity queries", () => {
         pools: [
           {
             pool: { id: "p2", name: "old", guid: "43", layout: "single" },
-            members: [{ diskId: "d2", vdevGuid: null, partitionUuid: null, wholeDisk: null }],
+            members: [{ diskId: "d2", vdevGuid: null, partitionUuid: null, partitionNumber: null, wholeDisk: null }],
           },
         ],
       },

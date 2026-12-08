@@ -169,6 +169,8 @@ export const poolMemberSchema = z.strictObject({
   diskLabel: z.string().nullable(),
   /** The Partition's GPT unique id; null for a Whole disk, and until the first wake reads it. */
   partitionUuid: z.string().nullable(),
+  /** The Partition's number on the Disk, read-only, shown as "Partition 2"; null for a Whole disk, and until the first wake reads it. */
+  partitionNumber: z.number().int().positive().nullable(),
   /** Null until the first wake reads it. */
   wholeDisk: z.boolean().nullable(),
 });
@@ -381,7 +383,8 @@ export type AdditionStep = z.infer<typeof additionStepSchema>;
 
 export const additionRefusalCodes = [
   "no-pool",
-  "several-pools",
+  "unsupported-layout",
+  "pool-already-added",
   "pool-mismatch",
   "already-added",
   "not-listed",
@@ -393,16 +396,37 @@ export const additionRefusalCodeSchema = z.enum(additionRefusalCodes);
 
 export type AdditionRefusalCode = z.infer<typeof additionRefusalCodeSchema>;
 
+/** A pool Add disk found on the disk, listed for the user to confirm before anything is saved (devices 0006). */
+export const foundPoolSchema = z.strictObject({
+  name: z.string(),
+  guid: z.string(),
+  layout: poolLayoutSchema,
+  /** The member on this disk: a Whole disk, or the Partition with this GPT unique id and number; null when its label couldn't be read. */
+  wholeDisk: z.boolean().nullable(),
+  partitionUuid: z.string().nullable(),
+  partitionNumber: z.number().int().positive().nullable(),
+});
+
+export type FoundPool = z.infer<typeof foundPoolSchema>;
+
+export const additionStatusSchema = z.enum(["running", "found", "added", "refused"]);
+
+export type AdditionStatus = z.infer<typeof additionStatusSchema>;
+
+/**
+ * Add disk (devices 0006): `running` while the disk is read; `found` lists its pools and waits for the user's confirm,
+ * with nothing saved yet; `added` once the Disk and every Pool are saved; `refused` with the reason.
+ */
 export const diskAdditionSchema = z.strictObject({
   additionId: z.string(),
   busId: z.string(),
   label: z.string(),
-  status: z.enum(["running", "found", "refused"]),
+  status: additionStatusSchema,
   step: additionStepSchema.nullable(),
-  /** Set when `status` is `found`. */
+  /** Set once the Disk is added. */
   diskId: z.string().nullable(),
-  poolName: z.string().nullable(),
-  poolGuid: z.string().nullable(),
+  /** The pools found on the disk, by name; set from `found` on. */
+  pools: z.array(foundPoolSchema),
   /** Set when `status` is `refused`. */
   refusal: z.strictObject({ code: additionRefusalCodeSchema, message: z.string() }).nullable(),
 });
@@ -427,6 +451,11 @@ export const getAdditionRoute = {
   path: "/api/disk-additions/:additionId",
   response: diskAdditionSchema,
 } as const;
+
+export const additionIdParamsSchema = z.strictObject({ additionId: z.string().min(1) });
+
+/** `POST /api/disk-additions/:additionId/confirm`: 202, adds the Disk with every Pool found; 404 `not-found`; 409 `not-applicable` unless `found`. */
+export const confirmAdditionRoute = { method: "POST", path: "/api/disk-additions/:additionId/confirm" } as const;
 
 /** `POST /api/disks/:diskId/wake`: 202. Wakes each of the Disk's Pools that can be woken (devices 0007). */
 export const wakeDiskRoute = { method: "POST", path: "/api/disks/:diskId/wake" } as const;

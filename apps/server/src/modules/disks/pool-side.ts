@@ -330,8 +330,8 @@ export class PoolSide {
       core.setProgress(diskIds, { kind: "waking", step: wakeStep, startedAt, limitMs: core.timings.wakeLimitMs });
     };
     const fillMember: Parameters<typeof performPoolWake>[0]["fillMember"] = (diskId, member) => {
-      const { vdevGuid, partitionUuid, wholeDisk } = member;
-      fillPoolMember(db, poolId, diskId, { vdevGuid, partitionUuid, wholeDisk });
+      const { vdevGuid, partitionUuid, partitionNumber, wholeDisk } = member;
+      fillPoolMember(db, poolId, diskId, { vdevGuid, partitionUuid, partitionNumber, wholeDisk });
     };
     try {
       const result = await performPoolWake({ ...core.env, step, fillMember }, { pool, disks }, { force });

@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
-import { installEventSource, makeDisk, summaryOf } from "./test-helpers.ts";
+import { installEventSource, makeDisk, makePool, summaryOf } from "./test-helpers.ts";
 
 const base = { "GET /api/session": signedIn, "GET /api/notices/summary": noUnseen };
 
@@ -42,6 +42,41 @@ describe("Disks", () => {
     expect(within(table).getByText("vault")).toBeTruthy();
     expect(within(table).getByRole("progressbar")).toBeTruthy();
     expect(within(table).getAllByText("—").length).toBeGreaterThanOrEqual(9);
+  });
+
+  it("shows one line per pool, in partition order, with its place and its problem", async () => {
+    const disk = makeDisk({
+      id: "d1",
+      pools: [
+        makePool({
+          id: "p2",
+          name: "vault",
+          layout: "mirror",
+          members: [
+            { diskId: "d1", diskLabel: "Backup A", partitionUuid: "u2", partitionNumber: 2, wholeDisk: false },
+            { diskId: "d2", diskLabel: "Backup B", partitionUuid: "u9", partitionNumber: 1, wholeDisk: false },
+          ],
+          problem: { code: "pool-in-use-elsewhere", message: "In use.", at: "2026-12-07T10:00:00.000Z" },
+        }),
+        makePool({
+          id: "p1",
+          name: "tank",
+          members: [{ diskId: "d1", diskLabel: "Backup A", partitionUuid: "u1", partitionNumber: 1, wholeDisk: false }],
+        }),
+      ],
+    });
+    mockApi({ ...base, "GET /api/disks": list(disk, makeDisk({ id: "d3", label: "Backup C", poolName: "photos" })) });
+    renderApp("/disks");
+
+    const table = await screen.findByRole("table");
+    const tank = within(table).getByRole("link", { name: "tank" });
+    const vault = within(table).getByRole("link", { name: "vault" });
+    expect(tank.getAttribute("href")).toBe("/pools/p1");
+    expect(vault.getAttribute("href")).toBe("/pools/p2");
+    expect(tank.compareDocumentPosition(vault) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tank.parentElement?.textContent).toBe("tankPartition 1");
+    expect(vault.parentElement?.textContent).toBe("vaultPartition 2In use elsewhere");
+    expect(within(table).getByRole("link", { name: "photos" }).parentElement?.textContent).toBe("photosWhole disk");
   });
 
   it("shows each power state", async () => {

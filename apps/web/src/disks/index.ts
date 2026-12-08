@@ -11,7 +11,7 @@ export {
   useDisksQuery,
   usePollInterval,
 } from "./disk-queries.ts";
-export { leaseLabel, leaseUntil, problemLabels, type BadgeTone } from "./disk-labels.ts";
+export { leaseLabel, leaseUntil, partitionLabel, problemLabels, type BadgeTone } from "./disk-labels.ts";
 export { DiskHealthBadge, DiskHealthIcon } from "./disk-health.tsx";
 export { DiskSpace } from "./disk-space.tsx";
 export { DiskStateBadge } from "./disk-state-badge.tsx";

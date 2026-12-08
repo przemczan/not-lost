@@ -7,6 +7,7 @@ import {
   fillPoolMember,
   getDisk,
   getPool,
+  getPoolByGuid,
   getPoolRetention,
   IN_MEMORY,
   listAllPoolMembers,
@@ -42,7 +43,12 @@ function pool(id: string, name: string, overrides: Partial<NewPool> = {}): NewPo
 }
 
 function member(diskId: string | null, vdevGuid: string | null, overrides: Partial<NewPoolMember> = {}): NewPoolMember {
-  return { diskId, vdevGuid, partitionUuid: null, wholeDisk: true, ...overrides };
+  return { diskId, vdevGuid, partitionUuid: null, partitionNumber: null, wholeDisk: true, ...overrides };
+}
+
+/** A member's facts for the Partition with this number. */
+function partition(number: number): Partial<NewPoolMember> {
+  return { partitionUuid: `part-${number}`, partitionNumber: number, wholeDisk: false };
 }
 
 let database: Database;
@@ -99,8 +105,10 @@ describe("addDisk", () => {
     ]);
     expect(getPool(database.db, "p1")).toEqual(saved.pools[0]);
     expect(getPool(database.db, "nope")).toBeUndefined();
+    expect(getPoolByGuid(database.db, "guid-p1")).toEqual(saved.pools[0]);
+    expect(getPoolByGuid(database.db, "guid-nope")).toBeUndefined();
     expect(listPoolMembers(database.db, "p1")).toEqual([
-      { poolId: "p1", diskId: "d1", vdevGuid: "v1", partitionUuid: null, wholeDisk: true, missingSince: null },
+      { poolId: "p1", diskId: "d1", vdevGuid: "v1", partitionUuid: null, partitionNumber: null, wholeDisk: true, missingSince: null },
     ]);
   });
 
@@ -109,6 +117,47 @@ describe("addDisk", () => {
 
     expect(getDisk(database.db, "d1")).toBeDefined();
     expect(listPools(database.db)).toEqual([]);
+  });
+
+  it("saves several Pools on one Disk, each with its member and partition number", () => {
+    const saved = addDisk(
+      database.db,
+      {
+        disk: disk("d1", "Photos"),
+        pools: [
+          { pool: pool("p1", "tank"), members: [member("d1", "v1", partition(2))] },
+          { pool: pool("p2", "vault"), members: [member("d1", "v2", partition(3))] },
+        ],
+      },
+      NOW,
+    );
+
+    expect(saved.pools.map((row) => row.id)).toEqual(["p1", "p2"]);
+    expect(listPoolsOnDisk(database.db, "d1").map((row) => row.id)).toEqual(["p1", "p2"]);
+    expect(listAllPoolMembers(database.db)).toMatchObject([
+      { poolId: "p1", diskId: "d1", vdevGuid: "v1", partitionNumber: 2 },
+      { poolId: "p2", diskId: "d1", vdevGuid: "v2", partitionNumber: 3 },
+    ]);
+  });
+
+  it("saves none of the Pools when one of them is refused", () => {
+    addDisk(database.db, { disk: disk("d1", "Photos"), pools: [{ pool: pool("p1", "tank"), members: [member("d1", "v1")] }] }, NOW);
+
+    expect(() =>
+      addDisk(
+        database.db,
+        {
+          disk: disk("d2", "Archive"),
+          pools: [
+            { pool: pool("p2", "vault"), members: [member("d2", "v2")] },
+            { pool: pool("p3", "tank2", { guid: "guid-p1" }), members: [member("d2", "v3")] },
+          ],
+        },
+        NOW,
+      ),
+    ).toThrow(/unique/i);
+    expect(getDisk(database.db, "d2")).toBeUndefined();
+    expect(listPools(database.db).map((row) => row.id)).toEqual(["p1"]);
   });
 
   it("saves nothing when a Pool is refused: a second Pool with the same GUID", () => {
@@ -228,26 +277,50 @@ describe("fillPoolMember", () => {
       database.db,
       {
         disk: disk("d1", "Photos"),
-        pools: [{ pool: pool("p1", "tank"), members: [member("d1", null, { partitionUuid: null, wholeDisk: null })] }],
+        pools: [
+          { pool: pool("p1", "tank"), members: [member("d1", null, { partitionUuid: null, partitionNumber: null, wholeDisk: null })] },
+        ],
       },
       NOW,
     );
   });
 
   it("fills a member whose device facts are unknown, once", () => {
-    expect(fillPoolMember(database.db, "p1", "d1", { vdevGuid: "v1", partitionUuid: "part-1", wholeDisk: false })).toBe(true);
-    expect(listPoolMembers(database.db, "p1")).toEqual([
-      { poolId: "p1", diskId: "d1", vdevGuid: "v1", partitionUuid: "part-1", wholeDisk: false, missingSince: null },
-    ]);
+    const device = { vdevGuid: "v1", partitionUuid: "part-1", partitionNumber: 2, wholeDisk: false };
+    expect(fillPoolMember(database.db, "p1", "d1", device)).toBe(true);
+    expect(listPoolMembers(database.db, "p1")).toEqual([{ poolId: "p1", diskId: "d1", ...device, missingSince: null }]);
 
-    expect(fillPoolMember(database.db, "p1", "d1", { vdevGuid: "other", partitionUuid: null, wholeDisk: true })).toBe(false);
-    expect(listPoolMembers(database.db, "p1")[0]).toMatchObject({ vdevGuid: "v1", partitionUuid: "part-1", wholeDisk: false });
+    expect(fillPoolMember(database.db, "p1", "d1", { vdevGuid: "other", partitionUuid: null, partitionNumber: 2, wholeDisk: true })).toBe(
+      false,
+    );
+    expect(listPoolMembers(database.db, "p1")[0]).toMatchObject(device);
+  });
+
+  it("refreshes only the partition number once the facts are known, when a wake finds a different one", () => {
+    fillPoolMember(database.db, "p1", "d1", { vdevGuid: "v1", partitionUuid: "part-1", partitionNumber: 2, wholeDisk: false });
+
+    expect(fillPoolMember(database.db, "p1", "d1", { vdevGuid: "v1", partitionUuid: "part-9", partitionNumber: 3, wholeDisk: false })).toBe(
+      true,
+    );
+    expect(listPoolMembers(database.db, "p1")[0]).toMatchObject({ vdevGuid: "v1", partitionUuid: "part-1", partitionNumber: 3 });
+    expect(fillPoolMember(database.db, "p1", "d1", { vdevGuid: "v1", partitionUuid: "part-1", partitionNumber: 3, wholeDisk: false })).toBe(
+      false,
+    );
   });
 
   it("changes nothing for another Pool or Disk", () => {
-    expect(fillPoolMember(database.db, "p1", "d2", { vdevGuid: "v1", partitionUuid: null, wholeDisk: true })).toBe(false);
-    expect(fillPoolMember(database.db, "p2", "d1", { vdevGuid: "v1", partitionUuid: null, wholeDisk: true })).toBe(false);
-    expect(listPoolMembers(database.db, "p1")[0]).toMatchObject({ vdevGuid: null, partitionUuid: null, wholeDisk: null });
+    expect(fillPoolMember(database.db, "p1", "d2", { vdevGuid: "v1", partitionUuid: null, partitionNumber: null, wholeDisk: true })).toBe(
+      false,
+    );
+    expect(fillPoolMember(database.db, "p2", "d1", { vdevGuid: "v1", partitionUuid: null, partitionNumber: null, wholeDisk: true })).toBe(
+      false,
+    );
+    expect(listPoolMembers(database.db, "p1")[0]).toMatchObject({
+      vdevGuid: null,
+      partitionUuid: null,
+      partitionNumber: null,
+      wholeDisk: null,
+    });
   });
 });
 

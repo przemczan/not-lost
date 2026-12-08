@@ -74,6 +74,7 @@ export function derivePool({ pool, members, snapshot, leases, scan }: PoolInputs
       diskId: member.diskId,
       diskLabel: member.diskLabel,
       partitionUuid: member.partitionUuid,
+      partitionNumber: member.partitionNumber,
       wholeDisk: member.wholeDisk,
     })),
     state: imported ? "imported" : "not-imported",
