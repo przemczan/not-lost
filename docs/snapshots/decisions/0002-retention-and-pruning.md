@@ -4,6 +4,8 @@ Each disk keeps automatic snapshots by counts of days, weeks and months (default
 
 > Amended by [0005](0005-snapshots-per-dataset.md): a policy also counts years (default 0); each dataset may have its own policy, inherited from its nearest parent and then the disk's; pruning runs per dataset over the run's target and destroys `<dataset>@<name>` without `-r`.
 
+> Superseded in part by [0006](0006-snapshots-on-a-pool.md): where this says "disk" for what holds snapshots, a retention policy, a queue or a scope, read **pool**; the disk's policy is the pool's, and the whole-disk scope is the whole-pool scope.
+
 ## Context
 
 sanoid expresses retention as counts per kind and destroys older snapshots without asking, which is irreversible ([sanoid](../research/sanoid.md)). The app now owns pruning ([0001](0001-engine-creation-and-naming.md)).

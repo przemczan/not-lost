@@ -2,6 +2,8 @@
 
 A disk is added from a list of USB disks the host sees and is found again by its fingerprint at every wake. A disk with no serial is matched by vendor, product and port and checked by pool GUID. A disk has exactly one pool.
 
+> Superseded in part by [0006](0006-disks-pools-and-partitions.md): a disk may hold several pools, one per partition, and a pool may be mirrored on two disks; Add disk adds every pool it finds and `several-pools` goes; a pool spread over two disks is recognised by its GUID and each member's vdev GUID.
+
 ## Context
 
 `nas-sync` identifies a device by bus id, which changes on replug, and uses the fingerprint `vendor:product:serial` only for discovery. A serial may be empty ([research](../research/nas-sync.md)). Host operations go through the root helper ([platform 0003](../../platform/decisions/0003-runtime-and-root-access.md)).

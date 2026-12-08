@@ -1,6 +1,6 @@
 # Browse
 
-Browsing files on a USB disk, live and inside a snapshot. Read it for the domain's decisions and open questions. The reference tool `nas-sync` has no file browsing, so there is no nas-sync note.
+Browsing files in a pool on the USB disks, live and inside a snapshot. Read it for the domain's decisions and open questions. The reference tool `nas-sync` has no file browsing, so there is no nas-sync note.
 
 ## Links
 
@@ -10,11 +10,11 @@ Browsing files on a USB disk, live and inside a snapshot. Read it for the domain
 ## Decisions
 
 - [0001: Reading files through the helper](decisions/0001-reading-files-through-the-helper.md): read-only helper operations; live and `.zfs/snapshot` paths.
-- [0002: Waking, leases and open streams](decisions/0002-waking-leases-and-open-streams.md): browsing does not wake a disk; 10-minute lease; streams aborted when browsing ends.
+- [0002: Waking, leases and open streams](decisions/0002-waking-leases-and-open-streams.md): browsing does not wake a disk; 10-minute lease; streams aborted when browsing ends. Superseded in part by [devices 0007](../devices/decisions/0007-waking-leases-and-degraded-pools.md): the session and its lease are per pool.
 - [0003: Downloads and read-only browsing](decisions/0003-downloads-and-read-only.md): single-file download only; no preview, restore, comparing or file history.
 - [0004: Listing, symlinks and unreadable entries](decisions/0004-listing-symlinks-and-unreadable-entries.md): sorted pages, 50,000 entry cap, symlinks never followed.
 - [0005: Encrypted disks and the snapshot view](decisions/0005-encrypted-disks-and-snapshot-view.md): encrypted disks locked; snapshot view across the pool's datasets. Amended by 0006.
-- [0006: The dataset scope](decisions/0006-dataset-scope.md): browse the whole disk or one dataset with its own snapshots; a dataset without the snapshot points to the datasets below it that hold it.
+- [0006: The dataset scope](decisions/0006-dataset-scope.md): browse the whole disk or one dataset with its own snapshots; a dataset without the snapshot points to the datasets below it that hold it. Superseded in part by [devices 0007](../devices/decisions/0007-waking-leases-and-degraded-pools.md) and [snapshots 0006](../snapshots/decisions/0006-snapshots-on-a-pool.md): one session per pool, whole-pool scope.
 
 ## Open questions
 

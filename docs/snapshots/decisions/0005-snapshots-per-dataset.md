@@ -2,6 +2,8 @@
 
 Snapshots are taken and kept per dataset, as sanoid did, instead of one recursive snapshot of the whole pool. After a successful run NotLost snapshots the dataset holding the job's destination and every dataset below it. Each dataset has its own snapshots and its own retention, inherited from its parent until it is given one. Disk › Snapshots lists and acts on the whole disk or on one dataset, and other tools' snapshots can be protected and removed after a confirmation. Decided with the user on 7 December 2026.
 
+> Superseded in part by [0006](0006-snapshots-on-a-pool.md): where this says "disk" for what holds snapshots, a retention policy, a queue or a scope, read **pool**; the disk's policy is the pool's, and the whole-disk scope is the whole-pool scope.
+
 This amends [0001](0001-engine-creation-and-naming.md) (what is snapshotted, and "only touches `notlost-`"), [0002](0002-retention-and-pruning.md) (retention per disk, `destroy -r`), [0003](0003-protection-and-removal.md) (`hold -r`, `destroy -r`, the `not-notlost` refusal) and [0004](0004-scope-versions-and-failures.md) (the list grouped by name only). Browsing a dataset on its own is [browse 0006](../../browse/decisions/0006-dataset-scope.md).
 
 ## Context

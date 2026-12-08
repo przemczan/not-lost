@@ -2,6 +2,8 @@
 
 The server reads each disk's SMART data through the helper while the disk is awake, keeps the latest report, and derives one overall status from it: Healthy, Check soon, Replace soon or Unknown.
 
+> Superseded in part by [0007](0007-waking-leases-and-degraded-pools.md): a read runs through the disk's own queue while at least one of its pools is imported; Health stays per disk.
+
 ## Context
 
 A backup disk that is wearing out fails quietly: the user finds out when a restore fails. The disks are USB disks that sleep most of the day ([0002](0002-wake-readiness-and-sleep.md)), and some USB adapters don't pass SMART commands through to the disk.

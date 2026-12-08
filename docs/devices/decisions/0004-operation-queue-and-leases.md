@@ -2,6 +2,8 @@
 
 The server keeps one operation queue per disk for wake, import, export and sleep. Runs and browse sessions hold leases; a disk sleeps only with no lease. The helper also refuses a second mutating operation on the same disk.
 
+> Superseded in part by [0007](0007-waking-leases-and-degraded-pools.md): leases and the operation queue for import and export are per pool, and a pool's lease holds each of its disks awake; each disk keeps a queue for bind, spin-down, unbind and health; a new `upkeep` lease is held while a pool resilvers.
+
 ## Context
 
 `nas-sync` has no locking between wake, sleep and runs ([research](../research/nas-sync.md)). Runs are queued per disk ([sync 0003](../../sync/decisions/0003-runs-queue-and-overlap.md)), and a user may browse a disk while it works.

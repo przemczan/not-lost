@@ -1,6 +1,6 @@
 # Snapshots
 
-Listing, creating, removing and retaining ZFS snapshots on the USB disks, per dataset. Read it for the domain's decisions and open questions.
+Listing, creating, removing and retaining ZFS snapshots in the pools on the USB disks, per dataset. Read it for the domain's decisions and open questions.
 
 ## Links
 
@@ -11,11 +11,12 @@ Listing, creating, removing and retaining ZFS snapshots on the USB disks, per da
 
 ## Decisions
 
-- [0001: Engine, creation and naming](decisions/0001-engine-creation-and-naming.md): the app uses `zfs` itself, no sanoid; a snapshot after each successful run and on request; `notlost-` names. Amended by 0005.
-- [0002: Retention and pruning](decisions/0002-retention-and-pruning.md): counts of days, weeks and months; pruning by the app after each automatic snapshot. Amended by 0005.
-- [0003: Protecting and removing snapshots](decisions/0003-protection-and-removal.md): protection by ZFS hold; removal by hand with a dry-run confirmation. Amended by 0005.
-- [0004: Scope, versions and failures](decisions/0004-scope-versions-and-failures.md): no rollback or clone; OpenZFS 2.1 and later, text output; failures warn on the run. Amended by 0005.
-- [0005: Snapshots per dataset](decisions/0005-snapshots-per-dataset.md): the snapshot target is the dataset holding a job's destination and those below it; retention per dataset with years and inheritance; whole-disk or dataset scope; Other snapshots actionable after a confirmation.
+- [0001: Engine, creation and naming](decisions/0001-engine-creation-and-naming.md): the app uses `zfs` itself, no sanoid; a snapshot after each successful run and on request; `notlost-` names. Amended by 0005, superseded in part by 0006.
+- [0002: Retention and pruning](decisions/0002-retention-and-pruning.md): counts of days, weeks and months; pruning by the app after each automatic snapshot. Amended by 0005, superseded in part by 0006.
+- [0003: Protecting and removing snapshots](decisions/0003-protection-and-removal.md): protection by ZFS hold; removal by hand with a dry-run confirmation. Amended by 0005, superseded in part by 0006.
+- [0004: Scope, versions and failures](decisions/0004-scope-versions-and-failures.md): no rollback or clone; OpenZFS 2.1 and later, text output; failures warn on the run. Amended by 0005, superseded in part by 0006.
+- [0005: Snapshots per dataset](decisions/0005-snapshots-per-dataset.md): the snapshot target is the dataset holding a job's destination and those below it; retention per dataset with years and inheritance; whole-disk or dataset scope; Other snapshots actionable after a confirmation. Superseded in part by 0006.
+- [0006: Snapshots on a pool](decisions/0006-snapshots-on-a-pool.md): snapshots, retention and scopes belong to a pool, not a disk; the whole-disk scope is the whole-pool scope.
 
 ## Open questions
 

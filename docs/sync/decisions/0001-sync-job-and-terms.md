@@ -2,6 +2,8 @@
 
 A sync job copies one SMB share (with an optional subfolder) to one folder on one disk's pool. The UI and the code call a USB disk a "disk".
 
+> Superseded in part by [0008](0008-jobs-on-a-pool.md): a job copies to a folder in a pool, not on a disk, and destinations can't overlap on one pool; a disk may hold several pools.
+
 ## Context
 
 `nas-sync` has a task `{id, device_id, source, destination, username, password, enabled}` and calls the USB disk a "device" (see [research](../research/nas-sync.md)). The UI is the source of terms for the code.

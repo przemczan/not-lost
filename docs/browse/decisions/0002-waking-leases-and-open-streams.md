@@ -2,6 +2,8 @@
 
 Browsing does not wake a disk: the user wakes it with a button. A browse session holds a lease until 10 minutes after its last request. When the session ends, new reads are refused and open streams are aborted. A snapshot being viewed cannot be removed.
 
+> Superseded in part by [devices 0007](../../devices/decisions/0007-waking-leases-and-degraded-pools.md): browsing works on a pool; the browse session and its lease are per pool, and Wake wakes that pool.
+
 ## Context
 
 A wake takes up to 90 s and spins up a disk ([devices 0002](../../devices/decisions/0002-wake-readiness-and-sleep.md)). Leases and the sleep rule are in [devices 0004](../../devices/decisions/0004-operation-queue-and-leases.md). An open file blocks pool export and snapshot destroy ([research](../research/reading-files.md)).

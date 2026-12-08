@@ -1,6 +1,6 @@
 # Devices
 
-USB disk power, identity, and ZFS pool import and export. Read it for the domain's decisions and open questions.
+USB disks, their partitions and the ZFS pools on them: identity, power, pool import and export. Read it for the domain's decisions and open questions.
 
 ## Links
 
@@ -9,18 +9,21 @@ USB disk power, identity, and ZFS pool import and export. Read it for the domain
 
 ## Decisions
 
-- [0001: Adding and recognising disks](decisions/0001-adding-and-recognising-disks.md)
-- [0002: Wake, readiness and sleep](decisions/0002-wake-readiness-and-sleep.md)
-- [0003: Pool import](decisions/0003-pool-import.md)
-- [0004: Operation queue and leases](decisions/0004-operation-queue-and-leases.md)
+- [0001: Adding and recognising disks](decisions/0001-adding-and-recognising-disks.md). Superseded in part by 0006.
+- [0002: Wake, readiness and sleep](decisions/0002-wake-readiness-and-sleep.md). Superseded in part by 0007.
+- [0003: Pool import](decisions/0003-pool-import.md). Superseded in part by 0007.
+- [0004: Operation queue and leases](decisions/0004-operation-queue-and-leases.md). Superseded in part by 0007.
+- [0005: Disk health](decisions/0005-disk-health.md). Superseded in part by 0007.
+- [0006: Disks, pools and partitions](decisions/0006-disks-pools-and-partitions.md): disk and pool as separate records linked many-to-many; several pools per disk, a pool mirrored on two disks; the terms; recognition; migration of stored data.
+- [0007: Waking, leases and degraded pools](decisions/0007-waking-leases-and-degraded-pools.md): a pool is woken and leased, a disk powers down when no pool on it is leased; a mirror with a disk missing works degraded.
 
-Browse sessions follow [browse 0002](../browse/decisions/0002-waking-leases-and-open-streams.md): browsing never wakes a disk.
+Browse sessions follow [browse 0002](../browse/decisions/0002-waking-leases-and-open-streams.md): browsing never wakes a pool.
 
-Root access for sysfs, `zpool` and `zfs` is decided in [platform 0003](../platform/decisions/0003-runtime-and-root-access.md), and where disks are stored in [platform 0010](../platform/decisions/0010-persistence.md).
+Root access for sysfs, `zpool` and `zfs` is decided in [platform 0003](../platform/decisions/0003-runtime-and-root-access.md), and where disks and pools are stored in [platform 0010](../platform/decisions/0010-persistence.md) and [0006](decisions/0006-disks-pools-and-partitions.md).
 
 ## Open questions
 
 Each question names the decision Task expected to settle it, or says it is deferred.
 
-1. Deferred: more than one pool per disk (later Task, see [0001](decisions/0001-adding-and-recognising-disks.md)).
-   Waking and sleeping a disk by hand, and the screens for it, are decided in the [v1 screen map](../design/screens.md#disk--overview).
+1. Closed: more than one pool per disk, and a pool on two disks, are decided in [0006](decisions/0006-disks-pools-and-partitions.md) and [0007](decisions/0007-waking-leases-and-degraded-pools.md).
+   Waking and sleeping a disk by hand, and the screens for it, are decided in the [v1 screen map](../design/screens.md#disk--overview); the screens for pools are for the "Design the storage management screens" Task.

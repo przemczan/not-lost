@@ -4,6 +4,8 @@ Rollback and clone are not in v1. The app supports OpenZFS 2.1 and later and rea
 
 > Amended by [0005](0005-snapshots-per-dataset.md): the list has a whole-disk scope, grouped by name as below, and a scope per dataset.
 
+> Superseded in part by [0006](0006-snapshots-on-a-pool.md): where this says "disk" for what holds snapshots, a retention policy, a queue or a scope, read **pool**; the disk's policy is the pool's, and the whole-disk scope is the whole-pool scope.
+
 ## Context
 
 Rollback destroys newer snapshots and live changes, and a clone writes to the pool and blocks destroys ([zfs snapshots](../research/zfs-snapshots.md)). JSON output exists only from OpenZFS 2.3.0. sanoid exits 0 after failed destroys, so nas-sync could not see them ([sanoid](../research/sanoid.md)).

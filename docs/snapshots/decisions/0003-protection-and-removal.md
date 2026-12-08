@@ -4,6 +4,8 @@ A snapshot is protected with a ZFS hold. Any unprotected `notlost-` snapshot can
 
 > Amended by [0005](0005-snapshots-per-dataset.md): protect, unprotect and remove act on `dataset@name` targets, the whole disk's or one dataset's, with no `-r`; Other snapshots can be acted on after a confirmation, so the `not-notlost` refusal goes.
 
+> Superseded in part by [0006](0006-snapshots-on-a-pool.md): where this says "disk" for what holds snapshots, a retention policy, a queue or a scope, read **pool**; the disk's policy is the pool's, and the whole-disk scope is the whole-pool scope.
+
 ## Context
 
 A hold is a tag stored in the pool that makes `zfs destroy` fail, and it survives export and import ([zfs snapshots](../research/zfs-snapshots.md)). Destroy is irreversible and the audit log records destructive actions ([platform 0002](../../platform/decisions/0002-secrets-and-audit-log.md)).

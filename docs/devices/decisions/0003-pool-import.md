@@ -2,6 +2,8 @@
 
 The pool is imported without force. If another system holds it, the run fails, and the user can import it anyway with one confirmed, audit-logged action.
 
+> Superseded in part by [0007](0007-waking-leases-and-degraded-pools.md): import and "Import anyway" act on a pool, which may sit on two disks; "pool in use elsewhere" is the pool's problem, not the disk's, and the `hand` lease is on the pool.
+
 ## Context
 
 `nas-sync` always runs `zpool import -f`, which overrides the "pool in use by another system" guard ([research](../research/nas-sync.md)). Forcing can corrupt a pool that is really imported elsewhere. The audit log is in [platform 0002](../../platform/decisions/0002-secrets-and-audit-log.md).

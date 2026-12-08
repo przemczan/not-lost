@@ -2,6 +2,8 @@
 
 Each disk has a queue and runs one job at a time; different disks run in parallel. A job already running or queued is skipped. Browsing never blocks a run.
 
+> Superseded in part by [0008](0008-jobs-on-a-pool.md): runs are queued per pool, one at a time; runs of different pools, on one disk too, may run at the same time.
+
 ## Context
 
 `nas-sync` shares one mount path and has no locking, so two runs would clash (see [research](../research/nas-sync.md)). A user may browse a disk while a run is due. How wake, sleep, leases and the helper keep operations apart is in [devices 0004](../../devices/decisions/0004-operation-queue-and-leases.md).
