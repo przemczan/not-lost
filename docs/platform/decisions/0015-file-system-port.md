@@ -24,11 +24,11 @@ The Manage disk Initiative adds creating and destroying pools, scrub, pool statu
 
 ### Two new ports, one ZFS port
 
-| Port                  | What it covers                                                                                                              | Implementation                                                                     |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `FileSystemPort`      | Pools, Datasets, Zvols, their properties, pool status and scrub, mirror disks, mounting.                                    | `ZfsFileSystem` in `real/`, `FakeFileSystem` in `fakes/`                           |
-| `DiskPreparationPort` | Reading a Disk's partitions and signatures, wiping a Disk, writing its partition table.                                     | `RealDiskPreparationPort` in `real/` (util-linux and `sgdisk`), a fake in `fakes/` |
-| `ZfsPort`             | What only ZFS has: snapshots, holds, the `notlost:label` user property, ZFS-only properties, `zfs version`, label clearing. | `RealZfsPort`, `FakeZfsPort`, as now, without the pool and dataset methods         |
+| Port                  | What it covers                                                                                                    | Implementation                                                                     |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `FileSystemPort`      | Pools, Datasets, Zvols, their properties, pool status and scrub, mirror disks, mounting, clearing its own labels. | `ZfsFileSystem` in `real/`, `FakeFileSystem` in `fakes/`                           |
+| `DiskPreparationPort` | Reading a Disk's partitions and signatures, wiping a Disk, writing its partition table.                           | `RealDiskPreparationPort` in `real/` (util-linux and `sgdisk`), a fake in `fakes/` |
+| `ZfsPort`             | What only ZFS has: snapshots, holds, the `notlost:label` user property, ZFS-only properties, `zfs version`.       | `RealZfsPort`, `FakeZfsPort`, as now, without the pool and dataset methods         |
 
 - One neutral `FileSystemPort` rather than one per area: a pool, its datasets and its zvols share one name space and one lock in the helper (`pool:<guid>`), and one adapter answers for all of them. A split by area would give three interfaces with one implementation each and no boundary to show for it.
 - `DiskPreparationPort` is its own port: wiping and partitioning are about a block device, whatever file system goes on it later, and they run other tools (`wipefs`, `sgdisk`) than the file system does. `UsbPort` stays about USB power and identity.

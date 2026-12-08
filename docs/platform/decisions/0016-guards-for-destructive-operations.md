@@ -1,6 +1,6 @@
 # 0016: Guards for destructive operations
 
-Before every operation that can destroy data, the root helper checks the target again itself: it must be a USB disk NotLost manages, or one being prepared, and never an internal disk, a system pool or anything the system has mounted. Wiping a disk, destroying a pool, a dataset or a zvol, shrinking a zvol and replacing a mirror disk also need a typed confirmation. The helper issues it, checks it and uses it up. Each of these writes an audit entry that names the target by its identity. The installer installs `gdisk` for `sgdisk` and checks for `wipefs`, `lsblk` and `udevadm`. Decided for the Manage disk Initiative on 8 December 2026.
+Before every operation that can destroy data, the root helper checks the target again itself: it must be a USB disk NotLost manages, or one being prepared (a USB disk NotLost doesn't manage yet enters Prepare by being wiped), and never an internal disk, a system pool or anything the system has mounted. Wiping a disk, destroying a pool, a dataset or a zvol, shrinking a zvol and replacing a mirror disk also need a typed confirmation. The helper issues it, checks it and uses it up. Each of these writes an audit entry that names the target by its identity. The installer installs `gdisk` for `sgdisk` and checks for `wipefs`, `lsblk` and `udevadm`. Decided for the Manage disk Initiative on 8 December 2026.
 
 This supersedes in part [0002](0002-secrets-and-audit-log.md) (which actions the audit log records, and what an entry holds), [0003](0003-runtime-and-root-access.md) (the allow-list) and [0006](0006-layout-backups-and-host-tools.md) (the host tools). It uses the ports of [0015](0015-file-system-port.md) and the terms of [devices 0006](../../devices/decisions/0006-disks-pools-and-partitions.md).
 
@@ -29,7 +29,9 @@ The check is in the helper, at every request, under the target's lock, just befo
 **A disk** (wipe, partition table, the new device of a pool or mirror) is named by its USB bus id only. The helper:
 
 1. Finds its block device through its own `usb.list` lookup of that bus id, as `usb.spinDown` does. A disk that isn't behind a USB device in sysfs (SATA, NVMe, virtio, an SD slot) can't be named at all.
-2. Requires that its fingerprint is a known Disk's, or that the disk is [being prepared](#a-disk-being-prepared). Wipe and partition table take a disk being prepared only, never a managed Disk. Wiping a managed Disk means removing it from NotLost first.
+2. Requires, by operation, what the disk is. Its fingerprint in a `disks` row makes it a **stored Disk**; the helper's in-memory "bound since start" set doesn't count here.
+   - **Wipe** takes a USB disk that isn't a stored Disk. A successful wipe makes it [being prepared](#a-disk-being-prepared). Wiping a stored Disk means removing it from NotLost first.
+   - **Partition table**, and the new device of a pool or a mirror, take a disk being prepared only.
 3. Refuses it (`NotAllowed`, reason `target-in-use`) when any partition of it, or the disk itself:
    - is the source of any mount in `/proc/self/mountinfo` (by major:minor, so a mount by UUID or label is caught),
    - is in `/proc/swaps`,
@@ -38,7 +40,7 @@ The check is in the helper, at every request, under the target's lock, just befo
 4. Refuses it (`NotAllowed`, reason `target-system`) when any partition of it belongs to a system pool, the pool holding `/` or one in `NOTLOST_PROTECTED_POOLS`, imported or not (`zpool import` lists an exported one). This runs first, before the table lookup, as for pools today. A NAS that boots from a USB disk keeps that disk out of reach.
 5. Builds every device path itself: `/dev/<name>` for `wipefs` and `sgdisk`, the stable `/dev/disk/by-id/` or `/dev/disk/by-partuuid/` path for ZFS ([0015](0015-file-system-port.md)).
 
-**A pool** (destroy, scrub, attach, replace) must pass today's checks (not a system pool, imported, known by its GUID). Now **every device of the pool** must also resolve to a known Disk's USB device, or for attach and replace the new device to a disk being prepared. A pool that has gained a device on an internal disk, from a shell, is refused (`target-system`). A device that is missing (a degraded Mirror) is allowed when its vdev GUID is a stored member's ([devices 0006](../../devices/decisions/0006-disks-pools-and-partitions.md)).
+**A pool** (destroy, scrub, attach, replace) must pass today's checks (not a system pool, imported, known by its GUID). Now **every device of the pool** must also resolve to a stored Disk's USB device or to a disk being prepared, and for attach and replace the new device to a disk being prepared. A pool Prepare created can so be destroyed before its Disk is added, if Prepare is backed out. A pool that has gained a device on an internal disk, from a shell, is refused (`target-system`). A device that is missing (a degraded Mirror) is allowed when its vdev GUID is a stored member's ([devices 0006](../../devices/decisions/0006-disks-pools-and-partitions.md)).
 
 **A dataset or zvol** (destroy, rename, shrink) must be a [known dataset](../helper-spec.md#known-datasets). Destroy is refused for a pool's root dataset (that is pool destroy). It is also refused (`target-in-use`) when the target or anything below it is mounted anywhere other than its own ZFS mountpoint (a bind mount found in mountinfo by source), when a zvol below it has holders or a mount, or when the pool has a running rsync or an open file stream (`Busy`, as `zpool.export` today).
 
