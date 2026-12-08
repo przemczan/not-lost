@@ -5,6 +5,7 @@ import {
   type DiskProblem,
   type DiskProblemCode,
   type DiskProgress,
+  type DiskRemoveView,
   type DiskState,
   type DiskSummary,
   type PoolMember,
@@ -146,7 +147,7 @@ export function deriveDiskState(inputs: DiskStateInputs, at: Date): DiskState {
   };
 }
 
-export function toDetail(disk: DiskRow, pools: readonly PoolSummary[], state: DiskState): DiskDetail {
+export function toDetail(disk: DiskRow, pools: readonly PoolSummary[], state: DiskState, remove: DiskRemoveView): DiskDetail {
   const [pool] = pools;
   return {
     id: disk.id,
@@ -165,6 +166,7 @@ export function toDetail(disk: DiskRow, pools: readonly PoolSummary[], state: Di
     sleepWhenIdle: disk.sleepWhenIdle,
     spinDownOnSleep: disk.spinDownOnSleep,
     lastWokenAt: disk.lastWokenAt,
+    remove,
   };
 }
 

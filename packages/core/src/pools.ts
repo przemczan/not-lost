@@ -184,6 +184,70 @@ function forgetDisksWithNoPool(tx: Executor, diskIds: readonly string[]): string
   return removedDiskIds.toSorted();
 }
 
+/** A Mirror that stays when one of its Disks is removed (devices 0013): its other side is on another added Disk. */
+export interface KeptMirror {
+  readonly pool: PoolRow;
+  /** Its members on the Disk being removed. */
+  readonly sides: readonly PoolMemberRow[];
+  /** Its members on other added Disks, which it wakes from afterwards. */
+  readonly otherSides: readonly PoolMemberRow[];
+}
+
+/** What Remove disk does with each Pool on the Disk (devices 0013), by name. */
+export interface DiskRemoval {
+  /** The Pools only on this Disk: they go from NotLost, the pools stay on the disk. */
+  readonly poolsRemoved: readonly PoolRow[];
+  readonly poolsKept: readonly KeptMirror[];
+}
+
+/** Which Pools on the Disk go with it and which stay (devices 0013). */
+export function planDiskRemoval(db: Executor, diskId: string): DiskRemoval {
+  const onDisk = db
+    .select()
+    .from(pools)
+    .where(inArray(pools.id, db.select({ id: poolMembers.poolId }).from(poolMembers).where(eq(poolMembers.diskId, diskId))))
+    .orderBy(asc(pools.name), asc(pools.id))
+    .all();
+  const poolsRemoved: PoolRow[] = [];
+  const poolsKept: KeptMirror[] = [];
+  for (const pool of onDisk) {
+    const members = db.select().from(poolMembers).where(eq(poolMembers.poolId, pool.id)).all();
+    const otherSides = members.filter((member) => member.diskId !== null && member.diskId !== diskId);
+    if (otherSides.length === 0) poolsRemoved.push(pool);
+    else poolsKept.push({ pool, sides: members.filter((member) => member.diskId === diskId), otherSides });
+  }
+  return { poolsRemoved, poolsKept };
+}
+
+/**
+ * Forgets a removed Disk in one transaction (devices 0013): the Pools only on it go, their retention by cascade and
+ * their runs kept with no Pool (devices 0011); each kept Mirror's side on it is left on no Disk, missing since now
+ * unless it already was, so the Mirror wakes degraded and Add disk links the side again by its vdev GUID. Then the Disk
+ * goes, its Health by cascade. Returns the ids of the Pools removed and kept, by name.
+ */
+export function removeDisk(db: Db, diskId: string, now: string): { poolsRemoved: string[]; poolsKept: string[] } {
+  return db.transaction((tx) => {
+    const { poolsRemoved, poolsKept } = planDiskRemoval(tx, diskId);
+    if (poolsRemoved.length > 0) {
+      tx.delete(pools)
+        .where(
+          inArray(
+            pools.id,
+            poolsRemoved.map((pool) => pool.id),
+          ),
+        )
+        .run();
+    }
+    // Before the Disk row goes: a member's Disk cascades on delete.
+    tx.update(poolMembers)
+      .set({ diskId: null, missingSince: sql`coalesce(${poolMembers.missingSince}, ${now})` })
+      .where(eq(poolMembers.diskId, diskId))
+      .run();
+    tx.delete(disks).where(eq(disks.id, diskId)).run();
+    return { poolsRemoved: poolsRemoved.map((pool) => pool.id), poolsKept: poolsKept.map(({ pool }) => pool.id) };
+  });
+}
+
 /** What became of the Disk of a member that left its Pool; both null when the member was on no Disk. */
 export interface RemovedMember {
   readonly disk: { readonly id: string; readonly label: string } | null;

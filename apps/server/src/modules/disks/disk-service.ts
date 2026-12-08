@@ -10,6 +10,7 @@ import type {
   PoolScan,
   PoolStatusView,
   PoolSummary,
+  RemoveDiskResponse,
   UpdateDiskBody,
   UsbDiskListing,
 } from "@notlost/contracts";
@@ -210,6 +211,10 @@ class DevicesService implements DiskDevices {
 
   destroyPool(poolId: string, confirmation: ConfirmationArgument): Promise<DestroyPoolResponse> {
     return this.#pools.destroyByHand(poolId, confirmation);
+  }
+
+  removeDisk(diskId: string): Promise<RemoveDiskResponse> {
+    return this.#disks.removeByHand(diskId);
   }
 
   wake(diskId: string): Promise<void> {

@@ -60,7 +60,7 @@ interface Flow {
 }
 
 /** The lease holder of a mirror disk flow's `hand` lease. */
-const HOLDER = "mirror-disk";
+export const MIRROR_DISK_HOLDER = "mirror-disk";
 
 /** Why a flow is blocked, in the words the error carries (devices spec). */
 const blockMessages: { readonly [Block in MirrorDiskBlock]: (mode: MirrorDiskMode) => string } = {
@@ -112,7 +112,7 @@ export class MirrorDiskChanges implements MirrorDiskFlows {
       flow = { mode, member, busId: null, newVdevGuid: null, activity: null, leaseId: known?.leaseId ?? null, leaving: null };
       this.#flows.set(poolId, flow);
     }
-    flow.leaseId ??= this.#deps.core.leases.acquire(poolId, { kind: "hand", holderId: HOLDER });
+    flow.leaseId ??= this.#deps.core.leases.acquire(poolId, { kind: "hand", holderId: MIRROR_DISK_HOLDER });
     return change;
   }
 
@@ -476,7 +476,7 @@ export class MirrorDiskChanges implements MirrorDiskFlows {
     const { leaseId } = flow;
     flow.leaseId = null;
     // A sleep or a destroy may have ended it already.
-    if (this.#deps.core.leases.holders(poolId, "hand").includes(HOLDER)) this.#deps.core.leases.release(leaseId);
+    if (this.#deps.core.leases.holders(poolId, "hand").includes(MIRROR_DISK_HOLDER)) this.#deps.core.leases.release(leaseId);
   }
 }
 

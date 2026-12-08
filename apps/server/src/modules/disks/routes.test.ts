@@ -9,6 +9,7 @@ import {
 import { recordHealth, setPoolProblem } from "@notlost/core";
 import { FakeSmartPort, FakeUsbPort, FakeZfsHost, healthySmartReport } from "@notlost/host/fakes";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HelperError } from "../../helper/index.ts";
 import { startTestServer, type TestServer } from "../../test-support.ts";
 import { seedDisk } from "./test-kit.ts";
 import { createFakeHelperClient, runningScan, type FakeHelperClient } from "./testing.ts";
@@ -302,6 +303,41 @@ describe("the disks routes", () => {
       confirmation: { id: "7d3f0e8e-56a4-4a43-9d6f-0d4a4c1b2a11", typed: "pool-d1" },
     });
     expect([failed.statusCode, failed.json()]).toEqual([502, { code: "destroy-failed", message: "pool is busy" }]);
+  });
+
+  it("removes a disk, and answers each refusal and failure with its status", async () => {
+    await start();
+    seed("d1", "Photos");
+    seed("d2", "Music");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+    await server.app.services.disks.wakePool("p-d1");
+    const detail = diskDetailSchema.parse((await server.request({ method: "GET", url: "/api/disks/d1" })).json());
+    expect(detail.remove).toEqual({
+      blocked: null,
+      poolsRemoved: [{ id: "p-d1", name: "pool-d1", jobCount: 0 }],
+      poolsKept: [],
+      jobCount: 0,
+    });
+
+    const unknown = await post("/api/disks/nope/remove");
+    expect([unknown.statusCode, unknown.json<{ code: string }>().code]).toEqual([404, "not-found"]);
+    const lease = server.app.services.disks.leases.acquireRun("p-d1", { runId: "r1", keepAwake: false });
+    const refused = await post("/api/disks/d1/remove");
+    expect([refused.statusCode, refused.json<{ code: string }>().code]).toEqual([409, "run-active"]);
+    server.app.services.disks.leases.release(lease);
+    helper.failNext("pool.export", new HelperError("CommandFailed", "pool is busy"));
+    const failed = await post("/api/disks/d1/remove");
+    expect([failed.statusCode, failed.json()]).toEqual([502, { code: "export-failed", message: "pool is busy" }]);
+
+    const removed = await post("/api/disks/d1/remove");
+    expect([removed.statusCode, removed.json()]).toEqual([200, { poolsRemoved: [{ id: "p-d1", name: "pool-d1" }], poolsKept: [] }]);
+    expect((await server.request({ method: "GET", url: "/api/disks/d1" })).statusCode).toBe(404);
+
+    helper.setUnavailable(true);
+    await expect.poll(() => server.app.services.disks.get("d2")?.state.problem?.code).toBe("helper-unavailable");
+    const unavailable = await post("/api/disks/d2/remove");
+    expect([unavailable.statusCode, unavailable.json<{ code: string }>().code]).toEqual([503, "helper-unavailable"]);
   });
 
   it("imports a pool in use elsewhere with force once confirmed", async () => {

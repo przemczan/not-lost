@@ -4,6 +4,7 @@ import { useState } from "react";
 import { MISSING_VALUE } from "../ui/index.ts";
 import { useDisk } from "./disk-layout.tsx";
 import { diskUrl } from "./disk-queries.ts";
+import { RemoveDiskCard } from "./remove-disk-card.tsx";
 import { errorCode, errorMessage, useDiskWrite } from "./use-disk-action.ts";
 
 const LABEL_MISSING = "Enter a label.";
@@ -118,6 +119,7 @@ export function DiskSettingsPage() {
           ]}
         />
       </Card>
+      <RemoveDiskCard disk={disk} />
     </div>
   );
 }

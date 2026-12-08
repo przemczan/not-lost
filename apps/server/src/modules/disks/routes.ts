@@ -47,6 +47,8 @@ import {
   wakePoolRoute,
   type DiskEvent,
   type ErrorBody,
+  removeDiskRoute,
+  type DiskRemoveErrorCode,
   type PoolDestroyErrorCode,
   type SleepDiskBody,
 } from "@notlost/contracts";
@@ -56,6 +58,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { answerRequestError } from "../../request-error.ts";
 import {
   DiskError,
+  DiskRemoveError,
   MirrorDiskError,
   MirrorDiskLostError,
   PoolDestroyError,
@@ -125,6 +128,19 @@ function refusePoolDestroy(reply: FastifyReply, error: unknown): void {
   }
   if (!(error instanceof PoolDestroyError)) throw error;
   void reply.code(poolDestroyStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
+}
+
+/** Every other code is a refusal before any host command: 409 (devices 0013). */
+const diskRemoveStatus: Partial<Record<DiskRemoveErrorCode, 404 | 502 | 503>> = {
+  "not-found": 404,
+  "export-failed": 502,
+  "helper-unavailable": 503,
+};
+
+/** Sends Remove disk's refusal or failure as its status and `{code, message}`; anything else is rethrown (500). */
+function refuseDiskRemove(reply: FastifyReply, error: unknown): void {
+  if (!(error instanceof DiskRemoveError)) throw error;
+  void reply.code(diskRemoveStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
 }
 
 /** Every other code is a refusal before any host command: 409 (devices spec). */
@@ -561,6 +577,21 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
         return await disks.destroyPool(request.params.poolId, request.body.confirmation);
       } catch (error) {
         refusePoolDestroy(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: removeDiskRoute.method,
+    url: removeDiskRoute.path,
+    schema: { params: diskIdParamsSchema, response: { 200: removeDiskRoute.response, ...preparationErrorSchemas } },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await disks.removeDisk(request.params.diskId);
+      } catch (error) {
+        refuseDiskRemove(reply, error);
         return undefined;
       }
     },

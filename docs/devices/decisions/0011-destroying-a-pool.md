@@ -10,11 +10,11 @@ This closes gap (a) the "Design the storage management screens" Task raised: wha
 
 Until now only Prepare a disk destroyed a pool, and only one its own preparation had just created. The screen map already had a **Destroy pool** card on Pool › Settings, disabled while the Pool has sync jobs, but nothing said what happens to the Pool's runs, its retention or its Disks.
 
-A Pool has jobs, runs and retention in the database, and its Disks are stored records. A stored Disk can't be wiped again ([platform 0016](../../platform/decisions/0016-guards-for-destructive-operations.md)), and v1 has no Remove disk. A Disk left with no Pool would then be stuck: NotLost would manage it but couldn't use it or prepare it again.
+A Pool has jobs, runs and retention in the database, and its Disks are stored records. A stored Disk can't be wiped again ([platform 0016](../../platform/decisions/0016-guards-for-destructive-operations.md)), and v1 has no Remove disk (until [0013](0013-removing-a-disk.md)). A Disk left with no Pool would then be stuck: NotLost would manage it but couldn't use it or prepare it again.
 
 ## Options considered
 
-- A Disk left with no Pool: keep it as an added Disk with no Pool; forget it. Forgotten, because a stored Disk can't be wiped again and there is no Remove disk, so a kept Disk could never be used again.
+- A Disk left with no Pool: keep it as an added Disk with no Pool; forget it. Forgotten, because a stored Disk can't be wiped again and there is no Remove disk (until [0013](0013-removing-a-disk.md)), so a kept Disk could never be used again.
 - Runs: delete the Pool's run history; refuse the destroy while the Pool has history; keep the runs with no Pool. Kept, as [sync 0008](../../sync/decisions/0008-jobs-on-a-pool.md) already says a run outlives its Pool and copies the names it needs.
 - Sync jobs: delete them with the Pool; refuse the destroy while the Pool has any. Refused, so a job is never lost or orphaned by a destroy.
 - A sleeping Pool: wake it as part of the destroy; require it imported. Required, so the destroy is one step and the preview shows what is on the disk now.
@@ -80,7 +80,7 @@ The Pool's detail carries `destroy {blocked, jobCount, disksForgotten}`: the fir
 
 ## Out of scope
 
-- Remove disk, for a Disk that still holds Pools.
+- Remove disk, for a Disk that still holds Pools: see [0013](0013-removing-a-disk.md).
 - A new Pool on a freed Partition of an added Disk.
 - Destroying a Pool that isn't imported, and `zpool destroy -f`.
 - Undo (`zpool import -D`).

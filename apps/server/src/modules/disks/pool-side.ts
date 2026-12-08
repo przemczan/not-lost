@@ -205,6 +205,11 @@ export class PoolSide {
     throw new PoolDestroyError("destroy-failed", message);
   }
 
+  /** The Pool was exported outside `exportNow`, as Remove disk does (devices 0013): its last status read is over. */
+  forgetStatus(poolId: string): void {
+    this.#status.forget(poolId, { quiet: true });
+  }
+
   /** A manual sleep or export: refused while a run, a browse, a scrub or a resilver uses the Pool, unless told to end it. */
   checkManualSleep(poolId: string, options: ManualSleepOptions): void {
     // Every run counts, queued or running: a queued run would wake the Pool again.

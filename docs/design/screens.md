@@ -31,6 +31,7 @@ Disks ──► Add disk (dialog) ──► Disk
       └─► Pool › Files, Pool › Snapshots, Disk › Settings (row menu)
 Disk: Overview │ Settings   (link tabs)
   Overview ──► Pool (Partitions and pools card), Run (queue, recent runs)
+  Settings ──► Remove disk (confirmation dialog), Pool › Sync jobs (has-jobs)
 Pool: Overview │ Datasets │ Zvols │ Sync jobs │ Snapshots │ Files │ Settings   (link tabs)
   Overview ──► Disk, Run, Add a mirror disk, Replace a mirror disk
   Datasets, Zvols ──► Properties (drawer), the typed confirmation dialog
@@ -395,7 +396,33 @@ Overview card's Health icon and the Disk page's Show SMART details.
 - **Actions:** Save changes.
 - **States:** default; label missing; saving; saved; loading; error.
 
-v1 has no way to remove a disk: the devices docs don't define one.
+[devices 0013](../devices/decisions/0013-removing-a-disk.md) adds a **Remove disk** card with a
+danger border below the settings, like Destroy pool:
+
+- **Shows:** what it does: the Pools only on this Disk leave NotLost and stay on the disk,
+  exported; a Mirror whose other side is on another Disk is kept, degraded; and **Remove disk…**.
+- **Actions:** Remove disk… opens a confirmation `Dialog` with `tone="danger"`, not a typed phrase:
+  nothing on the disk is destroyed. It lists **Pools removed from NotLost** and **Mirrors kept,
+  degraded**, and says "The removed pools' retention (snapshot settings) goes with them; their data
+  stays on the disk." **Cancel** and a danger **Remove disk**. A failed remove shows the error in the dialog.
+  Remove disk… is disabled with its reason, the first that holds:
+  - `has-jobs`: "Delete or move the 2 sync jobs of Photos and Music first.", each Pool linking to
+    its Pool › Sync jobs;
+  - `run-active`: "A sync run is queued or running on a pool on this disk.";
+  - `scrub-running`: "A scrub is checking a pool on this disk. Stop it first.";
+  - `resilvering`: "A pool on this disk is copying data back onto a returned disk. Wait until it
+    is done.";
+  - `read-only`: "A pool on this disk is open read-only. Close it first.";
+  - `last-good-side`: "This disk holds the only up-to-date side of a mirrored pool, so the pool
+    would have no disk to wake from.";
+  - `side-unknown`: "Wake Photos once first, so NotLost knows its side on this disk.";
+  - `busy`: "A mirror disk is being added or replaced on a pool on this disk. Finish or leave it
+    first."
+
+  After the remove a `Toast` says the Disk is removed, and the page goes to Disks. A sleeping or
+  unplugged Disk can be removed too.
+- **States:** default; blocked (one of the reasons above); confirming; removing; failed; loading;
+  error.
 
 ## Pool
 

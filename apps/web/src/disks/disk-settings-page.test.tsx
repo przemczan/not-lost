@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import type { DiskDetail } from "@notlost/contracts";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { mockApi, noUnseen, renderApp, signedIn } from "../../test/index.ts";
 import { installEventSource, makeDisk } from "./test-helpers.ts";
@@ -10,6 +11,11 @@ const base = {
 };
 const label = () => screen.getByLabelText<HTMLInputElement>(/Label/);
 const save = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" });
+const removeButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Remove disk…" });
+const withRemove = (remove: Partial<DiskDetail["remove"]>) => {
+  const disk = makeDisk();
+  return { ...disk, remove: { ...disk.remove, ...remove } };
+};
 const patched = (calls: { method: string; body: string | undefined }[]) => calls.find((call) => call.method === "PATCH")?.body;
 
 describe("Disk › Settings", () => {
@@ -125,5 +131,121 @@ describe("Disk › Settings", () => {
     renderApp("/disks/d1/settings");
 
     expect(await screen.findByText("Loading disk…")).toBeTruthy();
+  });
+
+  describe("Remove disk", () => {
+    it("lists the pools removed and kept, and that their retention goes with them", async () => {
+      mockApi({
+        ...base,
+        "GET /api/disks/d1": () =>
+          Response.json(
+            withRemove({
+              poolsRemoved: [{ id: "p1", name: "tank", jobCount: 0 }],
+              poolsKept: [{ id: "p9", name: "media", sideUnknown: false }],
+            }),
+          ),
+      });
+      renderApp("/disks/d1/settings");
+
+      await screen.findByLabelText(/Label/);
+      expect(screen.getByText(/Nothing on the disk is wiped/)).toBeTruthy();
+      fireEvent.click(removeButton());
+
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Pools removed from NotLost")).toBeTruthy();
+      expect(within(dialog).getByText("tank")).toBeTruthy();
+      expect(within(dialog).getByText("Mirrors kept, degraded")).toBeTruthy();
+      expect(within(dialog).getByText(/media/)).toBeTruthy();
+      expect(within(dialog).getByText(/retention \(snapshot settings\) goes with them; their data stays on the disk/)).toBeTruthy();
+    });
+
+    it("removes the disk and goes to the Disks list", async () => {
+      const calls = mockApi({
+        ...base,
+        "GET /api/disks": () => Response.json({ disks: [] }),
+        "POST /api/disks/d1/remove": () => Response.json({ poolsRemoved: [{ id: "p1", name: "tank" }], poolsKept: [] }),
+      });
+      renderApp("/disks/d1/settings");
+
+      await screen.findByLabelText(/Label/);
+      fireEvent.click(removeButton());
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove disk" }));
+
+      expect(await screen.findByRole("heading", { name: "Disks" })).toBeTruthy();
+      expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/api/disks/d1/remove"))).toBe(true);
+    });
+
+    it("disables the button and links each pool with sync jobs to its Sync jobs", async () => {
+      mockApi({
+        ...base,
+        "GET /api/disks/d1": () =>
+          Response.json(
+            withRemove({
+              blocked: "has-jobs",
+              jobCount: 3,
+              poolsRemoved: [
+                { id: "p1", name: "tank", jobCount: 2 },
+                { id: "p2", name: "media", jobCount: 1 },
+                { id: "p3", name: "empty", jobCount: 0 },
+              ],
+            }),
+          ),
+      });
+      renderApp("/disks/d1/settings");
+
+      await screen.findByLabelText(/Label/);
+      expect(removeButton().disabled).toBe(true);
+      expect(screen.getByText(/Delete or move the 3 sync jobs of/)).toBeTruthy();
+      expect(screen.getByRole("link", { name: "tank" }).getAttribute("href")).toBe("/pools/p1/jobs");
+      expect(screen.getByRole("link", { name: "media" }).getAttribute("href")).toBe("/pools/p2/jobs");
+      expect(screen.queryByRole("link", { name: "empty" })).toBeNull();
+    });
+
+    it("shows the reason of another block", async () => {
+      mockApi({ ...base, "GET /api/disks/d1": () => Response.json(withRemove({ blocked: "last-good-side" })) });
+      renderApp("/disks/d1/settings");
+
+      await screen.findByLabelText(/Label/);
+      expect(removeButton().disabled).toBe(true);
+      expect(screen.getByText(/holds the only up-to-date side of a mirrored pool/)).toBeTruthy();
+    });
+
+    it("names only the kept mirrors whose side on the disk is unknown", async () => {
+      mockApi({
+        ...base,
+        "GET /api/disks/d1": () =>
+          Response.json(
+            withRemove({
+              blocked: "side-unknown",
+              poolsKept: [
+                { id: "p8", name: "photos", sideUnknown: false },
+                { id: "p9", name: "media", sideUnknown: true },
+              ],
+            }),
+          ),
+      });
+      renderApp("/disks/d1/settings");
+
+      await screen.findByLabelText(/Label/);
+      expect(removeButton().disabled).toBe(true);
+      expect(screen.getByText("Wake media once first, so NotLost knows its side on this disk.")).toBeTruthy();
+    });
+
+    it("shows the server's message in the dialog when the export fails", async () => {
+      mockApi({
+        ...base,
+        "POST /api/disks/d1/remove": () => Response.json({ code: "export-failed", message: "Couldn't export tank." }, { status: 502 }),
+      });
+      renderApp("/disks/d1/settings");
+
+      await screen.findByLabelText(/Label/);
+      fireEvent.click(removeButton());
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove disk" }));
+
+      expect(await within(dialog).findByText("Couldn't export tank.")).toBeTruthy();
+      expect(screen.queryByRole("heading", { name: "Disks" })).toBeNull();
+    });
   });
 });

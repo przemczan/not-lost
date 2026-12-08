@@ -265,6 +265,12 @@ export function makeDisk(overrides: Partial<Omit<DiskDetail, "state">> & { state
     spinDownOnSleep: true,
     lastWokenAt: "2026-12-06T08:00:00.000Z",
     pools: poolName === null ? [] : [pool],
+    remove: {
+      blocked: null,
+      poolsRemoved: poolName === null ? [] : [{ id: pool.id, name: pool.name, jobCount: 0 }],
+      poolsKept: [],
+      jobCount: 0,
+    },
     ...rest,
     state: full,
   };

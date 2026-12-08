@@ -17,6 +17,7 @@ export const auditActionSchema = z.enum([
   "mirror-disk-replace",
   "mirror-disk-lost",
   "pool-open-read-only",
+  "disk-remove",
 ]);
 
 export type AuditAction = z.infer<typeof auditActionSchema>;

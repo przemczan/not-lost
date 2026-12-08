@@ -9,6 +9,7 @@ import type {
   DiskDetail,
   DiskLayout,
   DiskProblemCode,
+  DiskRemoveErrorCode,
   DiskState,
   DiskSummary,
   MirrorDiskChange,
@@ -20,6 +21,7 @@ import type {
   PoolScan,
   PoolStatusView,
   PoolSummary,
+  RemoveDiskResponse,
   UpdateDiskBody,
   PreparationCandidate,
   UsbDiskListing,
@@ -68,6 +70,17 @@ export class PoolDestroyError extends Error {
   readonly code: PoolDestroyErrorCode;
 
   constructor(code: PoolDestroyErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+  }
+}
+
+/** Why Remove disk was refused or failed (devices 0013); the route answers each with its status. */
+export class DiskRemoveError extends Error {
+  override name = "DiskRemoveError";
+  readonly code: DiskRemoveErrorCode;
+
+  constructor(code: DiskRemoveErrorCode, message: string, options?: ErrorOptions) {
     super(message, options);
     this.code = code;
   }
@@ -239,6 +252,13 @@ export interface DiskDevices {
    * host command, `destroy-failed` once the host's command failed, after the failed audit entry.
    */
   destroyPool(poolId: string, confirmation: ConfirmationArgument): Promise<DestroyPoolResponse>;
+
+  /**
+   * Forgets a Disk without touching its data (devices 0013): its imported Pools are exported and it powers down, the
+   * Pools only on it go and each Mirror with another added side stays, degraded. Throws `DiskRemoveError`: `not-found`,
+   * a block before any host command, `export-failed` once an export failed, after the failed audit entry.
+   */
+  removeDisk(diskId: string): Promise<RemoveDiskResponse>;
 
   /** Manual wake of a Disk: wakes each of its Pools. */
   wake(diskId: string): Promise<void>;

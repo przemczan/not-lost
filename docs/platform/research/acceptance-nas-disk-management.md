@@ -155,5 +155,5 @@ Each was fixed in this change, with a test. The NAS runs 1.16.0, which has none 
 - **The user's notes, for later Tasks:**
   - The Partitions meter shows only the partitions with a fixed size; the one that takes the rest isn't drawn, so it isn't clear it will be made. Each partition should have its own colour and size on the bar. The design system has no categorical palette yet, so it wasn't fixed here. **Fixed** by the Task "Show a disk's layout": the design system's categorical palette and `DiskLayoutBar` draw every partition, the rest of the disk included, each in its own colour with its size.
   - No way to add a Pool to a Disk already added ([platform README](../README.md#open-questions), open question 2).
-  - No way to remove a Disk.
+  - No way to remove a Disk. **Fixed** by the Task "Remove a Disk": Disk › Settings' Remove disk card ([devices 0013](../../devices/decisions/0013-removing-a-disk.md)).
   - A visual layout of a disk: its partitions and Pools. **Fixed** by the same Task: Disk › Overview's Partitions and pools card draws the `DiskLayoutBar` while the disk is awake.

@@ -357,6 +357,42 @@ export const diskSummarySchema = z.strictObject({
 
 export type DiskSummary = z.infer<typeof diskSummarySchema>;
 
+/** Why Remove disk is refused now (devices 0013), in the order the server checks them. */
+export const diskRemoveBlockSchema = z.enum([
+  "has-jobs",
+  "run-active",
+  "scrub-running",
+  "resilvering",
+  "read-only",
+  "last-good-side",
+  "side-unknown",
+  "busy",
+]);
+
+export type DiskRemoveBlock = z.infer<typeof diskRemoveBlockSchema>;
+
+/** A Pool as Remove disk names it. */
+export const removedDiskPoolSchema = z.strictObject({ id: z.string(), name: z.string() });
+
+export type RemovedDiskPool = z.infer<typeof removedDiskPoolSchema>;
+
+/** What the Remove disk card and its dialog show (devices 0013). */
+export const diskRemoveViewSchema = z.strictObject({
+  /** Why it can't be removed now; null when it can. */
+  blocked: diskRemoveBlockSchema.nullable(),
+  /** The Pools only on this Disk, which go from NotLost with their retention, each with its sync jobs to delete or move first. */
+  poolsRemoved: z.array(removedDiskPoolSchema.extend({ jobCount: z.number().int().nonnegative() })),
+  /**
+   * The Mirrors whose other side is on another added Disk: they stay, and wake degraded from it. `sideUnknown`: its member
+   * on this Disk has no vdev GUID yet, so Add disk couldn't link it again (`side-unknown`).
+   */
+  poolsKept: z.array(removedDiskPoolSchema.extend({ sideUnknown: z.boolean() })),
+  /** The sync jobs of the Pools that go, which must be deleted or moved first. */
+  jobCount: z.number().int().nonnegative(),
+});
+
+export type DiskRemoveView = z.infer<typeof diskRemoveViewSchema>;
+
 export const diskDetailSchema = diskSummarySchema.extend({
   /** The GUID of the Disk's Pool. */
   poolGuid: z.string().nullable(),
@@ -372,6 +408,7 @@ export const diskDetailSchema = diskSummarySchema.extend({
   spinDownOnSleep: z.boolean(),
   /** ISO UTC. */
   lastWokenAt: z.iso.datetime().nullable(),
+  remove: diskRemoveViewSchema,
 });
 
 export type DiskDetail = z.infer<typeof diskDetailSchema>;
@@ -670,6 +707,31 @@ export const destroyPoolRoute = {
   path: "/api/pools/:poolId/destroy",
   body: destroyPoolBodySchema,
   response: destroyPoolResponseSchema,
+} as const;
+
+/**
+ * Why Remove disk was refused or failed (devices 0013): the blocks first; `export-failed`: exporting one of its Pools
+ * failed, with the host's message, and nothing changed.
+ */
+export const diskRemoveErrorCodes = [...diskRemoveBlockSchema.options, "not-found", "export-failed", "helper-unavailable"] as const;
+export const diskRemoveErrorCodeSchema = z.enum(diskRemoveErrorCodes);
+export type DiskRemoveErrorCode = z.infer<typeof diskRemoveErrorCodeSchema>;
+
+export const removeDiskResponseSchema = z.strictObject({
+  poolsRemoved: z.array(removedDiskPoolSchema),
+  poolsKept: z.array(removedDiskPoolSchema),
+});
+
+export type RemoveDiskResponse = z.infer<typeof removeDiskResponseSchema>;
+
+/**
+ * `POST /api/disks/:diskId/remove`: 200 with the Pools removed and the Mirrors kept; 404 `not-found`; 409 with a block
+ * before any host command; 502 `export-failed`; 503 `helper-unavailable` (devices 0013).
+ */
+export const removeDiskRoute = {
+  method: "POST",
+  path: "/api/disks/:diskId/remove",
+  response: removeDiskResponseSchema,
 } as const;
 
 export const confirmPortBodySchema = z.strictObject({ busId: z.string().min(1) });

@@ -16,6 +16,7 @@ import {
 import type { Clock } from "../../clock.ts";
 import type { HelperClient } from "../../helper/index.ts";
 import type { AuditLog } from "../audit/audit-log.ts";
+import { diskRemoveView } from "./disk-remove.ts";
 import { deriveDiskState, derivePool, findInSnapshot, toDetail } from "./disk-state.ts";
 import { isPersistedProblem } from "./errors.ts";
 import { LeaseBook } from "./leases.ts";
@@ -118,7 +119,7 @@ export class DevicesCore {
       },
       this.clock(),
     );
-    return toDetail(disk, pools, state);
+    return toDetail(disk, pools, state, diskRemoveView(this, disk));
   }
 
   onStateChange(listener: StateListener): () => void {

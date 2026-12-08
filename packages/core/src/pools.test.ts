@@ -32,6 +32,9 @@ import {
   recordPoolName,
   recordHealth,
   recordPoolSpace,
+  insertSyncJob,
+  planDiskRemoval,
+  removeDisk,
   removePool,
   removePoolMember,
   saveDatasetRetention,
@@ -399,6 +402,101 @@ describe("removePool", () => {
 
     expect(getSyncRun(database.db, "r1")).toMatchObject({ poolId: null, poolName: "tank", diskLabel: "Photos" });
     expect(getSyncRun(database.db, "r2")).toMatchObject({ poolId: "p2" });
+  });
+});
+
+/** Disk d1 with Single p1 (tank), Disk d2 with Single p2 (zeta), and Mirror pm (mirror) across both. */
+function addMirrorAcrossTwoDisks(): void {
+  addDisk(
+    database.db,
+    { disk: disk("d1", "Photos"), pools: [{ pool: pool("p1", "tank"), members: [member("d1", "v1", partition(1))] }] },
+    NOW,
+  );
+  addDisk(
+    database.db,
+    { disk: disk("d2", "Archive"), pools: [{ pool: pool("p2", "zeta"), members: [member("d2", "v2", partition(1))] }] },
+    NOW,
+  );
+  insertPool(
+    database.db,
+    pool("pm", "mirror", { layout: "mirror" }),
+    [member("d1", "va", partition(2)), member("d2", "vb", partition(2))],
+    NOW,
+  );
+}
+
+function addJob(id: string, poolId: string): void {
+  insertSyncJob(database.db, {
+    share: { id: `s-${id}`, address: "//nas/photos", username: "me", encryptedPassword: "blob", createdAt: NOW, updatedAt: NOW },
+    job: { id, name: id, shareId: `s-${id}`, sourceSubpath: "", poolId, destinationPath: id, excludes: [], createdAt: NOW, updatedAt: NOW },
+  });
+}
+
+describe("removeDisk", () => {
+  it("deletes a Single Pool only on the Disk with its retention, keeps its runs with no Pool, and deletes the Disk and its Health", () => {
+    addTwoDisks();
+    recordHealth(database.db, "d1", { report: { kind: "ata" }, unavailableReason: null, readAt: NOW });
+    saveDatasetRetention(database.db, "p1", "backups", { days: 1, weeks: 0, months: 0, years: 1 }, NOW);
+    addRun("r1", "p1");
+
+    expect(removeDisk(database.db, "d1", LATER)).toEqual({ poolsRemoved: ["p1"], poolsKept: [] });
+
+    expect(getPool(database.db, "p1")).toBeUndefined();
+    expect(listDatasetRetention(database.db, "p1")).toEqual([]);
+    expect(getSyncRun(database.db, "r1")).toMatchObject({ poolId: null, poolName: "tank", diskLabel: "Photos" });
+    expect(getDisk(database.db, "d1")).toBeUndefined();
+    expect(getHealth(database.db, "d1")).toBeNull();
+    expect(listPools(database.db).map((row) => row.id)).toEqual(["p3", "p2"]);
+  });
+
+  it("keeps a Mirror whose other side is on another added Disk, its side on no Disk and missing since now", () => {
+    addMirrorAcrossTwoDisks();
+    savePoolRetention(database.db, "pm", { days: 2, weeks: 0, months: 0, years: 0 });
+    addJob("j1", "pm");
+
+    expect(planDiskRemoval(database.db, "d1")).toMatchObject({
+      poolsRemoved: [{ id: "p1" }],
+      poolsKept: [{ pool: { id: "pm" }, sides: [{ vdevGuid: "va" }], otherSides: [{ vdevGuid: "vb" }] }],
+    });
+    expect(removeDisk(database.db, "d1", LATER)).toEqual({ poolsRemoved: ["p1"], poolsKept: ["pm"] });
+
+    expect(getPoolRetention(database.db, "pm")).toEqual({ days: 2, weeks: 0, months: 0, years: 0 });
+    expect(listPoolMembers(database.db, "pm")).toMatchObject([
+      { diskId: "d2", vdevGuid: "vb", missingSince: null },
+      { diskId: null, vdevGuid: "va", partitionUuid: "part-2", missingSince: LATER },
+    ]);
+    // Adding the disk back, as a new Disk, links the side again by its vdev GUID.
+    addDisk(database.db, { disk: disk("d3", "Photos"), pools: [] }, LATER);
+    expect(linkPoolMember(database.db, "pm", "va", "d3", { partitionUuid: "part-2", partitionNumber: 2, wholeDisk: false })).toBe(true);
+  });
+
+  it("keeps the time a kept Mirror's side was first missed", () => {
+    addMirrorAcrossTwoDisks();
+    markMemberMissing(database.db, "pm", "va", NOW);
+
+    removeDisk(database.db, "d1", LATER);
+
+    expect(listPoolMembers(database.db, "pm").find((row) => row.vdevGuid === "va")?.missingSince).toBe(NOW);
+  });
+
+  it("deletes a Mirror whose other side is on no added Disk", () => {
+    addDisk(database.db, { disk: disk("d1", "Photos"), pools: [] }, NOW);
+    insertPool(database.db, pool("pn", "half", { layout: "mirror" }), [member("d1", "va"), member(null, "vb")], NOW);
+
+    expect(removeDisk(database.db, "d1", LATER)).toEqual({ poolsRemoved: ["pn"], poolsKept: [] });
+    expect(listPools(database.db)).toEqual([]);
+    expect(listAllPoolMembers(database.db)).toEqual([]);
+  });
+
+  it("changes nothing when a Pool that goes still has sync jobs", () => {
+    addTwoDisks();
+    addJob("j1", "p1");
+
+    expect(() => removeDisk(database.db, "d1", LATER)).toThrow(/FOREIGN KEY constraint failed/);
+
+    expect(getPool(database.db, "p1")).toBeDefined();
+    expect(getDisk(database.db, "d1")).toBeDefined();
+    expect(listPoolMembers(database.db, "p1")).toMatchObject([{ diskId: "d1" }]);
   });
 });
 
