@@ -174,6 +174,7 @@ async function serveConnection(socket: Socket, controller: AbortController, sett
   let line: string | undefined;
   let code: HelperErrorCode | undefined;
   let errorName: string | undefined;
+  let mutating = true;
   socket.on("error", () => undefined);
   // A client that goes away early cancels what it asked for, but never a run: those belong to the helper.
   socket.once("close", () => {
@@ -183,6 +184,7 @@ async function serveConnection(socket: Socket, controller: AbortController, sett
   try {
     line = await readRequestLine(socket, { maxBytes: MAX_REQUEST_LINE_BYTES, deadlineMs: settings.requestDeadlineMs });
     const { name, args } = parseRequest(line);
+    mutating = helperOperations[name].mutating;
     await dispatch({ handlers: settings.handlers, name, args, socket, controller, timeoutMs: settings.timeoutFor(name) });
   } catch (error) {
     const failure = toHelperFailure(error);
@@ -197,19 +199,30 @@ async function serveConnection(socket: Socket, controller: AbortController, sett
     });
   } finally {
     finished = true;
-    logRequest(settings.logger, { operation: loggedOperation(line), code, errorName, durationMs: Math.round(performance.now() - started) });
+    logRequest(settings.logger, {
+      operation: loggedOperation(line),
+      mutating,
+      code,
+      errorName,
+      durationMs: Math.round(performance.now() - started),
+    });
     finishConnection(socket, settings.requestDeadlineMs);
   }
 }
 
 interface RequestLogFields {
   readonly operation: string | undefined;
+  /** The contracts' flag for the operation; true when the request did not parse. */
+  readonly mutating: boolean;
   readonly code: HelperErrorCode | undefined;
   readonly errorName: string | undefined;
   readonly durationMs: number;
 }
 
-/** One line per request. Never the arguments or the raw line: they may hold a password. */
+/**
+ * One line per request. Never the arguments or the raw line: they may hold a password.
+ * A successful read-only request is at debug: the server's presence loop makes them every few seconds.
+ */
 function logRequest(logger: HelperLogger, fields: RequestLogFields): void {
   const outcome = fields.code === undefined ? "ok" : isRefusal(fields.code) ? "refused" : "failed";
   const entry = {
@@ -219,7 +232,8 @@ function logRequest(logger: HelperLogger, fields: RequestLogFields): void {
     durationMs: fields.durationMs,
     ...(fields.errorName === undefined ? {} : { errorName: fields.errorName }),
   };
-  if (outcome === "ok") logger.info(entry, "helper request");
+  if (outcome === "ok" && !fields.mutating) logger.debug(entry, "helper request");
+  else if (outcome === "ok") logger.info(entry, "helper request");
   else if (outcome === "refused") logger.warn(entry, "helper request refused");
   else logger.error(entry, "helper request failed");
 }

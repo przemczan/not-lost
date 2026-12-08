@@ -55,7 +55,7 @@ export function createFakes(): HelperFakes {
 }
 
 export interface LoggedLine {
-  readonly level: "info" | "warn" | "error";
+  readonly level: "debug" | "info" | "warn" | "error";
   readonly fields: Record<string, unknown>;
   readonly message: string | undefined;
 }
@@ -65,7 +65,7 @@ export function createCapturingLogger(): HelperLogger & { readonly lines: Logged
   const record = (level: LoggedLine["level"]) => (fields: object, message?: string) => {
     lines.push({ level, fields: { ...fields }, message });
   };
-  return { lines, info: record("info"), warn: record("warn"), error: record("error") };
+  return { lines, debug: record("debug"), info: record("info"), warn: record("warn"), error: record("error") };
 }
 
 const NOW = "2026-01-01T00:00:00.000Z";

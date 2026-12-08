@@ -263,6 +263,40 @@ describe("unary operations", () => {
 });
 
 describe("logging", () => {
+  it("logs a successful read-only request at debug and a successful change at info", async () => {
+    const { socketPath, host } = await start(
+      {},
+      {
+        "usb.list": async () => ({ devices: [] }),
+        "smb.mount": async () => ({ mountPoint: "/m" }),
+      },
+    );
+    await request(socketPath, "usb.list");
+    await request(socketPath, "smb.mount", { shareId: randomUUID(), mountId: randomUUID() });
+    await vi.waitFor(() => expect(host.logger.lines).toHaveLength(2));
+    expect(host.logger.lines).toMatchObject([
+      { level: "debug", message: "helper request", fields: { operation: "usb.list", outcome: "ok" } },
+      { level: "info", message: "helper request", fields: { operation: "smb.mount", outcome: "ok" } },
+    ]);
+  });
+
+  it("logs a refused or failed read-only request at warn and error", async () => {
+    const { socketPath, host } = await start(
+      {},
+      {
+        "usb.list": async () => Promise.reject(new TypeError("broken")),
+        "pool.listImported": async () => Promise.reject(new HelperFailure("NotFound", "No such pool.")),
+      },
+    );
+    await request(socketPath, "usb.list");
+    await request(socketPath, "pool.listImported");
+    await vi.waitFor(() => expect(host.logger.lines).toHaveLength(2));
+    expect(host.logger.lines).toMatchObject([
+      { level: "error", fields: { operation: "usb.list", outcome: "failed", code: "Internal", errorName: "TypeError" } },
+      { level: "warn", fields: { operation: "pool.listImported", outcome: "refused", code: "NotFound" } },
+    ]);
+  });
+
   it("never logs the arguments of secrets.encrypt or smb.mount", async () => {
     const { socketPath, host } = await start(
       {},
