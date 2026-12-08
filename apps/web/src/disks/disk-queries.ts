@@ -76,6 +76,14 @@ export function useUsbDisksQuery() {
   });
 }
 
+/** NotLost forgot the Disk, as its last Pool was destroyed (devices 0011): it leaves the lists, and so do its Pools. */
+export function forgetDisk(queryClient: QueryClient, diskId: string): void {
+  queryClient.removeQueries({ queryKey: diskQueryKey(diskId), exact: true });
+  queryClient.setQueryData<DiskList>(disksQueryKey, (list) => list && { disks: list.disks.filter((item) => item.id !== diskId) });
+  void queryClient.invalidateQueries({ queryKey: poolsQueryKey, exact: true });
+  void queryClient.invalidateQueries({ queryKey: usbDisksQueryKey });
+}
+
 /** Writes a disk the server pushed into the list and the detail the screens read. */
 export function writeDisk(queryClient: QueryClient, disk: DiskDetail): void {
   queryClient.setQueryData<DiskDetail>(diskQueryKey(disk.id), disk);

@@ -1,11 +1,11 @@
 import type { RunDetail } from "@notlost/contracts";
 import { Alert, Button, Card, DescriptionList, PageHeader, type DescriptionItem } from "@notlost/design-system";
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 import { formatSize } from "../disks/index.ts";
 import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
 import { CancelRunButton } from "./cancel-run.tsx";
-import { diskPath, firstDiskId, RunJobName } from "./run-cells.tsx";
+import { RunDiskName, RunJobName, RunPoolName } from "./run-cells.tsx";
 import { RunLog } from "./run-log.tsx";
 import { RunNowDialog, type RunNowJob } from "./run-now-dialog.tsx";
 import { DryRunAlert, RunOutcomeAlert } from "./run-outcome.tsx";
@@ -28,7 +28,8 @@ function summaryItems(run: RunDetail): DescriptionItem[] {
   const would = run.dryRun;
   return [
     { label: "Job", value: <RunJobName run={run} /> },
-    { label: "Disk", value: <Link to={diskPath(firstDiskId(run))}>{run.diskLabel}</Link> },
+    { label: "Pool", value: <RunPoolName run={run} /> },
+    { label: "Disk", value: <RunDiskName run={run} /> },
     ...(run.settings === null
       ? []
       : [

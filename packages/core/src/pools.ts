@@ -155,6 +155,28 @@ export function listAllPoolMembers(db: Db): PoolMemberRow[] {
 }
 
 /**
+ * Deletes a destroyed Pool in one transaction (devices 0011): its members and retention go by cascade, and its runs
+ * keep their names with no Pool. Each of its Disks left with no Pool is deleted too, its Health by cascade, so it is a
+ * Disk that isn't added again. Returns the ids of the Disks deleted.
+ */
+export function removePool(db: Db, poolId: string): { removedDiskIds: string[] } {
+  return db.transaction((tx) => {
+    const diskIds = tx
+      .select({ diskId: poolMembers.diskId })
+      .from(poolMembers)
+      .where(and(eq(poolMembers.poolId, poolId), isNotNull(poolMembers.diskId)))
+      .all()
+      .flatMap(({ diskId }) => (diskId === null ? [] : [diskId]));
+    tx.delete(pools).where(eq(pools.id, poolId)).run();
+    const removedDiskIds = diskIds.filter(
+      (diskId) => tx.select({ poolId: poolMembers.poolId }).from(poolMembers).where(eq(poolMembers.diskId, diskId)).get() === undefined,
+    );
+    if (removedDiskIds.length > 0) tx.delete(disks).where(inArray(disks.id, removedDiskIds)).run();
+    return { removedDiskIds: removedDiskIds.toSorted() };
+  });
+}
+
+/**
  * Fills a member's device facts a wake read from the host (devices 0006): all of them while still unknown (a migrated
  * Pool's first wake), else only a partition number that changed. Returns whether the member changed.
  */

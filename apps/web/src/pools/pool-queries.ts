@@ -1,7 +1,8 @@
-import { getPoolRoute, getPoolStatusRoute, type PoolSummary } from "@notlost/contracts";
-import { useQuery } from "@tanstack/react-query";
-import { fetchJson } from "../fetch-json.ts";
-import { poolQueryKey, poolStatusQueryKey, poolUrl, usePollInterval } from "../disks/index.ts";
+import { destroyPoolRoute, getPoolRoute, getPoolStatusRoute, type DestroyPoolBody, type PoolSummary } from "@notlost/contracts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { fetchJson, sendJsonFor } from "../fetch-json.ts";
+import { disksQueryKey, poolQueryKey, poolsQueryKey, poolStatusQueryKey, poolUrl, usePollInterval } from "../disks/index.ts";
+import { runsQueryKey } from "../sync/index.ts";
 import { isPoolImported } from "./pool-labels.ts";
 
 /** How often the page asks for an imported Pool's status again, as often as the server reads it (devices 0007). */
@@ -28,5 +29,23 @@ export function usePoolStatusQuery(pool: PoolSummary) {
     queryKey: poolStatusQueryKey(pool.id),
     queryFn: () => fetchJson(getPoolStatusRoute.response, poolUrl(pool.id, "/status")),
     refetchInterval,
+  });
+}
+
+/**
+ * Destroy pool (devices 0011): answers the Disks NotLost forgot with it. Afterwards the Disks, the Pool list and the
+ * runs are asked for again, as the runs of the Pool keep only its name; the Pool's own queries are left to the page,
+ * which drops them once it has left the Pool (asking for them again would only answer 404).
+ */
+export function useDestroyPool(poolId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: DestroyPoolBody) => sendJsonFor(destroyPoolRoute.response, "POST", poolUrl(poolId, "/destroy"), body),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: disksQueryKey }),
+        queryClient.invalidateQueries({ queryKey: poolsQueryKey, exact: true }),
+        queryClient.invalidateQueries({ queryKey: runsQueryKey }),
+      ]),
   });
 }

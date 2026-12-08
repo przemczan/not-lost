@@ -558,7 +558,7 @@ describe("confirmations for Prepare a disk", () => {
     expect(wipeOne.json()).toMatchObject({ preview: { operation: "disk.wipe", busId: "2-2", model: "Extreme SSD" } });
   });
 
-  it("refuses a wipe of an added disk, a disk gone, and a destroy of one of NotLost's Pools", async () => {
+  it("refuses a wipe of an added disk and a disk gone, and takes a destroy of one of NotLost's imported Pools", async () => {
     plug("2-3", { blockDevices: ["sdd"], bound: true });
     const guid = zfsHost.addPool({ name: "tank", imported: true, devices: ["sdd"] });
     seedDisk(server.app.database.db, { id: "d1", serial: "S-2-3", busId: "2-3", poolName: "tank", guid, poolId: "p1" });
@@ -568,8 +568,11 @@ describe("confirmations for Prepare a disk", () => {
     expect([added.statusCode, added.json<{ code: string }>().code]).toEqual([409, "already-added"]);
     const gone = await issue({ operation: "disk.wipe", target: "9-9" });
     expect([gone.statusCode, gone.json<{ code: string }>().code]).toEqual([404, "not-found"]);
-    const stored = await issue({ operation: "pool.destroy", target: "tank" });
-    expect([stored.statusCode, stored.json<{ code: string }>().code]).toEqual([409, "not-created-here"]);
     expect(helper.callsTo("confirmation.issue")).toEqual([]);
+    // Destroy pool on Pool › Settings (devices 0011).
+    await vi.waitFor(async () => {
+      const stored = await issue({ operation: "pool.destroy", target: "tank" });
+      expect(stored.json()).toMatchObject({ preview: { operation: "pool.destroy", pool: "tank" } });
+    });
   });
 });

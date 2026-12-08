@@ -63,6 +63,7 @@ export class DevicesCore {
   closed = false;
   readonly #listeners = new Set<StateListener>();
   readonly #lastEmitted = new Map<string, string>();
+  readonly #removedListeners = new Set<(diskId: string) => void>();
 
   constructor(options: DiskDevicesOptions, hooks: CoreHooks) {
     this.db = options.database.db;
@@ -134,6 +135,19 @@ export class DevicesCore {
     if (this.#lastEmitted.get(diskId) === key) return;
     this.#lastEmitted.set(diskId, key);
     for (const listener of this.#listeners) listener(detail.state);
+  }
+
+  onDiskRemoved(listener: (diskId: string) => void): () => void {
+    this.#removedListeners.add(listener);
+    return () => this.#removedListeners.delete(listener);
+  }
+
+  /** Tells the listeners the Disk was forgotten (devices 0011); its rows are gone already. */
+  emitDiskRemoved(diskId: string): void {
+    this.progress.delete(diskId);
+    this.#lastEmitted.delete(diskId);
+    if (this.closed) return;
+    for (const listener of this.#removedListeners) listener(diskId);
   }
 
   /** A Pool shows on each of its Disks. */

@@ -8,10 +8,14 @@ import {
   disks,
   fillPoolMember,
   getDisk,
+  getHealth,
   getPool,
   getPoolByGuid,
   getPoolRetention,
+  getSyncRun,
   IN_MEMORY,
+  insertPool,
+  insertSyncRun,
   linkPoolMember,
   listAllPoolMembers,
   listDatasetRetention,
@@ -25,7 +29,9 @@ import {
   poolDiskLabels,
   pools,
   recordPoolName,
+  recordHealth,
   recordPoolSpace,
+  removePool,
   saveDatasetRetention,
   savePoolRetention,
   setPoolLayout,
@@ -316,6 +322,81 @@ describe("pool queries", () => {
     addDisk(database.db, { disk: disk("d1", "Photos"), pools: [{ pool: pool("p9", "nine"), members: [member("d1", "v9")] }] }, NOW);
     database.db.delete(pools).run();
     expect(listAllPoolMembers(database.db)).toEqual([]);
+  });
+});
+
+function addRun(id: string, poolId: string): void {
+  insertSyncRun(database.db, {
+    id,
+    jobId: null,
+    jobName: "Photos",
+    poolId,
+    poolName: "tank",
+    diskLabel: "Photos",
+    trigger: "manual",
+    status: "succeeded",
+    queuedAt: NOW,
+    endedAt: NOW,
+  });
+}
+
+describe("removePool", () => {
+  const report = { kind: "ata" };
+
+  it("deletes a Single Pool and the Disk it was alone on, with its Health and retention", () => {
+    addTwoDisks();
+    recordHealth(database.db, "d1", { report, unavailableReason: null, readAt: NOW });
+    saveDatasetRetention(database.db, "p1", "backups", { days: 1, weeks: 0, months: 0, years: 1 }, NOW);
+
+    expect(removePool(database.db, "p1")).toEqual({ removedDiskIds: ["d1"] });
+
+    expect(getPool(database.db, "p1")).toBeUndefined();
+    expect(getDisk(database.db, "d1")).toBeUndefined();
+    expect(getHealth(database.db, "d1")).toBeNull();
+    expect(listDatasetRetention(database.db, "p1")).toEqual([]);
+    expect(listAllPoolMembers(database.db).map((row) => row.poolId)).toEqual(["p2", "p3"]);
+  });
+
+  it("keeps a Disk that holds another Pool", () => {
+    addTwoDisks();
+
+    expect(removePool(database.db, "p2")).toEqual({ removedDiskIds: [] });
+
+    expect(getDisk(database.db, "d2")).toBeDefined();
+    expect(listPoolsOnDisk(database.db, "d2").map((row) => row.id)).toEqual(["p3"]);
+  });
+
+  it("forgets one Disk of a Mirror and keeps the other that holds another Pool", () => {
+    addTwoDisks();
+    insertPool(database.db, pool("pm", "mirror", { layout: "mirror" }), [member("d1", "va"), member("d2", "vb", partition(4))], NOW);
+    removePool(database.db, "p1");
+
+    expect(removePool(database.db, "pm")).toEqual({ removedDiskIds: ["d1"] });
+
+    expect(getDisk(database.db, "d1")).toBeUndefined();
+    expect(getDisk(database.db, "d2")).toBeDefined();
+  });
+
+  it("forgets both Disks of a Mirror alone on them, and one whose member is on no Disk", () => {
+    addDisk(database.db, { disk: disk("d1", "Photos"), pools: [] }, NOW);
+    addDisk(database.db, { disk: disk("d2", "Archive"), pools: [] }, NOW);
+    insertPool(database.db, pool("pm", "mirror", { layout: "mirror" }), [member("d1", "va"), member("d2", "vb")], NOW);
+    insertPool(database.db, pool("pn", "half", { layout: "mirror" }), [member(null, "vc")], NOW);
+
+    expect(removePool(database.db, "pm")).toEqual({ removedDiskIds: ["d1", "d2"] });
+    expect(removePool(database.db, "pn")).toEqual({ removedDiskIds: [] });
+    expect(listPools(database.db)).toEqual([]);
+  });
+
+  it("keeps the Pool's runs with their names and no Pool", () => {
+    addTwoDisks();
+    addRun("r1", "p1");
+    addRun("r2", "p2");
+
+    removePool(database.db, "p1");
+
+    expect(getSyncRun(database.db, "r1")).toMatchObject({ poolId: null, poolName: "tank", diskLabel: "Photos" });
+    expect(getSyncRun(database.db, "r2")).toMatchObject({ poolId: "p2" });
   });
 });
 

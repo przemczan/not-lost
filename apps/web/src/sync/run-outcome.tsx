@@ -3,11 +3,12 @@ import { Alert, Button } from "@notlost/design-system";
 import { Link } from "react-router";
 import { formatTime } from "../ui/index.ts";
 import { isCausedByDisk } from "./run-cause.ts";
-import { diskPath, firstDiskId } from "./run-cells.tsx";
+import { runDiskPath } from "./run-cells.tsx";
 import { runErrorLabels, runSkipReasonLabels, runWarningText } from "./sync-labels.ts";
 
 function FailedAlert({ run }: { readonly run: RunDetail }) {
   const error = run.error;
+  const diskPath = runDiskPath(run);
   if (error === null) {
     return (
       <Alert tone="danger" title="The run failed">
@@ -19,8 +20,8 @@ function FailedAlert({ run }: { readonly run: RunDetail }) {
     <Alert tone="danger" title={error.code === "interrupted" ? "The run was interrupted" : "The run failed"}>
       <span className="block">{runErrorLabels[error.code]}</span>
       {error.message !== "" && <span className="block font-mono">{error.message}</span>}
-      {isCausedByDisk(run) && (
-        <Link to={diskPath(firstDiskId(run))} className="hover:underline">
+      {isCausedByDisk(run) && diskPath !== null && (
+        <Link to={diskPath} className="hover:underline">
           Open {run.diskLabel}
         </Link>
       )}

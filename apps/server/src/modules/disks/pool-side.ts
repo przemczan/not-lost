@@ -1,4 +1,4 @@
-import type { SleepStep, WakeStep } from "@notlost/contracts";
+import type { ConfirmationArgument, DestroyPoolResponse, PoolDestroyBlock, PoolDestroyView, SleepStep, WakeStep } from "@notlost/contracts";
 import {
   addPoolMember,
   clearDiskProblem,
@@ -9,10 +9,12 @@ import {
   getSyncRun,
   listDisks,
   listPoolMembers,
+  listSyncJobs,
   markMemberMissing,
   recordPoolName,
   recordPoolSpace,
   recordWake,
+  removePool,
   setPoolLayout,
   setPoolProblem,
   type PoolRow,
@@ -20,19 +22,27 @@ import {
 import { poolAuditSubject } from "../audit/pool-subject.ts";
 import type { DevicesCore } from "./devices-core.ts";
 import { isPoolImported } from "./disk-state.ts";
-import { isBlockingPoolProblem, isPoolProblem, toDiskError } from "./errors.ts";
+import { commandRan, isBlockingPoolProblem, isPoolProblem, toDiskError } from "./errors.ts";
 import type { HealthReads } from "./health-reads.ts";
 import { disksOfPool, poolsOfDisk, requirePool } from "./links.ts";
 import { degradedMessageOf } from "./mirror-problems.ts";
 import { lockKeys, poolKey } from "./operation-queue.ts";
+import { PoolDestroyAudit, toPoolDestroyError } from "./pool-destroy.ts";
 import { checkPoolUse } from "./pool-use.ts";
 import type { PoolStatusReads } from "./pool-status.ts";
 import type { ImportedPool } from "./presence.ts";
 import { performExport } from "./sleep.ts";
-import { DiskError, type AwakePool, type DatasetChangeOptions, type ManualSleepOptions } from "./types.ts";
+import { DiskError, PoolDestroyError, type AwakePool, type DatasetChangeOptions, type ManualSleepOptions } from "./types.ts";
 import { performPoolWake, type PoolWakeEnv } from "./wake.ts";
 
 const LOCKED_MESSAGE = "An encrypted dataset is locked. NotLost cannot unlock it yet, so that data stays out of reach.";
+
+/** Why a destroy is refused (devices 0011), as the card says it. */
+const destroyRefusals: { readonly [Block in PoolDestroyBlock]: (jobCount: number) => string } = {
+  asleep: () => "Wake the pool to destroy it.",
+  "has-jobs": (jobCount) => `Delete or move its ${String(jobCount)} sync ${jobCount === 1 ? "job" : "jobs"} first.`,
+  "run-active": () => "A sync run is queued or running on this pool.",
+};
 
 /** The wake steps that act on the Pool rather than on its Disks: a `failed` there is the Pool's problem. */
 const poolSteps: ReadonlySet<WakeStep> = new Set<WakeStep>(["waiting-for-pool", "importing", "mounting"]);
@@ -42,6 +52,8 @@ export interface PoolSideHooks {
   readonly sleepDiskNow: (diskId: string) => Promise<void>;
   /** The Pool was exported by hand: each of its Disks sleeps if its setting says so and no other leased Pool holds it. */
   readonly sleepIdleDisksAfterExport: (poolId: string) => void;
+  /** A Pool on them was destroyed: each of these Disks sleeps if its setting says so and no other leased Pool holds it. */
+  readonly sleepIdleDisks: (diskIds: readonly string[]) => void;
 }
 
 /** The Pool side of the devices service (devices 0007): wake, import, mount, scrub, export and sleep of a Pool. */
@@ -102,6 +114,76 @@ export class PoolSide {
     this.#core.leases.holdByHand(poolId, this.#core.timings.leaseMs);
     // A failed wake is on the state.
     await this.#startWake(poolId, false).catch(() => undefined);
+  }
+
+  /**
+   * What the Destroy pool card shows (devices 0011): the first refusal in the order a destroy checks them, the Pool's
+   * sync jobs, and its Disks that hold no other Pool, which NotLost forgets with it.
+   */
+  destroyView(pool: PoolRow): PoolDestroyView {
+    const core = this.#core;
+    const jobCount = listSyncJobs(core.db, { poolId: pool.id }).length;
+    const blocked: PoolDestroyBlock | null = !isPoolImported(pool, core.presence.snapshot)
+      ? "asleep"
+      : jobCount > 0
+        ? "has-jobs"
+        : core.leases.holders(pool.id, "run").length > 0
+          ? "run-active"
+          : null;
+    const disksForgotten = disksOfPool(core.db, pool.id)
+      .filter((disk) => poolsOfDisk(core.db, disk.id).every((other) => other.id === pool.id))
+      .map((disk) => ({ id: disk.id, label: disk.label }));
+    return { blocked, jobCount, disksForgotten };
+  }
+
+  /**
+   * Destroys an added Pool by hand (devices 0011), on its queue and its Disks': refused while it isn't imported, holds
+   * sync jobs or has a run, before any host command. Its browse sessions and leases end first. The rows go only once the
+   * helper destroyed the pool; each Disk left with no Pool is forgotten, and each other one sleeps as its setting says.
+   */
+  async destroyByHand(poolId: string, confirmation: ConfirmationArgument): Promise<DestroyPoolResponse> {
+    const core = this.#core;
+    this.#checkDestroy(requirePool(core.db, poolId));
+    const diskIds = this.diskIds(poolId);
+    return await core.queue.runHolding(lockKeys([poolId], diskIds), async () => {
+      // A sleep or a run may have come first.
+      const pool = requirePool(core.db, poolId);
+      const view = this.#checkDestroy(pool);
+      // Quiet, so the Pool's Disks aren't put to sleep as its last lease ends.
+      core.leases.endKinds(poolId, ["browse", "hand", "restart", "upkeep"], "sleep", { quiet: true });
+      const audit = new PoolDestroyAudit(core, pool, view.disksForgotten, confirmation);
+      let answer;
+      try {
+        answer = await core.env.mutate(() => core.env.helper.call("pool.destroy", { pool: pool.name, confirmation }));
+      } catch (error) {
+        if (!commandRan(error)) throw toPoolDestroyError(error);
+        this.#destroyFailed(pool, audit, error.message);
+      }
+      if (!answer.ok) this.#destroyFailed(pool, audit, answer.message ?? `Pool ${pool.name} could not be destroyed.`);
+      const { removedDiskIds } = removePool(core.db, poolId);
+      this.#status.forget(poolId, { quiet: true });
+      for (const diskId of removedDiskIds) core.emitDiskRemoved(diskId);
+      audit.record({ ok: true });
+      const kept = diskIds.filter((diskId) => !removedDiskIds.includes(diskId));
+      for (const diskId of kept) core.emitDisk(diskId);
+      this.#hooks.sleepIdleDisks(kept);
+      return { disksForgotten: view.disksForgotten };
+    });
+  }
+
+  /** The destroy's first refusal, if any (devices 0011); else what it will do. */
+  #checkDestroy(pool: PoolRow): PoolDestroyView {
+    const view = this.destroyView(pool);
+    if (view.blocked === null) return view;
+    throw new PoolDestroyError(view.blocked, destroyRefusals[view.blocked](view.jobCount));
+  }
+
+  /** The host's command failed: every row stays, the Pool shows `failed` with the host's message. */
+  #destroyFailed(pool: PoolRow, audit: PoolDestroyAudit, message: string): never {
+    setPoolProblem(this.#core.db, pool.id, { code: "failed", message, at: this.#core.now() });
+    audit.record({ ok: false, message });
+    this.#core.emitPool(pool.id);
+    throw new PoolDestroyError("destroy-failed", message);
   }
 
   /** A manual sleep or export: refused while a run, a browse, a scrub or a resilver uses the Pool, unless told to end it. */

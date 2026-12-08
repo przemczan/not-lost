@@ -92,6 +92,17 @@ export class DiskSide {
     for (const disk of disksOfPool(this.#core.db, poolId)) this.#sleepWhenIdle(disk, options.exported === true);
   }
 
+  /**
+   * A Pool on these Disks was destroyed (devices 0011): each sleeps when its setting says so and no Pool on it is held,
+   * as after an export, since NotLost just took that Pool off it.
+   */
+  sleepIdleDisks(diskIds: readonly string[]): void {
+    for (const diskId of diskIds) {
+      const disk = getDisk(this.#core.db, diskId);
+      if (disk !== undefined) this.#sleepWhenIdle(disk, true);
+    }
+  }
+
   /** What a good pass tells about a Disk that is worth saving. */
   learnFrom(disk: DiskRow): void {
     const core = this.#core;

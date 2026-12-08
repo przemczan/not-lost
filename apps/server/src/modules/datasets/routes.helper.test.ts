@@ -288,8 +288,8 @@ describe("the confirmation route on a real helper", () => {
     expect([unknown.statusCode, unknown.json()]).toEqual([404, expect.objectContaining({ code: "not-found" })]);
     const asleep = await issue("sleepy/docs");
     expect([asleep.statusCode, asleep.json()]).toEqual([409, expect.objectContaining({ code: "asleep" })]);
-    // One of NotLost's Pools is never a preparation's to destroy (devices 0006).
-    const stored = await post("/api/confirmations", { operation: "pool.destroy", target: "tank" });
-    expect([stored.statusCode, stored.json()]).toEqual([409, expect.objectContaining({ code: "not-created-here" })]);
+    // One of NotLost's Pools is destroyed only while imported (devices 0011).
+    const sleepingPool = await post("/api/confirmations", { operation: "pool.destroy", target: "sleepy" });
+    expect([sleepingPool.statusCode, sleepingPool.json()]).toEqual([409, expect.objectContaining({ code: "asleep" })]);
   });
 });

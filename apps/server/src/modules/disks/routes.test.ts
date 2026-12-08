@@ -241,6 +241,42 @@ describe("the disks routes", () => {
     expect(unknown.json()).toMatchObject({ code: "not-found" });
   });
 
+  it("destroys an imported pool with its confirmation, and refuses a sleeping or unknown one", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+    const confirmation = { id: "7d3f0e8e-56a4-4a43-9d6f-0d4a4c1b2a11", typed: "pool-d1" };
+
+    expect((await post("/api/pools/p-d1/destroy", {})).statusCode).toBe(400);
+    const asleep = await post("/api/pools/p-d1/destroy", { confirmation });
+    expect([asleep.statusCode, asleep.json<{ code: string }>().code]).toEqual([409, "asleep"]);
+    const unknown = await post("/api/pools/nope/destroy", { confirmation });
+    expect([unknown.statusCode, unknown.json<{ code: string }>().code]).toEqual([404, "not-found"]);
+
+    await server.app.services.disks.wakePool("p-d1");
+    const issued = await post("/api/confirmations", { operation: "pool.destroy", target: "pool-d1" });
+    expect(issued.json()).toMatchObject({ phrase: "pool-d1", preview: { operation: "pool.destroy", pool: "pool-d1" } });
+    const destroyed = await post("/api/pools/p-d1/destroy", { confirmation });
+    expect([destroyed.statusCode, destroyed.json()]).toEqual([200, { disksForgotten: [{ id: "d1", label: "Photos" }] }]);
+    expect((await server.request({ method: "GET", url: "/api/pools/p-d1" })).statusCode).toBe(404);
+    expect((await server.request({ method: "GET", url: "/api/disks/d1" })).statusCode).toBe(404);
+  });
+
+  it("answers a failed destroy with 502", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", blockDevices: ["sda"] });
+    zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], datasets: [] });
+    await server.app.services.disks.wakePool("p-d1");
+    helper.hostFailsNext("pool.destroy", "pool is busy");
+
+    const failed = await post("/api/pools/p-d1/destroy", {
+      confirmation: { id: "7d3f0e8e-56a4-4a43-9d6f-0d4a4c1b2a11", typed: "pool-d1" },
+    });
+    expect([failed.statusCode, failed.json()]).toEqual([502, { code: "destroy-failed", message: "pool is busy" }]);
+  });
+
   it("imports a pool in use elsewhere with force once confirmed", async () => {
     await start();
     seed("d1", "Photos");

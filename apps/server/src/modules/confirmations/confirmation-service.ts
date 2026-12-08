@@ -18,7 +18,6 @@ export type ConfirmationErrorCode =
   | "not-found"
   | "asleep"
   | "already-added"
-  | "not-created-here"
   | "invalid-request"
   | "zfs-failed"
   | "helper-unavailable";
@@ -45,15 +44,17 @@ export interface ConfirmationServiceOptions {
 }
 
 /**
- * The pool's name each operation's target is in, keyed by operation, as the helper's preview table is; null for the
- * operations of Prepare a disk, whose target is a disk or a pool that has no Pool of NotLost's yet.
+ * The name of the Pool of NotLost's each operation's target is in, keyed by operation, as the helper's preview table
+ * is; null for a target that is no Pool's: a disk to wipe, or a pool Prepare a disk created that has no Pool yet.
  */
-const poolOfTarget: { readonly [Operation in ConfirmationOperation]: (target: string) => string | null } = {
+const poolOfTarget: { readonly [Operation in ConfirmationOperation]: (target: string, db: Db) => string | null } = {
   "dataset.destroy": (target) => poolOfDataset(target),
   "zvol.destroy": (target) => poolOfDataset(target),
   "zvol.resize": (target) => poolOfDataset(target),
   "disk.wipe": () => null,
-  "pool.destroy": () => null,
+  // An added Pool is destroyed from its Settings (devices 0011), so must be imported; Prepare's own route refuses an
+  // added Pool (devices 0006).
+  "pool.destroy": (target, db) => (listPools(db).some((pool) => pool.name === target) ? target : null),
 };
 
 function poolOfDataset(target: string): string {
@@ -64,10 +65,9 @@ export function createConfirmationService(options: ConfirmationServiceOptions): 
   const db = options.database.db;
   return {
     async issue(body) {
-      const pool = poolOfTarget[body.operation](body.target);
+      const pool = poolOfTarget[body.operation](body.target, db);
       if (pool !== null) requireImported(db, options.disks, pool);
       if (body.operation === "disk.wipe") await requireNotAdded(db, options.helper, body.target);
-      if (body.operation === "pool.destroy") requireNoPool(db, body.target);
       try {
         return await options.helper.call("confirmation.issue", body);
       } catch (error) {
@@ -104,13 +104,6 @@ async function requireNotAdded(db: Db, helper: HelperClient, busId: string): Pro
   if (device === undefined) throw new ConfirmationError("not-found", "The host does not list this USB disk.");
   const added = listDisks(db).find((disk) => isAddedDisk(disk, device));
   if (added !== undefined) throw new ConfirmationError("already-added", `This disk is added already, as ${added.label}.`);
-}
-
-/** A pool Prepare created can be destroyed until its Disk is added; one of NotLost's Pools never is from here. */
-function requireNoPool(db: Db, name: string): void {
-  if (listPools(db).some((pool) => pool.name === name)) {
-    throw new ConfirmationError("not-created-here", `Pool ${name} is one of NotLost's Pools, so it isn't a preparation's.`);
-  }
 }
 
 /** The target's refusals, a zvol's included (devices 0010): a filesystem, a size that isn't one, or the size it has. */

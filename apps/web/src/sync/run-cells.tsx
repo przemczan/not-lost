@@ -7,8 +7,41 @@ import { runPath } from "./run-now-dialog.tsx";
 
 export const diskPath = (diskId: string) => `/disks/${encodeURIComponent(diskId)}`;
 
-/** The Disk page a run or job of a Pool links to: its first Disk's. */
-export const firstDiskId = (item: { readonly diskIds: readonly string[] }): string => item.diskIds[0] ?? "";
+/**
+ * The Disk page a run links to: its Pool's first Disk's; null once the Pool is destroyed, when the run keeps only its
+ * labels (devices 0011).
+ */
+export function runDiskPath(run: Pick<RunSummary, "poolId" | "diskIds">): string | null {
+  const diskId = run.diskIds[0];
+  return run.poolId === null || diskId === undefined ? null : diskPath(diskId);
+}
+
+/** The run's Disk: a link, or its stored label as plain text once the Pool is destroyed. */
+export function RunDiskName({
+  run,
+  className,
+}: {
+  readonly run: Pick<RunSummary, "poolId" | "diskIds" | "diskLabel">;
+  readonly className?: string;
+}) {
+  const path = runDiskPath(run);
+  if (path === null) return <span className={className}>{run.diskLabel}</span>;
+  return (
+    <Link to={path} className={className === undefined ? "hover:underline" : `${className} hover:underline`}>
+      {run.diskLabel}
+    </Link>
+  );
+}
+
+/** The run's Pool: a link, or its stored name as plain text once the Pool is destroyed. */
+export function RunPoolName({ run }: { readonly run: Pick<RunSummary, "poolId" | "poolName"> }) {
+  if (run.poolId === null) return <span className="font-mono">{run.poolName}</span>;
+  return (
+    <Link to={`/pools/${encodeURIComponent(run.poolId)}`} className="font-mono">
+      {run.poolName}
+    </Link>
+  );
+}
 
 /** The run, named by when it was queued, linking to it. */
 export function RunLinkCell({ run }: { readonly run: Pick<RunSummary, "id" | "queuedAt"> }) {
@@ -43,9 +76,7 @@ export function RunJobCell({ run }: { readonly run: RunSummary }) {
   return (
     <span className="flex flex-col">
       <RunJobName run={run} />
-      <Link to={diskPath(firstDiskId(run))} className="type-caption text-fg-3 hover:underline">
-        {run.diskLabel}
-      </Link>
+      <RunDiskName run={run} className="type-caption text-fg-3" />
     </span>
   );
 }

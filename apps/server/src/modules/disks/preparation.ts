@@ -24,6 +24,7 @@ import { HelperError, HelperUnavailable } from "../../helper/index.ts";
 import type { AuditLog } from "../audit/audit-log.ts";
 import { formatBytes } from "../datasets/bytes.ts";
 import type { Additions } from "./addition.ts";
+import { commandRan } from "./errors.ts";
 import type { OperationQueue } from "./operation-queue.ts";
 import type { OperationEnv } from "./operations.ts";
 import { isAddedDisk, type UsbDevice } from "./recognition.ts";
@@ -595,14 +596,6 @@ const counted = (count: number, one: string, many: string): string => `${String(
 function wipedSummary(goes: WipeGoes): string {
   const pools = goes.pools.length === 0 ? "" : ` (${goes.pools.join(", ")})`;
   return `${counted(goes.partitions.length, "partition", "partitions")} and ${counted(goes.pools.length, "pool", "pools")}${pools}`;
-}
-
-/**
- * Whether the helper ran the host command before it failed: `CommandFailed` and `TimedOut`, as for a dataset's
- * destroy (devices 0008). Every other error is a refusal before any command, which writes no audit entry.
- */
-function commandRan(error: unknown): error is HelperError {
-  return error instanceof HelperError && (error.code === "CommandFailed" || error.code === "TimedOut");
 }
 
 function isTargetRefusal(error: unknown, reason?: "target-in-use" | "target-system"): boolean {

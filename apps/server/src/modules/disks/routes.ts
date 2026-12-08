@@ -2,6 +2,7 @@ import {
   addPreparedDiskRoute,
   additionIdParamsSchema,
   createPoolsRoute,
+  destroyPoolRoute,
   destroyPreparedPoolRoute,
   getPreparationRoute,
   listPreparationCandidatesRoute,
@@ -35,6 +36,7 @@ import {
   wakePoolRoute,
   type DiskEvent,
   type ErrorBody,
+  type PoolDestroyErrorCode,
   type SleepDiskBody,
 } from "@notlost/contracts";
 import type { FastifyInstance, FastifyError, FastifyReply, FastifyRequest } from "fastify";
@@ -43,6 +45,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { answerRequestError } from "../../request-error.ts";
 import {
   DiskError,
+  PoolDestroyError,
   PreparationError,
   type DiskDevices,
   type DiskErrorCode,
@@ -91,6 +94,23 @@ const preparationErrorSchemas = { ...errorSchemas, 502: errorBodySchema, 503: er
 function refusePreparation(reply: FastifyReply, error: unknown): void {
   if (!(error instanceof PreparationError)) throw error;
   void reply.code(preparationStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
+}
+
+/** Every other code is a refusal before any host command: 409 (devices 0011). */
+const poolDestroyStatus: Partial<Record<PoolDestroyErrorCode, 404 | 502 | 503>> = {
+  "not-found": 404,
+  "destroy-failed": 502,
+  "helper-unavailable": 503,
+};
+
+/** Sends Destroy pool's refusal or failure as its status and `{code, message}`; an unknown Pool is `not-found`. */
+function refusePoolDestroy(reply: FastifyReply, error: unknown): void {
+  if (error instanceof DiskError && error.code === "unknown-pool") {
+    void reply.code(404).send(notFoundBody);
+    return;
+  }
+  if (!(error instanceof PoolDestroyError)) throw error;
+  void reply.code(poolDestroyStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
 }
 
 /** A pool name outside ZFS's rules is `invalid-name` (devices 0006); anything else as `answerValidation` says. */
@@ -198,6 +218,9 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
       const stops = [
         disks.onStateChange((state) => {
           sendDisk(state.diskId);
+        }),
+        disks.onDiskRemoved((diskId) => {
+          send({ type: "disk.removed", diskId });
         }),
         disks.onAdditionChange((addition) => {
           send({ type: "disk.addition", addition });
@@ -457,6 +480,25 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
         return undefined;
       } catch (error) {
         refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: destroyPoolRoute.method,
+    url: destroyPoolRoute.path,
+    schema: {
+      params: poolIdParamsSchema,
+      body: destroyPoolRoute.body,
+      response: { 200: destroyPoolRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await disks.destroyPool(request.params.poolId, request.body.confirmation);
+      } catch (error) {
+        refusePoolDestroy(reply, error);
         return undefined;
       }
     },

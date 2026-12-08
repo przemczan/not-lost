@@ -179,7 +179,12 @@ export function makeTwoPools(overrides: Partial<PoolSummary> = {}): [PoolSummary
 
 /** A PoolDetail for tests: `makePool` with when it was stored. */
 export function makePoolDetail(overrides: Partial<PoolDetail> = {}): PoolDetail {
-  return { ...makePool(), createdAt: "2026-11-01T09:00:00.000Z", ...overrides };
+  return {
+    ...makePool(),
+    createdAt: "2026-11-01T09:00:00.000Z",
+    destroy: { blocked: null, jobCount: 0, disksForgotten: [{ id: "d1", label: "Backup A" }] },
+    ...overrides,
+  };
 }
 
 /** A finished scrub with no errors, for tests. */

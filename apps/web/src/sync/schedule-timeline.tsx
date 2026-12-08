@@ -112,14 +112,16 @@ function plannedItem(run: ScheduledRun, schedule: Schedule | null | undefined): 
 function actualItem(run: TimelineRun, now: number): LaneTimelineItem | null {
   // A queued run has neither: it is in Running now.
   const startText = run.startedAt ?? run.endedAt;
-  if (run.status === "queued" || startText === null) return null;
+  // A run of a destroyed Pool has no Disk, so no lane to show on.
+  const diskId = run.diskIds[0];
+  if (run.status === "queued" || startText === null || diskId === undefined) return null;
   const start = Date.parse(startText);
   // Skipped before it started: a block at its end, as wide as the chart's minimum.
   const end = run.startedAt === null ? start : run.endedAt === null ? Math.max(start, now) : Date.parse(run.endedAt);
   const running = run.status === "running";
   return {
     id: `run:${run.id}`,
-    laneId: run.diskIds[0] ?? "",
+    laneId: diskId,
     start,
     end,
     kind: "actual",

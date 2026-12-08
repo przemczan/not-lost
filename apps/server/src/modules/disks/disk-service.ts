@@ -1,4 +1,6 @@
 import type {
+  ConfirmationArgument,
+  DestroyPoolResponse,
   DiskAddition,
   DiskDetail,
   DiskState,
@@ -71,6 +73,9 @@ class DevicesService implements DiskDevices {
         sleepIdleDisksAfterExport: (poolId) => {
           this.#disks.sleepIdleDisksOf(poolId, { exported: true });
         },
+        sleepIdleDisks: (diskIds) => {
+          this.#disks.sleepIdleDisks(diskIds);
+        },
       },
     );
     this.#disks = new DiskSide(core, this.#pools);
@@ -115,13 +120,17 @@ class DevicesService implements DiskDevices {
     return this.#core.onStateChange(listener);
   }
 
+  onDiskRemoved(listener: (diskId: string) => void): () => void {
+    return this.#core.onDiskRemoved(listener);
+  }
+
   listPools(): PoolSummary[] {
     return listPools(this.#core.db).map((pool) => this.#core.pool(pool));
   }
 
   getPool(poolId: string): PoolDetail | null {
     const pool = getPool(this.#core.db, poolId);
-    return pool === undefined ? null : { ...this.#core.pool(pool), createdAt: pool.createdAt };
+    return pool === undefined ? null : { ...this.#core.pool(pool), createdAt: pool.createdAt, destroy: this.#pools.destroyView(pool) };
   }
 
   poolDiskIds(poolId: string): string[] {
@@ -176,6 +185,10 @@ class DevicesService implements DiskDevices {
 
   async importAnyway(poolId: string, options: { readonly confirmed: boolean }): Promise<void> {
     await this.#pools.importAnyway(poolId, options.confirmed);
+  }
+
+  destroyPool(poolId: string, confirmation: ConfirmationArgument): Promise<DestroyPoolResponse> {
+    return this.#pools.destroyByHand(poolId, confirmation);
   }
 
   wake(diskId: string): Promise<void> {

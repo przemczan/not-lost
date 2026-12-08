@@ -375,6 +375,13 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost) {
     pools.filter((pool) => !hidden.has(pool.guid));
   const hostFailure = (operation: string): string | undefined => hostFailures.get(operation)?.shift();
 
+  /** An imported pool no preparation created: an added Pool's (devices 0011). */
+  const importedNamed = async (name: string) => {
+    const pool = visible(await fileSystem.listImportedPools()).find((candidate) => candidate.name === name);
+    if (pool === undefined) throw new HelperError("NotFound", `Pool ${name} is not imported.`);
+    return pool;
+  };
+
   const device = async (busId: string) => {
     const listed = (await usb.listDisks()).find((candidate) => candidate.busId === busId);
     const disk = listed?.blockDevices[0];
@@ -552,16 +559,19 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost) {
       const pool = (await fileSystem.listImportedPools()).find((candidate) => candidate.guid === guid);
       return { pool };
     },
-    // No confirmation check, as for `disk.wipe`. A pool no preparation created is refused, as the helper's pool rules.
+    // No confirmation check, as for `disk.wipe`. A pool created here, or any other imported one, as an added Pool is
+    // (devices 0011); the helper's system-pool refusal is `refuseDisk`'s.
     "pool.destroy": async (args) => {
       const name = text(args, "pool");
       const owner = [...created.entries()].find(([, pools]) => pools.some((pool) => pool.name === name));
-      const pool = owner?.[1].find((candidate) => candidate.name === name);
-      if (owner === undefined || pool === undefined) {
-        throw new HelperError("NotAllowed", `Pool ${name} isn't on a stored Disk or a disk being prepared.`);
-      }
+      const pool = owner?.[1].find((candidate) => candidate.name === name) ?? (await importedNamed(name));
       const failure = hostFailure("pool.destroy");
       if (failure !== undefined) return { ok: false, message: failure, guid: pool.guid };
+      if (owner === undefined) {
+        await fileSystem.exportPool(name);
+        hidden.add(pool.guid);
+        return { ok: true, message: null, guid: pool.guid };
+      }
       const wholeDisk = (await fileSystem.listImportedPools()).some(
         (candidate) => candidate.guid === pool.guid && candidate.members.some((member) => member.wholeDisk),
       );
@@ -611,10 +621,8 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost) {
         };
       }
       const owner = [...created.entries()].find(([, pools]) => pools.some((pool) => pool.name === target));
-      if (owner === undefined) throw new HelperError("NotAllowed", `Pool ${target} isn't on a stored Disk or a disk being prepared.`);
-      const pool = (await fileSystem.listImportedPools()).find((candidate) => candidate.name === target);
-      if (pool === undefined) throw new HelperError("NotFound", `Pool ${target} is not imported.`);
-      const listed = await device(owner[0]);
+      const pool = await importedNamed(target);
+      const disks = owner === undefined ? pool.devices : await device(owner[0]).then((listed) => [listed.model ?? listed.product]);
       return {
         confirmationId: randomUUID(),
         phrase: target,
@@ -624,7 +632,7 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost) {
           guid: pool.guid,
           sizeBytes: pool.sizeBytes,
           allocatedBytes: pool.allocatedBytes,
-          disks: [listed.model ?? listed.product],
+          disks,
           datasets: 0,
           zvols: 0,
           snapshots: 0,

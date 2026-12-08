@@ -73,6 +73,7 @@ describe("Run", () => {
     expect(screen.getByText("Succeeded")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Photos" }).getAttribute("href")).toBe("/jobs/j1");
     expect(screen.getAllByRole("link", { name: "Backup A" })[0]?.getAttribute("href")).toBe("/disks/d1");
+    expect(screen.getByRole("link", { name: "tank" }).getAttribute("href")).toBe("/pools/p1");
     expect(screen.getByText("//nas/photos/2024")).toBeTruthy();
     expect(screen.getByText("Files copied")).toBeTruthy();
     expect(screen.getByText("1,204 files")).toBeTruthy();
@@ -185,6 +186,18 @@ describe("Run", () => {
     api(endedRun({ status: "failed", error: { code: "wake-failed", message: "No answer." } }));
     await openRun();
     expect(within(screen.getByRole("alert")).getByRole("link", { name: "Open Backup A" }).getAttribute("href")).toBe("/disks/d1");
+  });
+
+  it("names the Pool and Disk of a destroyed Pool without links", async () => {
+    api(endedRun({ status: "failed", poolId: null, diskIds: [], error: { code: "wake-failed", message: "No answer." } }));
+    await openRun();
+
+    const summary = within(screen.getByRole("region", { name: "Summary" }));
+    expect(summary.getByText("tank")).toBeTruthy();
+    expect(summary.getByText("Backup A")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "tank" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Backup A" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open Backup A" })).toBeNull();
   });
 
   it("shows an interrupted run", async () => {

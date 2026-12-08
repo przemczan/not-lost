@@ -2,8 +2,10 @@
 export { AskDialog, type AskDialogAction } from "./ask-dialog.tsx";
 export {
   DiskConnectionContext,
+  disksQueryKey,
   onlyPoolOf,
   poolQueryKey,
+  poolsQueryKey,
   poolStatusQueryKey,
   poolUrl,
   useDiskQuery,

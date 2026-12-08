@@ -58,6 +58,17 @@ describe("Run history", () => {
     expect(dryRow?.queryByRole("link", { name: "Old music" })).toBeNull();
   });
 
+  it("names the Disk of a destroyed Pool's run without a link", async () => {
+    api(makeRunPage([makeEndedRun({ poolId: null, diskIds: [] })]));
+    renderApp("/runs");
+
+    const table = await screen.findByRole("table");
+    const row = within(within(table).getAllByRole("row")[1]!);
+    expect(row.getByText("Backup A")).toBeTruthy();
+    expect(row.queryByRole("link", { name: "Backup A" })).toBeNull();
+    expect(row.getByRole("link", { name: "Photos" }).getAttribute("href")).toBe("/jobs/j1");
+  });
+
   it("shows each filter tag with its count and filters by the address", async () => {
     const calls = api({
       ...makeRunPage([makeEndedRun()]),

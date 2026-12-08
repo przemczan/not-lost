@@ -52,6 +52,14 @@ export function isBlockingPoolProblem(code: string | null): boolean {
   return code !== null && blockingCodes.has(code);
 }
 
+/**
+ * Whether the helper ran the host command before it failed: `CommandFailed` and `TimedOut`, as for a dataset's
+ * destroy (devices 0008). Every other error is a refusal before any command, which writes no audit entry.
+ */
+export function commandRan(error: unknown): error is HelperError {
+  return error instanceof HelperError && (error.code === "CommandFailed" || error.code === "TimedOut");
+}
+
 /** Everything that goes wrong in an operation reaches its caller and the state as a `DiskError`. */
 export function toDiskError(error: unknown): DiskError {
   if (error instanceof DiskError) return error;

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:net";
+import { addPoolMember, openDatabase } from "@notlost/core";
 import { helperOperations, type HelperOperationName } from "@notlost/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { request } from "./frame/testClient.ts";
@@ -204,5 +205,110 @@ describe("Prepare a disk through the daemon", () => {
       { operation: "pool.destroy", target: "media", identity: guid, confirmationId: destroyId, outcome: "ok" },
     ]);
     for (const line of helper.host.logger.lines) expect(line.fields).not.toHaveProperty("typed");
+  });
+});
+
+/** The helper's answer to one call, or a throw when it isn't a result. */
+async function rawResult(helper: TestHelper, operation: HelperOperationName, args: Record<string, unknown>): Promise<unknown> {
+  const [line] = await request(helper.socketPath, operation, args);
+  if (line?.["type"] !== "result") throw new Error(`${operation} answered ${JSON.stringify(line)}`);
+  return line["result"];
+}
+
+/** Issues the pool's typed confirmation, then destroys it with the phrase typed. */
+async function destroyConfirmed(helper: TestHelper, pool: string): Promise<{ answer: unknown; confirmationId: string }> {
+  const issued = helperOperations["confirmation.issue"].result.parse(
+    await rawResult(helper, "confirmation.issue", { operation: "pool.destroy", target: pool }),
+  );
+  expect(issued.phrase).toBe(pool);
+  const answer = await rawResult(helper, "pool.destroy", { pool, confirmation: { id: issued.confirmationId, typed: pool } });
+  return { answer, confirmationId: issued.confirmationId };
+}
+
+describe("Destroy an added pool through the daemon", () => {
+  const USB_DISK = { vendor: "1058", product: "25A3", serial: "S1" };
+
+  /** A helper whose Disk `2-4` (on `sdb`) is stored, as an added Disk is, with Prepare a disk out of it. */
+  async function startWithStoredDisk(protectedPools: readonly string[] = []): Promise<TestHelper> {
+    const tmpDir = mkdtempSync(join(tmpdir(), "d-"));
+    directories.push(tmpDir);
+    const poolsRoot = join(tmpDir, "root");
+    mkdirSync(poolsRoot);
+    const blockUsage = writeBlockTree(join(tmpDir, "tree"), { disks: [{ name: "sdb", majorMinor: "8:16" }] });
+    const helper = await startTestHelper({ tmpDir, blockUsage, protectedPools, mountpointRoots: { pools: poolsRoot, others: [] } });
+    helpers.push(helper);
+    helper.fakes.usb.addDevice({ busId: "2-4", ...USB_DISK, bound: true, blockDevices: ["sdb"], model: "Elements" });
+    return helper;
+  }
+
+  it("destroys an added Single pool on a stored Disk, journalling the confirmation", async () => {
+    const helper = await startWithStoredDisk();
+    const guid = helper.fakes.zfsHost.addPool({ name: "media", imported: true, devices: ["sdb"] });
+    helper.host.seedDisk({ ...USB_DISK, poolName: "media", poolGuid: guid, vdevGuid: "7001" });
+
+    const { answer, confirmationId } = await destroyConfirmed(helper, "media");
+
+    expect(answer).toEqual({ ok: true, message: null, guid });
+    expect(await helper.fakes.fileSystem.listImportedPools()).toEqual([]);
+    const journalled = helper.host.logger.lines.filter((line) => line.message === "confirmed operation");
+    expect(journalled.at(-1)?.fields).toEqual({
+      operation: "pool.destroy",
+      target: "media",
+      identity: guid,
+      confirmationId,
+      outcome: "ok",
+    });
+    // Not a pool Prepare a disk made, so no label of the disk is cleared and the disk isn't wiped.
+    expect(helper.fakes.fileSystem.clearedLabels).toEqual([]);
+    expect(helper.fakes.diskPreparation.wiped).toEqual([]);
+  });
+
+  it("destroys a degraded two-way Mirror whose missing side's vdev GUID is stored", async () => {
+    const helper = await startWithStoredDisk();
+    const sideA = { vdevGuid: "8001", disk: "sdb", partitionUuid: null, partitionNumber: null, wholeDisk: true };
+    const guid = helper.fakes.zfsHost.addPool({ name: "media", imported: true, members: [sideA], absentMembers: ["8002"] });
+    const { poolId } = helper.host.seedDisk({ ...USB_DISK, poolName: "media", poolGuid: guid, vdevGuid: "8001" });
+    // The other side's Disk isn't added or isn't plugged in: its member row has a vdev GUID and no disk.
+    const writer = openDatabase(helper.host.databasePath);
+    try {
+      addPoolMember(writer.db, poolId ?? "", {
+        diskId: null,
+        vdevGuid: "8002",
+        partitionUuid: null,
+        partitionNumber: null,
+        wholeDisk: true,
+      });
+    } finally {
+      writer.sqlite.close();
+    }
+    expect(await helper.fakes.fileSystem.poolStatus("media")).toMatchObject({
+      state: "degraded",
+      members: [
+        { vdevGuid: "8001", device: "sdb" },
+        { vdevGuid: "8002", device: null },
+      ],
+    });
+
+    const { answer } = await destroyConfirmed(helper, "media");
+
+    expect(answer).toEqual({ ok: true, message: null, guid });
+    expect(await helper.fakes.fileSystem.listImportedPools()).toEqual([]);
+  });
+
+  it("refuses a system pool with target-system and runs no host command", async () => {
+    const helper = await startWithStoredDisk(["rpool"]);
+    const guid = helper.fakes.zfsHost.addPool({ name: "rpool", imported: true, devices: ["sdb"] });
+    // Even on a stored Disk, a pool in the protected list is a system pool; the helper checks that first.
+    helper.host.seedDisk({ ...USB_DISK, poolName: "rpool", poolGuid: guid, vdevGuid: "7001" });
+    const refused = [{ type: "error", code: "NotAllowed", reason: "target-system" }];
+
+    expect(await request(helper.socketPath, "confirmation.issue", { operation: "pool.destroy", target: "rpool" })).toMatchObject(refused);
+    expect(
+      await request(helper.socketPath, "pool.destroy", { pool: "rpool", confirmation: { id: crypto.randomUUID(), typed: "rpool" } }),
+    ).toMatchObject(refused);
+
+    expect((await helper.fakes.fileSystem.listImportedPools()).map((pool) => pool.name)).toEqual(["rpool"]);
+    expect(helper.fakes.fileSystem.clearedLabels).toEqual([]);
+    expect(helper.fakes.diskPreparation.wiped).toEqual([]);
   });
 });

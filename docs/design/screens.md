@@ -708,6 +708,7 @@ to [0006](../browse/decisions/0006-dataset-scope.md),
 ### Pool › Settings
 
 [snapshots 0006](../snapshots/decisions/0006-snapshots-on-a-pool.md),
+[devices 0011](../devices/decisions/0011-destroying-a-pool.md),
 [platform 0016](../platform/decisions/0016-guards-for-destructive-operations.md#typed-confirmations);
 mock: [storage-management.html](storage-management.html#f22).
 
@@ -716,13 +717,22 @@ mock: [storage-management.html](storage-management.html#f22).
   **Retention**, read-only: the Pool's policy ("7 days, 4 weeks, 6 months, 0 years") and how many
   Datasets have their own, with **Edit in Snapshots** linking to Pool › Snapshots; a **Destroy
   pool** card with a danger border at the foot: what it does (every Dataset, Zvol and snapshot in it
-  goes) and **Destroy pool…**.
+  goes), for each of its Disks that holds no other Pool "Backup C has no other pool, so NotLost
+  forgets it. Prepare a disk can use it again.", and **Destroy pool…**.
 - **Actions:** Destroy pool… opens the [typed confirmation dialog](#typed-confirmation-dialog) for
   `pool.destroy`: the phrase is the Pool's name; the preview its name, GUID, size and allocated, its
-  Disks, and the counts of Datasets, Zvols and snapshots. It is disabled with its reason while the
-  Pool isn't imported, or has a sync job ("Delete or move its 2 sync jobs first", linking to Pool ›
-  Sync jobs).
-- **States:** default; not imported (Destroy disabled); loading; error.
+  Disks, and the counts of Datasets, Zvols and snapshots. It is disabled with its reason, the first
+  that holds:
+  - `asleep`: the Pool isn't imported. "Wake the pool to destroy it", with **Wake pool**. A
+    `pool-incomplete` Pool is never imported, so it can't be destroyed;
+  - `has-jobs`: "Delete or move its 2 sync jobs first", linking to Pool › Sync jobs;
+  - `run-active`: the Pool has a queued or running run.
+
+  After the destroy a `Toast` says the Pool is destroyed, and the page goes to the page of one of
+  its Disks that is still added, or to Disks when every Disk was forgotten. A failed destroy shows
+  the host's message, and the Pool keeps it as its `failed` problem.
+- **States:** default; not imported (Destroy disabled, Wake pool); has sync jobs; run queued or
+  running; destroying; failed; loading; error.
 
 The root dataset can't be destroyed on Pool › Datasets: destroying it is destroying the Pool, here.
 
@@ -893,6 +903,8 @@ A card titled Schedule on [Sync jobs](#sync-jobs), the [Overview](#overview) and
 - **Shows:** filter tags with counts (All, Running or queued, Failed, Skipped, Dry runs); a table of
   Run, Status (with Dry run and New badges), Job (with its Pool and Disks below, as copied when it
   was queued), Trigger, Queued, Started, Duration, Copied, Deleted and Notice (the error or warning).
+  A run whose Pool was destroyed keeps those names, as text
+  ([devices 0011](../devices/decisions/0011-destroying-a-pool.md)).
 - **Actions:** Mark all seen; filter; open a run or a job; Previous and Next pages.
 - **States:** default; empty; loading; error.
 - **Leads to:** Run, Job.
@@ -908,7 +920,8 @@ A card titled Schedule on [Sync jobs](#sync-jobs), the [Overview](#overview) and
 - **Shows:**
   - a summary (job, Pool and its Disks, trigger, queued, started, ended, duration, files copied,
     data copied, files deleted, snapshot). The snapshot is `dataset@name`, with "and the datasets
-    below it", and links to Pool › Snapshots in that Dataset's scope;
+    below it", and links to Pool › Snapshots in that Dataset's scope. When the Pool was destroyed,
+    its name and Disks show as text, without a Pool link;
   - the steps as a `Timeline`, oldest first: Queued, Waking pool, Mounting share, Copying,
     Snapshot, Pruning;
   - **while running:** an indeterminate progress bar with files and data copied so far, files

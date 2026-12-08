@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { confirmationArgument } from "./helper/confirmation.ts";
 import { smartReportSchema } from "./smart.ts";
 
 /**
@@ -226,9 +227,32 @@ export const poolSummarySchema = z.strictObject({
 
 export type PoolSummary = z.infer<typeof poolSummarySchema>;
 
+/** Why Destroy pool is refused now (devices 0011), in the order the server checks them. */
+export const poolDestroyBlockSchema = z.enum(["asleep", "has-jobs", "run-active"]);
+
+export type PoolDestroyBlock = z.infer<typeof poolDestroyBlockSchema>;
+
+/** A Disk as Destroy pool names it. */
+export const destroyedPoolDiskSchema = z.strictObject({ id: z.string(), label: z.string() });
+
+export type DestroyedPoolDisk = z.infer<typeof destroyedPoolDiskSchema>;
+
+/** What the Destroy pool card shows (devices 0011). */
+export const poolDestroyViewSchema = z.strictObject({
+  /** Why it can't be destroyed now; null when it can. */
+  blocked: poolDestroyBlockSchema.nullable(),
+  /** The Pool's sync jobs, which must be deleted or moved first. */
+  jobCount: z.number().int().nonnegative(),
+  /** The Pool's Disks that hold no other Pool, so NotLost forgets them with it. */
+  disksForgotten: z.array(destroyedPoolDiskSchema),
+});
+
+export type PoolDestroyView = z.infer<typeof poolDestroyViewSchema>;
+
 export const poolDetailSchema = poolSummarySchema.extend({
   /** ISO UTC; when the Pool was first stored. */
   createdAt: z.iso.datetime(),
+  destroy: poolDestroyViewSchema,
 });
 
 export type PoolDetail = z.infer<typeof poolDetailSchema>;
@@ -537,6 +561,47 @@ export const importAnywayRoute = {
   method: "POST",
   path: "/api/pools/:poolId/import-anyway",
   body: importAnywayBodySchema,
+} as const;
+
+/**
+ * Why Destroy pool was refused or failed (devices 0011). The blocks first, then the target and confirmation reasons of
+ * platform 0016; `busy`: the helper found the pool in use; `destroy-failed`: the host's command failed, with its
+ * message.
+ */
+export const poolDestroyErrorCodes = [
+  ...poolDestroyBlockSchema.options,
+  "not-found",
+  "busy",
+  "target-in-use",
+  "target-system",
+  "confirmation-required",
+  "confirmation-mismatch",
+  "confirmation-expired",
+  "confirmation-stale",
+  "destroy-failed",
+  "helper-unavailable",
+] as const;
+export const poolDestroyErrorCodeSchema = z.enum(poolDestroyErrorCodes);
+export type PoolDestroyErrorCode = z.infer<typeof poolDestroyErrorCodeSchema>;
+
+export const destroyPoolBodySchema = z.strictObject({ confirmation: confirmationArgument });
+
+export type DestroyPoolBody = z.infer<typeof destroyPoolBodySchema>;
+
+export const destroyPoolResponseSchema = z.strictObject({ disksForgotten: z.array(destroyedPoolDiskSchema) });
+
+export type DestroyPoolResponse = z.infer<typeof destroyPoolResponseSchema>;
+
+/**
+ * `POST /api/pools/:poolId/destroy`: 200 with the Disks forgotten; 404 `not-found`; 409 `asleep`, `has-jobs` or
+ * `run-active` before any host command, else a target or confirmation reason or `busy`; 502 `destroy-failed`; 503
+ * `helper-unavailable` (devices 0011).
+ */
+export const destroyPoolRoute = {
+  method: "POST",
+  path: "/api/pools/:poolId/destroy",
+  body: destroyPoolBodySchema,
+  response: destroyPoolResponseSchema,
 } as const;
 
 export const confirmPortBodySchema = z.strictObject({ busId: z.string().min(1) });

@@ -11,7 +11,7 @@ export {
 } from "./disk-sync.tsx";
 export { jobPath } from "./job-actions.tsx";
 export { isCausedByDisk } from "./run-cause.ts";
-export { diskPath, RunJobName } from "./run-cells.tsx";
+export { diskPath, runDiskPath, RunJobName } from "./run-cells.tsx";
 export { runPath } from "./run-now-dialog.tsx";
 export { RunProgress } from "./run-progress.tsx";
 export { RunStatusBadge } from "./run-status-badge.tsx";
@@ -21,6 +21,7 @@ export { errorMessage, syncErrorOf } from "./sync-errors.ts";
 export { formatDuration, runNotice } from "./sync-labels.ts";
 export {
   dropNotice,
+  runsQueryKey,
   UPCOMING_REFRESH_MS,
   useDiskQueue,
   useMarkRunSeen,

@@ -198,12 +198,12 @@ export const runSummarySchema = z.strictObject({
   /** Null once the job is deleted; `jobName` keeps its name (sync 0006). */
   jobId: z.string().nullable(),
   jobName: z.string(),
-  /** The Pool it copies to (sync 0008). */
-  poolId: z.string(),
+  /** The Pool it copies to (sync 0008); null once the Pool is destroyed, when `poolName` keeps its name (devices 0011). */
+  poolId: z.string().nullable(),
   poolName: z.string(),
   /** The labels of the Pool's Disks, joined; for a run, as they were when it was queued. */
   diskLabel: z.string(),
-  /** The Pool's Disks now, by id: the Disk pages it shows on. */
+  /** The Pool's Disks now, by id: the Disk pages it shows on; empty once the Pool is destroyed. */
   diskIds: z.array(z.string()),
   trigger: runTriggerSchema,
   dryRun: z.boolean(),
@@ -628,8 +628,9 @@ export const timelineRunSchema = z.strictObject({
   /** Null once the job is deleted. */
   jobId: z.string().nullable(),
   jobName: z.string(),
-  poolId: z.string(),
-  /** The Pool's Disks, by id. */
+  /** Null once the Pool is destroyed (devices 0011). */
+  poolId: z.string().nullable(),
+  /** The Pool's Disks, by id; empty once the Pool is destroyed. */
   diskIds: z.array(z.string()),
   status: runStatusSchema,
   /** ISO UTC; null for a run that ended without starting (skipped). */

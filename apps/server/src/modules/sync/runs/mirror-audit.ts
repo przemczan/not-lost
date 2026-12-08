@@ -8,7 +8,8 @@ export function auditMirrorDeletions(db: Db, audit: Pick<AuditLog, "record">, ro
   if (row.settings?.mirror !== true || row.dryRun || filesDeleted <= 0) return;
   audit.record({
     action: "mirror-delete",
-    ...poolAuditSubject(db, { id: row.poolId, name: row.poolName }),
+    // A run ends before its Pool can be destroyed (devices 0011), so its Pool is there.
+    ...(row.poolId === null ? {} : poolAuditSubject(db, { id: row.poolId, name: row.poolName })),
     result: row.status === "succeeded" ? "succeeded" : "failed",
     detail: mirrorDeleteDetail(row, filesDeleted, deletedPaths),
   });

@@ -4,12 +4,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { poolPath } from "../pools/index.ts";
 import {
-  diskPath,
   dropNotice,
   errorMessage,
   isCausedByDisk,
   jobPath,
   runNotice,
+  runDiskPath,
   runPath,
   syncErrorOf,
   useMarkRunSeen,
@@ -42,6 +42,7 @@ function OverviewNotice({ run }: { readonly run: RunSummary }) {
   const runAgain = useRunAgain(run);
   const notice = runNotice(run);
   if (notice === null) return null;
+  const diskPath = runDiskPath(run);
 
   return (
     <NoticeAlert
@@ -64,8 +65,8 @@ function OverviewNotice({ run }: { readonly run: RunSummary }) {
               View job
             </Link>
           )}
-          {isCausedByDisk(run) && (
-            <Link to={diskPath(run.diskIds[0] ?? "")} className={linkClass}>
+          {isCausedByDisk(run) && diskPath !== null && (
+            <Link to={diskPath} className={linkClass}>
               Open {run.diskLabel}
             </Link>
           )}

@@ -1,13 +1,16 @@
 import type {
   AddPreparedDiskBody,
+  ConfirmationArgument,
   CreatePoolsBody,
   DestroyPreparedPoolBody,
+  DestroyPoolResponse,
   DiskAddition,
   DiskPreparation,
   DiskDetail,
   DiskProblemCode,
   DiskState,
   DiskSummary,
+  PoolDestroyErrorCode,
   PoolDetail,
   PoolScan,
   PoolStatusView,
@@ -47,6 +50,17 @@ export class DiskError extends Error {
   readonly code: DiskErrorCode;
 
   constructor(code: DiskErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+  }
+}
+
+/** Why Destroy pool was refused or failed (devices 0011); the route answers each with its status. */
+export class PoolDestroyError extends Error {
+  override name = "PoolDestroyError";
+  readonly code: PoolDestroyErrorCode;
+
+  constructor(code: PoolDestroyErrorCode, message: string, options?: ErrorOptions) {
     super(message, options);
     this.code = code;
   }
@@ -114,6 +128,8 @@ export interface DiskDevices {
   state(diskId: string): DiskState;
   /** Called on every change of a Disk's state, settings or Pools, and when a Disk is added. Returns the unsubscribe. */
   onStateChange(listener: (state: DiskState) => void): () => void;
+  /** Called when a Disk is forgotten, as its last Pool was destroyed (devices 0011). Returns the unsubscribe. */
+  onDiskRemoved(listener: (diskId: string) => void): () => void;
 
   // Pools
   listPools(): PoolSummary[];
@@ -160,6 +176,12 @@ export interface DiskDevices {
   changePoolDatasets<T>(poolId: string, options: DatasetChangeOptions, work: (pool: AwakePool) => Promise<T>): Promise<T>;
   /** Only with the Pool's problem `pool-in-use-elsewhere`; writes the `pool-import-anyway` audit entry. */
   importAnyway(poolId: string, options: { readonly confirmed: boolean }): Promise<void>;
+  /**
+   * Destroys an added, imported Pool with its typed confirmation (devices 0011) and forgets each of its Disks left with no
+   * Pool. Throws `DiskError("unknown-pool")`, or `PoolDestroyError`: `asleep`, `has-jobs` and `run-active` before any
+   * host command, `destroy-failed` once the host's command failed, after the failed audit entry.
+   */
+  destroyPool(poolId: string, confirmation: ConfirmationArgument): Promise<DestroyPoolResponse>;
 
   /** Manual wake of a Disk: wakes each of its Pools. */
   wake(diskId: string): Promise<void>;

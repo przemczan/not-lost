@@ -19,6 +19,7 @@ USB disks, their partitions and the ZFS pools on them: identity, power, pool imp
 - [0008: Creating, renaming and destroying datasets](decisions/0008-datasets-create-rename-destroy.md): create takes a name only; rename and destroy warn about sync jobs, which keep their folder, and move or delete retention; destroy needs a typed confirmation and is audit-logged.
 - [0009: Dataset properties](decisions/0009-dataset-properties.md): compression, quota, reservation, mountpoint, read-only and access time; no confirmation and no audit entry; mountpoint and read-only changes are refused during a run, a mountpoint change also while browsing; jobs keep their folder.
 - [0010: Zvols](decisions/0010-zvols.md): create thin or thick with a whole-MiB size, grow, shrink, rename and destroy; shrink and destroy need a typed confirmation and are audit-logged; a zvol with holders or a mount is refused; rename goes through `dataset.rename`, destroy through `zvol.destroy` only.
+- [0011: Destroying a pool](decisions/0011-destroying-a-pool.md): an added Pool is destroyed from Pool › Settings with a typed confirmation and an audit entry, only while it is imported, with no sync jobs and no queued or running run; its runs are kept without the Pool; a Disk left with no Pool is forgotten, so Prepare a disk can use it again.
 
 Browse sessions follow [browse 0002](../browse/decisions/0002-waking-leases-and-open-streams.md): browsing never wakes a pool.
 

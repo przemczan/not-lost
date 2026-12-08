@@ -37,8 +37,9 @@ describe("a Disk and its Pool", () => {
       leases: [{ kind: "restart" }],
       scan: null,
       createdAt: h.poolRow(disk.poolId)?.createdAt,
+      destroy: { blocked: null, jobCount: 0, disksForgotten: [{ id: disk.id, label: "Photos" }] },
     });
-    const { createdAt: _createdAt, ...pool } = detail ?? {};
+    const { createdAt: _createdAt, destroy: _destroy, ...pool } = detail ?? {};
     expect(h.disks.get(disk.id)).toMatchObject({ poolName: disk.poolName, poolGuid: disk.guid, pools: [pool] });
     expect(h.disks.list()[0]?.pools).toEqual([pool]);
     expect(h.disks.listPools()).toEqual([pool]);

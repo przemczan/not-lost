@@ -522,6 +522,38 @@ describe("migration 0012: partition number", () => {
   });
 });
 
+describe("migration 0013: runs outlive their pool", () => {
+  it("keeps every run and its log, and lets a run's Pool go", () => {
+    const database = migratedBefore("0013");
+    const at = "2026-01-01T00:00:00.000Z";
+    database.sqlite
+      .prepare(
+        `INSERT INTO pools (id, name, guid, layout, created_at, updated_at) VALUES ('p1', 'tank', '111', 'single', '${at}', '${at}')`,
+      )
+      .run();
+    database.sqlite
+      .prepare(
+        `INSERT INTO sync_runs (id, job_name, pool_id, pool_name, disk_label, trigger, status, queued_at, ended_at)
+         VALUES ('r1', 'Photos', 'p1', 'tank', 'Photos disk', 'manual', 'succeeded', '${at}', '${at}')`,
+      )
+      .run();
+    database.sqlite.prepare(`INSERT INTO sync_run_log (run_id, seq, at, kind, text) VALUES ('r1', 1, '${at}', 'info', 'started')`).run();
+
+    migrate(database);
+
+    expect(database.sqlite.prepare("SELECT id, pool_id, pool_name, disk_label, status FROM sync_runs").all()).toEqual([
+      { id: "r1", pool_id: "p1", pool_name: "tank", disk_label: "Photos disk", status: "succeeded" },
+    ]);
+    expect(database.sqlite.prepare("SELECT run_id, seq FROM sync_run_log").all()).toEqual([{ run_id: "r1", seq: 1 }]);
+
+    database.sqlite.prepare("DELETE FROM pools WHERE id = 'p1'").run();
+    expect(database.sqlite.prepare("SELECT id, pool_id, pool_name FROM sync_runs").all()).toEqual([
+      { id: "r1", pool_id: null, pool_name: "tank" },
+    ]);
+    database.sqlite.close();
+  });
+});
+
 describe("openDatabase", () => {
   it("creates the file in WAL mode with foreign keys on", () => {
     const database = openDatabase(join(directory, "data", "notlost.db"));

@@ -270,9 +270,8 @@ export const syncRuns = sqliteTable(
     id: text("id").primaryKey(),
     jobId: text("job_id").references(() => syncJobs.id, { onDelete: "set null" }),
     jobName: text("job_name").notNull(),
-    poolId: text("pool_id")
-      .notNull()
-      .references(() => pools.id),
+    /** Null once the Pool is destroyed; the run stays in history by its names (devices 0011). */
+    poolId: text("pool_id").references(() => pools.id, { onDelete: "set null" }),
     poolName: text("pool_name").notNull(),
     diskLabel: text("disk_label").notNull(),
     trigger: text("trigger", { enum: syncRunTriggers }).notNull(),

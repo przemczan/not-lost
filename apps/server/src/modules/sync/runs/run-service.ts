@@ -46,7 +46,7 @@ import { resumeCopy, runFromQueue, type LifecycleEnv } from "./lifecycle.ts";
 import { RETENTION_SWEEP_INTERVAL_MS, RUN_LOG_RETENTION_DAYS } from "./limits.ts";
 import { auditMirrorDeletions } from "./mirror-audit.ts";
 import { PoolWorker } from "./pool-worker.ts";
-import { planRecovery } from "./recovery.ts";
+import { planRecovery, type PooledRunRow } from "./recovery.ts";
 import { RunEvents } from "./run-events.ts";
 import { RunStore, type RunEnding } from "./run-store.ts";
 import { plannedSteps } from "./steps.ts";
@@ -341,7 +341,7 @@ class Runs implements RunEngine {
   }
 
   /** Takes the run's lease again after a restart: leases live in memory only (devices 0004). */
-  #track(row: SyncRunRow, phase: RunPhase): ActiveRun {
+  #track(row: PooledRunRow, phase: RunPhase): ActiveRun {
     const leaseId = this.#disks.leases.acquireRun(row.poolId, { runId: row.id, keepAwake: row.keepAwake });
     const run = new ActiveRun(row.id, row.poolId, leaseId, phase);
     this.#active.set(row.id, run);
@@ -376,7 +376,7 @@ class Runs implements RunEngine {
     if (resume !== undefined) return () => this.#settle(resume.run, resumeCopy(this.#env, resume.run, resume.row, resume.handle));
     const row = listQueuedRuns(this.#db, poolId)[0];
     if (row === undefined) return undefined;
-    const run = this.#active.get(row.id) ?? this.#track(row, "queued");
+    const run = this.#active.get(row.id) ?? this.#track({ ...row, poolId }, "queued");
     return () => this.#settle(run, runFromQueue(this.#env, run));
   }
 
