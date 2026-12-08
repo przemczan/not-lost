@@ -17,8 +17,9 @@ import {
   type DestroyCandidate,
   type SmartPort,
 } from "@notlost/host";
-import type { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
+import { fakeWholeDiskRef, type FakeDiskPreparation, type FakeUsbPort, type FakeZfsHost } from "@notlost/host/fakes";
 import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
+import type { UsbDevice } from "./recognition.ts";
 
 type Handler = (args: object) => Promise<unknown>;
 
@@ -49,12 +50,23 @@ export interface FakeHelperClient extends HelperClient {
   setLayout(busId: string, layout: Partial<HostDiskLayout>): void;
   /** `disk.readLayout`, `disk.wipe` and their confirmation refuse the disk with this reason, as the helper's target checks; null for none. */
   refuseDisk(busId: string, refusal: { readonly reason: "target-in-use" | "target-system"; readonly message: string } | null): void;
-  /** The next `disk.wipe` or `pool.destroy` answers `ok: false`, and the next `pool.create` or `disk.writePartitionTable` fails, with the host's message. */
-  hostFailsNext(operation: "disk.wipe" | "pool.destroy" | "pool.create" | "disk.writePartitionTable", message: string): void;
+  /**
+   * The next `disk.wipe`, `pool.destroy` or `pool.replaceMirrorDisk` answers `ok: false`, and the next `pool.create` or
+   * `disk.writePartitionTable` fails, with the host's message.
+   */
+  hostFailsNext(
+    operation: "disk.wipe" | "pool.destroy" | "pool.replaceMirrorDisk" | "pool.create" | "disk.writePartitionTable",
+    message: string,
+  ): void;
   /** The helper restarted: it no longer knows which disks are being prepared, nor the pools it created on them. */
   restart(): void;
   /** Whether the helper takes the disk as being prepared. */
   isBeingPrepared(busId: string): boolean;
+  /**
+   * Tells which USB disks are stored Disks, which `disk.readLayout` reads even while an imported pool holds them, as
+   * the helper does (it reads the `disks` table). None by default.
+   */
+  knowStoredDisks(isStored: (device: UsbDevice) => boolean): void;
 }
 
 /** A scan of the kind that started now and is running, for `setScan`. */
@@ -76,30 +88,30 @@ export interface FakeHelperPorts {
   readonly usb: FakeUsbPort;
   readonly zfsHost: FakeZfsHost;
   readonly smart?: SmartPort;
+  /**
+   * The disks the fake ZFS host was made with (`new FakeZfsHost({ devices })`), which `pool.attachMirrorDisk` and
+   * `pool.replaceMirrorDisk` attach: each new disk is seeded there, empty and of its USB size, when first used.
+   * Without them both fail as unknown operations.
+   */
+  readonly devices?: FakeDiskPreparation;
 }
 
 export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient {
-  const { usb, zfsHost, smart } = ports;
+  const { usb, zfsHost, smart, devices } = ports;
   const { fileSystem, zfs } = zfsHost;
   const scans = new Map<string, HostPoolScan | null>();
-  const prepare = preparationState(usb, zfsHost);
+  const prepare = preparationState(usb, zfsHost, devices ?? null);
   const importedNamed = async (name: string) => {
     const pool = (await fileSystem.listImportedPools()).find((candidate) => candidate.name === name);
     if (pool === undefined) throw new HelperError("NotFound", `Pool ${name} is not imported.`);
     return pool;
   };
+  /** The fake host's status, with the scan `setScan` seeded instead of the host's when there is one. */
   const poolStatus = async (args: object): Promise<{ status: HostPoolStatus }> => {
     const pool = await importedNamed(text(args, "pool"));
-    const scan = scans.get(pool.name) ?? null;
-    const members = pool.members.map((member) => ({
-      vdevGuid: member.vdevGuid,
-      device: member.disk,
-      state: "online" as const,
-      readErrors: 0,
-      writeErrors: 0,
-      checksumErrors: 0,
-    }));
-    return { status: { state: "online", members, scan, dataErrors: 0, message: null } };
+    const host = await fileSystem.poolStatus(pool.name);
+    const scan = scans.has(pool.name) ? (scans.get(pool.name) ?? null) : host.scan;
+    return { status: { state: host.state, members: host.members.map((member) => ({ ...member })), scan, dataErrors: 0, message: null } };
   };
   const poolScrub = async (args: object): Promise<object> => {
     const pool = await importedNamed(text(args, "pool"));
@@ -207,6 +219,7 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
       const target = text(args, "target");
       const operation = text(args, "operation");
       if (operation === "disk.wipe" || operation === "pool.destroy") return prepare.issue(operation, target);
+      if (operation === "pool.replaceMirrorDisk") return prepare.issueReplace(target, text(args, "member"), text(args, "busId"));
       if (operation === "zvol.resize") {
         const sizeBytesNow = await zvolSize(target);
         const sizeBytesAfter = Number(Reflect.get(args, "sizeBytes"));
@@ -291,6 +304,7 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
     hostFailsNext: prepare.hostFailsNext,
     restart: prepare.restart,
     isBeingPrepared: prepare.isBeingPrepared,
+    knowStoredDisks: prepare.knowStoredDisks,
     async call(operation, args) {
       calls.push(`${operation} ${JSON.stringify(args)}`);
       if (unavailable) throw new HelperUnavailable("The helper is down.");
@@ -355,6 +369,9 @@ const GPT_OVERHEAD_BYTES = MiB + 33 * 512;
 /** The GPT type of a ZFS partition, as `zpool create` and `disk.writePartitionTable` write it. */
 const ZFS_TYPE_GUID = "6A898CC3-1DD2-11B2-99A6-080020736631";
 
+/** No USB disk is a stored Disk until a test says which are (`knowStoredDisks`). */
+const storedNone = (): boolean => false;
+
 const confirmationExpiry = (): string => new Date(Date.now() + 5 * 60_000).toISOString();
 
 /**
@@ -362,8 +379,10 @@ const confirmationExpiry = (): string => new Date(Date.now() + 5 * 60_000).toISO
  * and the pools created on them live here, as in the helper's memory. A created pool is seeded on the fake ZFS host,
  * imported; a destroyed or wiped one is hidden from the pool lists, as the fake host can't remove a pool.
  */
-function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost) {
+function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost, devices: FakeDiskPreparation | null) {
   const { fileSystem } = zfsHost;
+  let isStored: (device: UsbDevice) => boolean = storedNone;
+  const seededDevices = new Set<string>();
   const layouts = new Map<string, HostDiskLayout>();
   const beingPrepared = new Set<string>();
   const created = new Map<string, CreatedPool[]>();
@@ -426,10 +445,12 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost) {
   };
 
   /** The helper's target checks of a disk: the seeded refusal, then any imported pool on it the preparation didn't create. */
-  const checkDisk = async (busId: string, options: { readonly createdAllowed: boolean }) => {
+  const checkDisk = async (busId: string, options: { readonly createdAllowed: boolean; readonly storedAllowed?: boolean }) => {
     const refusal = refusals.get(busId);
     if (refusal !== undefined) throw new HelperError("NotAllowed", refusal.message, { reason: refusal.reason });
     const listed = await device(busId);
+    // A stored Disk can be read, whatever holds it (helper spec, disk.readLayout).
+    if (options.storedAllowed === true && isStored(listed)) return listed;
     const own = created.get(busId) ?? [];
     const holding = (await poolsOn(listed.disk)).imported.filter(
       (pool) => !(options.createdAllowed && own.some((createdPool) => createdPool.guid === pool.guid)),
@@ -444,6 +465,28 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost) {
   const requirePrepared = (busId: string): void => {
     if (!beingPrepared.has(busId))
       throw new HelperError("NotAllowed", `USB disk ${busId} is not being prepared.`, { reason: "target-in-use" });
+  };
+
+  /**
+   * The pool, the member and the new device of an attach or a replace: the pool imported, the disk being prepared and
+   * still empty, seeded on the fake disks as an empty disk of its USB size.
+   */
+  const mirrorTarget = async (args: object) => {
+    const pool = (await importedNamed(text(args, "pool"))).name;
+    const target: unknown = Reflect.get(args, "device");
+    const busId = typeof target === "object" && target !== null ? text(target, "busId") : "";
+    requirePrepared(busId);
+    const layout = await layoutOf(busId);
+    if (layout.tableType !== null || layout.signatures.length > 0) {
+      throw new HelperError("NotAllowed", `USB disk ${busId} has a signature.`, { reason: "target-in-use" });
+    }
+    if (devices === null) throw new HelperError("UnknownOperation", "The fake ZFS host has no disks to attach.");
+    const listed = await device(busId);
+    if (!seededDevices.has(listed.disk)) {
+      seededDevices.add(listed.disk);
+      devices.addDisk({ name: listed.disk, sizeBytes: listed.sizeBytes ?? 1_000_000_000_000 });
+    }
+    return { pool, member: text(args, "member"), ref: fakeWholeDiskRef(listed.disk) };
   };
 
   const wipeGoes = async (busId: string) => {
@@ -463,8 +506,26 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost) {
   const handlers: Record<string, Handler> = {
     "disk.readLayout": async (args) => {
       const busId = text(args, "busId");
-      await checkDisk(busId, { createdAllowed: true });
+      await checkDisk(busId, { createdAllowed: true, storedAllowed: true });
       return { layout: await layoutOf(busId), beingPrepared: beingPrepared.has(busId), createdPools: [...(created.get(busId) ?? [])] };
+    },
+    // No guards beyond the disk being prepared, as `startTestHelper` runs the helper's own; ZFS's refusals are the fake host's.
+    "pool.attachMirrorDisk": async (args) => {
+      const { pool, member, ref } = await mirrorTarget(args);
+      return fileSystem.attachMirrorDevice(pool, member, ref);
+    },
+    // No confirmation check, as for `disk.wipe`. Once the command ran, a host failure is an answer.
+    "pool.replaceMirrorDisk": async (args) => {
+      const { pool, member, ref } = await mirrorTarget(args);
+      const failure = hostFailure("pool.replaceMirrorDisk");
+      if (failure !== undefined) return { ok: false, message: failure, vdevGuid: null };
+      try {
+        const { vdevGuid } = await fileSystem.replaceMirrorDevice(pool, member, ref);
+        return { ok: true, message: null, vdevGuid };
+      } catch (error) {
+        if (!(error instanceof ZfsOperationFailed)) throw error;
+        return { ok: false, message: error.message, vdevGuid: null };
+      }
     },
     // No confirmation check: tests refuse one with `failNext`. A host failure is an answer, as the helper's.
     "disk.wipe": async (args) => {
@@ -639,6 +700,31 @@ function preparationState(usb: FakeUsbPort, zfsHost: FakeZfsHost) {
         },
         expiresAt: confirmationExpiry(),
       };
+    },
+    /** `pool.replaceMirrorDisk`'s confirmation: the pool's name, the side that leaves and the disk taking its place. */
+    async issueReplace(target: string, member: string, busId: string) {
+      const pool = await importedNamed(target);
+      requirePrepared(busId);
+      const listed = await device(busId);
+      const leaving = pool.members.find((candidate) => candidate.vdevGuid === member);
+      if (leaving === undefined && !pool.absentMembers.includes(member)) {
+        throw new HelperError("NotFound", `Pool ${target} has no member ${member}.`);
+      }
+      return {
+        confirmationId: randomUUID(),
+        phrase: target,
+        preview: {
+          operation: "pool.replaceMirrorDisk",
+          pool: target,
+          guid: pool.guid,
+          leaving: { vdevGuid: member, disk: leaving?.disk ?? null },
+          newDisk: { busId, fingerprint: listed.fingerprint, model: listed.model, sizeBytes: listed.sizeBytes },
+        },
+        expiresAt: confirmationExpiry(),
+      };
+    },
+    knowStoredDisks: (check: typeof isStored): void => {
+      isStored = check;
     },
     setLayout: (busId: string, layout: Partial<HostDiskLayout>): void => {
       layouts.set(busId, { sizeBytes: 1_000_000_000_000, tableType: null, partitions: [], signatures: [], ...layout });

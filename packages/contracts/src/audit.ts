@@ -14,6 +14,8 @@ export const auditActionSchema = z.enum([
   "zvol-shrink",
   "disk-wipe",
   "pool-destroy",
+  "mirror-disk-replace",
+  "mirror-disk-lost",
 ]);
 
 export type AuditAction = z.infer<typeof auditActionSchema>;

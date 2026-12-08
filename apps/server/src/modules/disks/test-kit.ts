@@ -4,6 +4,7 @@ import {
   getPool,
   IN_MEMORY,
   insertPool,
+  listDisks,
   listPoolMembers,
   markMemberMissing,
   migrate,
@@ -16,9 +17,10 @@ import {
   type PoolRow,
 } from "@notlost/core";
 import type { PoolLayout, PoolMember } from "@notlost/host";
-import { FakeSmartPort, FakeUsbPort, FakeZfsHost, type FakeDatasetSeed } from "@notlost/host/fakes";
+import { FakeDiskPreparation, FakeSmartPort, FakeUsbPort, FakeZfsHost, type FakeDatasetSeed } from "@notlost/host/fakes";
 import type { AuditRecord } from "../audit/audit-log.ts";
 import { createDiskDevices } from "./disk-service.ts";
+import { isAddedDisk } from "./recognition.ts";
 import { createFakeHelperClient, type FakeHelperClient } from "./testing.ts";
 import type { DiskTimings } from "./timings.ts";
 import type { DiskDevices } from "./types.ts";
@@ -163,15 +165,23 @@ function storedMemberOf({ id, member }: MirrorSide, added: boolean): NewPoolMemb
 export class DiskHarness {
   readonly database: Database = openDatabase(IN_MEMORY);
   readonly usb = new FakeUsbPort();
-  readonly zfsHost = new FakeZfsHost();
+  /** The disks a mirror disk is attached to, seeded by the fake helper as they are first used. */
+  readonly devices = new FakeDiskPreparation();
+  readonly zfsHost = new FakeZfsHost({ devices: this.devices });
   readonly smart = new FakeSmartPort();
-  readonly client: FakeHelperClient = createFakeHelperClient({ usb: this.usb, zfsHost: this.zfsHost, smart: this.smart });
+  readonly client: FakeHelperClient = createFakeHelperClient({
+    usb: this.usb,
+    zfsHost: this.zfsHost,
+    smart: this.smart,
+    devices: this.devices,
+  });
   readonly audit: AuditRecord[] = [];
   #disks: DiskDevices | undefined;
   #count = 0;
 
   constructor() {
     migrate(this.database);
+    this.client.knowStoredDisks((device) => listDisks(this.database.db).some((disk) => isAddedDisk(disk, device)));
   }
 
   /** The service. It starts at the first use, so the disks a test adds first are there for the first pass. */

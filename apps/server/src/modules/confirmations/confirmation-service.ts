@@ -1,5 +1,5 @@
 import type { ConfirmationOperation, IssueConfirmationBody, IssuedConfirmation } from "@notlost/contracts";
-import { listDisks, listPools, type Database, type Db } from "@notlost/core";
+import { listDisks, listPoolMembers, listPools, type Database, type Db } from "@notlost/core";
 import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
 import { DiskError, type DiskDevices } from "../disks/index.ts";
 import { isAddedDisk } from "../disks/recognition.ts";
@@ -18,6 +18,7 @@ export type ConfirmationErrorCode =
   | "not-found"
   | "asleep"
   | "already-added"
+  | "not-prepared"
   | "invalid-request"
   | "zfs-failed"
   | "helper-unavailable";
@@ -55,6 +56,8 @@ const poolOfTarget: { readonly [Operation in ConfirmationOperation]: (target: st
   // An added Pool is destroyed from its Settings (devices 0011), so must be imported; Prepare's own route refuses an
   // added Pool (devices 0006).
   "pool.destroy": (target, db) => (listPools(db).some((pool) => pool.name === target) ? target : null),
+  // Replace takes one of NotLost's Pools, imported (devices spec).
+  "pool.replaceMirrorDisk": (target) => target,
 };
 
 function poolOfDataset(target: string): string {
@@ -68,6 +71,7 @@ export function createConfirmationService(options: ConfirmationServiceOptions): 
       const pool = poolOfTarget[body.operation](body.target, db);
       if (pool !== null) requireImported(db, options.disks, pool);
       if (body.operation === "disk.wipe") await requireNotAdded(db, options.helper, body.target);
+      if (body.operation === "pool.replaceMirrorDisk") await requireReplaceable(db, options.helper, body);
       try {
         return await options.helper.call("confirmation.issue", body);
       } catch (error) {
@@ -104,6 +108,27 @@ async function requireNotAdded(db: Db, helper: HelperClient, busId: string): Pro
   if (device === undefined) throw new ConfirmationError("not-found", "The host does not list this USB disk.");
   const added = listDisks(db).find((disk) => isAddedDisk(disk, device));
   if (added !== undefined) throw new ConfirmationError("already-added", `This disk is added already, as ${added.label}.`);
+}
+
+/** Replace names a stored member of the Pool and a USB disk being prepared (devices spec); the helper checks the rest. */
+async function requireReplaceable(
+  db: Db,
+  helper: HelperClient,
+  body: { readonly target: string; readonly member: string; readonly busId: string },
+): Promise<void> {
+  const pool = listPools(db).find((candidate) => candidate.name === body.target);
+  if (pool === undefined || !listPoolMembers(db, pool.id).some((member) => member.vdevGuid === body.member)) {
+    throw new ConfirmationError("not-found", `Pool ${body.target} has no such disk.`);
+  }
+  let beingPrepared;
+  try {
+    ({ beingPrepared } = await helper.call("disk.readLayout", { busId: body.busId }));
+  } catch (error) {
+    // A disk being prepared stays bound: one the host lists no block device of isn't.
+    if (error instanceof HelperError && error.code === "NotFound") beingPrepared = false;
+    else throw toConfirmationError(error, null);
+  }
+  if (!beingPrepared) throw new ConfirmationError("not-prepared", "The disk isn't being prepared. Wipe it first.");
 }
 
 /** The target's refusals, a zvol's included (devices 0010): a filesystem, a size that isn't one, or the size it has. */

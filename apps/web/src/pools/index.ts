@@ -4,3 +4,5 @@ export { usePool, type PoolOutlet } from "./pool-layout.tsx";
 export { PoolNotImportedCard } from "./pool-not-imported-card.tsx";
 export { PoolStateBadge } from "./pool-state-badge.tsx";
 export type { PoolActions } from "./use-pool-actions.ts";
+export { LostMirrorDisk, lostMemberOf } from "./mirror/lost-mirror-disk.tsx";
+export { mirrorDiskPath } from "./mirror/mirror-labels.ts";

@@ -1,5 +1,5 @@
 import type { HostPoolStatus, PoolScan, PoolScanKind, PoolStatusMember, PoolStatusView } from "@notlost/contracts";
-import { getDisk, getPool, listPoolMembers } from "@notlost/core";
+import { getDisk, getPool, listPoolMembers, removePoolMember } from "@notlost/core";
 import type { DevicesCore } from "./devices-core.ts";
 import { disksOfPool } from "./links.ts";
 import { poolKey } from "./operation-queue.ts";
@@ -99,6 +99,15 @@ export class PoolStatusReads {
   }
 
   /**
+   * Attach or Replace started a resilver (devices spec): the Pool holds its `upkeep` lease from now, and the next read
+   * that shows the resilver over ends it, even one that ended before that read.
+   */
+  expectResilver(poolId: string): void {
+    this.#core.scans.set(poolId, { kind: "resilver", progress: 0, startedAt: this.#core.now() });
+    this.holdUpkeep(poolId, "resilver");
+  }
+
+  /**
    * The Pool is no longer imported: its status and its `upkeep` lease end. With `quiet` its Disks are not slept for
    * being idle: the caller decides.
    */
@@ -136,13 +145,35 @@ export class PoolStatusReads {
       this.holdUpkeep(poolId, scan.kind);
     } else {
       core.scans.delete(poolId);
+      const ended =
+        before === undefined
+          ? null
+          : (scan ?? { ...before, state: "canceled", finishedAt: now.toISOString(), bytesRepaired: 0, errors: 0 });
+      // By the host's last scan rather than this server's, so a resilver that ended while the server was down counts.
+      if (scan?.kind === "resilver" && scan.state === "finished") this.#removeDetached(poolId, status);
       core.leases.endKinds(poolId, ["upkeep"], "ended");
-      if (before !== undefined) {
-        const ended = scan ?? { ...before, state: "canceled", finishedAt: now.toISOString(), bytesRepaired: 0, errors: 0 };
-        this.#tellEnded(poolId, { ...ended });
-      }
+      if (ended !== null) this.#tellEnded(poolId, { ...ended });
     }
     core.emitPool(poolId);
+  }
+
+  /**
+   * A finished resilver: each stored member ZFS no longer lists, such as the side a replace detached, is deleted, and
+   * its Disk forgotten when it then holds no Pool, kept otherwise (devices spec, 0011). Only while two members the
+   * status lists stay, so a status that lists none of them deletes nothing.
+   */
+  #removeDetached(poolId: string, status: HostPoolStatus): void {
+    const core = this.#core;
+    const listed = new Set(status.members.map((member) => member.vdevGuid));
+    const stored = listPoolMembers(core.db, poolId);
+    const gone = stored.flatMap((member) => (member.vdevGuid === null || listed.has(member.vdevGuid) ? [] : [member.vdevGuid]));
+    if (gone.length === 0 || stored.length - gone.length < 2) return;
+    for (const vdevGuid of gone) {
+      const removed = removePoolMember(core.db, poolId, vdevGuid);
+      if (removed?.disk == null) continue;
+      if (removed.fate === "forgotten") core.emitDiskRemoved(removed.disk.id);
+      else core.emitDisk(removed.disk.id);
+    }
   }
 
   #tellEnded(poolId: string, scan: PoolScan): void {

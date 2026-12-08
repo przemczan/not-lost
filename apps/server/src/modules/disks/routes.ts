@@ -1,5 +1,13 @@
 import {
   addPreparedDiskRoute,
+  attachMirrorDiskRoute,
+  getMirrorDiskRoute,
+  leaveMirrorDiskRoute,
+  markMirrorDiskLostRoute,
+  poolMemberParamsSchema,
+  replaceMirrorDiskRoute,
+  startMirrorDiskRoute,
+  type MirrorDiskErrorCode,
   additionIdParamsSchema,
   createPoolsRoute,
   destroyPoolRoute,
@@ -45,6 +53,8 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { answerRequestError } from "../../request-error.ts";
 import {
   DiskError,
+  MirrorDiskError,
+  MirrorDiskLostError,
   PoolDestroyError,
   PreparationError,
   type DiskDevices,
@@ -111,6 +121,20 @@ function refusePoolDestroy(reply: FastifyReply, error: unknown): void {
   }
   if (!(error instanceof PoolDestroyError)) throw error;
   void reply.code(poolDestroyStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
+}
+
+/** Every other code is a refusal before any host command: 409 (devices spec). */
+const mirrorDiskStatus: Partial<Record<MirrorDiskErrorCode, 404 | 502 | 503>> = {
+  "not-found": 404,
+  "attach-failed": 502,
+  "replace-failed": 502,
+  "helper-unavailable": 503,
+};
+
+/** Sends a mirror disk flow's refusal or failure as its status and `{code, message}`; anything else is rethrown (500). */
+function refuseMirrorDisk(reply: FastifyReply, error: unknown): void {
+  if (!(error instanceof MirrorDiskError)) throw error;
+  void reply.code(mirrorDiskStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
 }
 
 /** A pool name outside ZFS's rules is `invalid-name` (devices 0006); anything else as `answerValidation` says. */
@@ -522,6 +546,119 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
   });
 
   registerPreparationRoutes(app, disks);
+  registerMirrorDiskRoutes(app, disks);
+}
+
+/** Add a mirror disk and Replace a mirror disk's routes (devices spec), from their contracts. */
+function registerMirrorDiskRoutes(app: FastifyInstance, disks: DiskDevices): void {
+  const typed = app.withTypeProvider<ZodTypeProvider>();
+  const { mirrorDisks } = disks;
+
+  typed.route({
+    method: getMirrorDiskRoute.method,
+    url: getMirrorDiskRoute.path,
+    schema: {
+      params: poolIdParamsSchema,
+      querystring: getMirrorDiskRoute.query,
+      response: { 200: getMirrorDiskRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await mirrorDisks.get(request.params.poolId, request.query);
+      } catch (error) {
+        refuseMirrorDisk(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: startMirrorDiskRoute.method,
+    url: startMirrorDiskRoute.path,
+    schema: {
+      params: poolIdParamsSchema,
+      body: startMirrorDiskRoute.body,
+      response: { 200: startMirrorDiskRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await mirrorDisks.start(request.params.poolId, request.body);
+      } catch (error) {
+        refuseMirrorDisk(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: leaveMirrorDiskRoute.method,
+    url: leaveMirrorDiskRoute.path,
+    schema: { params: poolIdParamsSchema, response: doneSchemas },
+    errorHandler: answerValidation,
+    handler: (request, reply) => {
+      mirrorDisks.leave(request.params.poolId);
+      void reply.code(204).send(undefined);
+      return undefined;
+    },
+  });
+
+  typed.route({
+    method: attachMirrorDiskRoute.method,
+    url: attachMirrorDiskRoute.path,
+    schema: {
+      params: poolIdParamsSchema,
+      body: attachMirrorDiskRoute.body,
+      response: { 200: attachMirrorDiskRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await mirrorDisks.attach(request.params.poolId, request.body.busId);
+      } catch (error) {
+        refuseMirrorDisk(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: replaceMirrorDiskRoute.method,
+    url: replaceMirrorDiskRoute.path,
+    schema: {
+      params: poolIdParamsSchema,
+      body: replaceMirrorDiskRoute.body,
+      response: { 200: replaceMirrorDiskRoute.response, ...preparationErrorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await mirrorDisks.replace(request.params.poolId, request.body);
+      } catch (error) {
+        refuseMirrorDisk(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: markMirrorDiskLostRoute.method,
+    url: markMirrorDiskLostRoute.path,
+    schema: { params: poolMemberParamsSchema, response: doneSchemas },
+    errorHandler: answerValidation,
+    handler: (request, reply) => {
+      try {
+        mirrorDisks.markLost(request.params.poolId, request.params.vdevGuid);
+      } catch (error) {
+        if (!(error instanceof MirrorDiskLostError)) throw error;
+        void reply.code(error.code === "not-found" ? 404 : 409).send({ code: error.code, message: error.message });
+        return undefined;
+      }
+      void reply.code(204).send(undefined);
+      return undefined;
+    },
+  });
 }
 
 /** Prepare a disk's routes (devices 0006), from their contracts. */

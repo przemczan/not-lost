@@ -74,6 +74,11 @@ export interface PoolStatusMember {
   readonly readErrors: number;
   readonly writeErrors: number;
   readonly checksumErrors: number;
+  /**
+   * The leaf's side of a `replacing` vdev while ZFS resilvers onto a new device: `"old"` for the side that leaves once
+   * the resilver ends, `"new"` for the device taking its place; `null` outside one.
+   */
+  readonly replacing: "old" | "new" | null;
 }
 
 export type PoolScanKind = "scrub" | "resilver";
@@ -302,6 +307,19 @@ export function assertDeviceRef(device: string): void {
 }
 
 /**
+ * A leaf of a pool named by its vdev GUID, decimal text, as `zpool attach` and `zpool replace` take it (platform 0015):
+ * a missing leaf has no device to name, and a kernel name changes when a disk is plugged in again.
+ */
+export type MemberRef = string;
+
+const VDEV_GUID = /^[1-9][0-9]{0,19}$/;
+
+/** Throws `InvalidBlockDevice` unless `member` is a vdev GUID. Adapters call it before running anything. */
+export function assertMemberRef(member: string): void {
+  if (!VDEV_GUID.test(member)) throw new InvalidBlockDevice(member, "a vdev GUID");
+}
+
+/**
  * A pool `createPool` makes (platform 0015). Prepare a disk makes Single pools only (devices 0006); a Mirror is made
  * later by attaching a second device.
  */
@@ -377,6 +395,19 @@ export interface FileSystemPort {
    * anything for a name no pool can have (`assertExistingPoolName`); the device keeps its ZFS label, as ZFS leaves it.
    */
   destroyPool(pool: string): Promise<void>;
+  /**
+   * Attaches `newDevice` to the imported pool's leaf `existingMember` (`zpool attach`), making a two-way mirror of a
+   * Single pool, and answers the new leaf's vdev GUID as `poolStatus` reads it back. Never `-f`, so a device with a
+   * label, in use or too small makes it fail. Throws `InvalidPoolName`, `InvalidBlockDevice` before running anything;
+   * `ZfsOperationFailed` as ZFS answers.
+   */
+  attachMirrorDevice(pool: string, existingMember: MemberRef, newDevice: DeviceRef): Promise<{ readonly vdevGuid: string }>;
+  /**
+   * Replaces the imported pool's leaf `oldMember`, present or missing, with `newDevice` (`zpool replace`) and answers
+   * the new leaf's vdev GUID as `poolStatus` reads it back. ZFS resilvers onto it, then detaches the old leaf. Never
+   * `-f`. Throws as `attachMirrorDevice`.
+   */
+  replaceMirrorDevice(pool: string, oldMember: MemberRef, newDevice: DeviceRef): Promise<{ readonly vdevGuid: string }>;
   /** An imported pool's status, its members with their vdev GUIDs. Throws when the pool isn't imported. */
   poolStatus(pool: string): Promise<PoolStatus>;
   /** Starts a scrub; one already running counts as started. Throws while the pool is resilvering. */

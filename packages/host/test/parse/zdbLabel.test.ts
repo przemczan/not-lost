@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { absentMirrorChildren, layoutFromLabel, parseZdbLabel, type ZfsLabel } from "../../src/real/parse/zdbLabel.ts";
+import { absentMirrorChildren, layoutFromLabel, parseZdbLabel, type LabelVdev, type ZfsLabel } from "../../src/real/parse/zdbLabel.ts";
 import { readFixture } from "../support/fixture.ts";
 
 function label(name: string): ZfsLabel {
@@ -103,19 +103,38 @@ describe("layoutFromLabel", () => {
     expect(layoutFromLabel(label("label-single-whole-disk.txt"), { hasAuxiliaryVdevs: true })).toBe("other");
   });
 
-  it("is other for a three-way mirror and a mirror being replaced", () => {
+  it("is other for a three-way mirror, and for a side being replaced that isn't a replacing vdev of leaves", () => {
     const mirror = label("label-mirror-partitions.txt");
-    const leaf = { type: "disk", guid: "9", path: null, wholeDisk: false, isLog: false, children: [] };
+    const leaf: LabelVdev = { type: "disk", guid: "9", path: null, wholeDisk: false, isLog: false, children: [] };
     const threeWay = { ...mirror, topLevel: { ...mirror.topLevel, children: [...mirror.topLevel.children, leaf] } };
-    const replacing = {
+    const withSide = (side: LabelVdev) => ({
       ...mirror,
-      topLevel: {
-        ...mirror.topLevel,
-        children: [mirror.topLevel.children[0] ?? leaf, { ...leaf, type: "replacing", children: [leaf, leaf] }],
-      },
-    };
+      topLevel: { ...mirror.topLevel, children: [mirror.topLevel.children[0] ?? leaf, side] },
+    });
     expect(layoutFromLabel(threeWay, plain)).toBe("other");
-    expect(layoutFromLabel(replacing, plain)).toBe("other");
+    expect(layoutFromLabel(withSide({ ...leaf, type: "replacing", children: [leaf] }), plain)).toBe("other");
+    expect(layoutFromLabel(withSide({ ...leaf, type: "spare", children: [leaf, leaf] }), plain)).toBe("other");
+  });
+
+  it("is mirror for a two-way mirror whose side is being replaced, its replacing vdev holding the old and new leaf", () => {
+    const parsed = label("label-mirror-replacing.txt");
+    expect(parsed).toMatchObject({ poolName: "vault", vdevGuid: "333444555666777888", wholeDisk: false });
+    const replacing = parsed.topLevel.children[1];
+    expect(replacing).toMatchObject({ type: "replacing", guid: "4040404040404040404" });
+    expect(replacing?.children.map((child) => [child.type, child.guid])).toEqual([
+      ["disk", "222333444555666777"],
+      ["disk", "333444555666777888"],
+    ]);
+    expect(layoutFromLabel(parsed, plain)).toBe("mirror");
+    expect(layoutFromLabel(parsed, { hasAuxiliaryVdevs: true })).toBe("other");
+  });
+
+  it("is other for a Single pool's leaf being replaced, a top-level replacing vdev", () => {
+    const single = label("label-single-whole-disk.txt");
+    const leaf = { ...single.topLevel };
+    expect(layoutFromLabel({ ...single, topLevel: { ...leaf, type: "replacing", children: [leaf, { ...leaf, guid: "9" }] } }, plain)).toBe(
+      "other",
+    );
   });
 });
 
@@ -131,6 +150,11 @@ describe("absentMirrorChildren", () => {
     expect(absentMirrorChildren(label("label-mirror-partitions.txt"), new Set(["111222333444555666", "222333444555666777"]))).toEqual([]);
     expect(absentMirrorChildren(label("label-single-whole-disk.txt"), new Set())).toEqual([]);
     expect(absentMirrorChildren(label("label-raidz.txt"), new Set())).toEqual([]);
+  });
+
+  it("lists none for a side being replaced whose old leaf is missing, as its new leaf is present", () => {
+    const parsed = label("label-mirror-replacing.txt");
+    expect(absentMirrorChildren(parsed, new Set(["111222333444555666", "333444555666777888"]))).toEqual([]);
   });
 
   it("takes a child that is not a leaf as present when a leaf below it is", () => {

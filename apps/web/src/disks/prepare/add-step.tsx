@@ -1,4 +1,6 @@
-import type { DiskAddition, DiskPreparation } from "@notlost/contracts";
+import type { AddPreparedDiskBody, DiskAddition, DiskPreparation } from "@notlost/contracts";
+import type { UseMutationResult } from "@tanstack/react-query";
+import type * as React from "react";
 import { Alert, Button, Input } from "@notlost/design-system";
 import { useState } from "react";
 import { RouterButtonLink } from "../../ui/index.ts";
@@ -6,7 +8,7 @@ import { formatSize } from "../format-bytes.ts";
 import { errorCode, errorMessage } from "../use-disk-action.ts";
 import { diskName, placeLabel, plural } from "./prepare-labels.ts";
 import { useAddPreparedDisk } from "./prepare-queries.ts";
-import { type BackOut, StepCard, Working } from "./step-card.tsx";
+import { type BackOut, StepCard, type StepPlace, Working } from "./step-card.tsx";
 
 const LABEL_MISSING = "Enter a label.";
 
@@ -26,14 +28,26 @@ function refusalTitle(addition: DiskAddition): string {
   }
 }
 
+/** Add disk's request, as `useAddPreparedDisk` makes it; another flow passes its own to follow the answer. */
+export type AddDiskWrite = UseMutationResult<DiskPreparation, Error, AddPreparedDiskBody>;
+
 export interface AddStepProps {
   readonly preparation: DiskPreparation;
   readonly backOut: BackOut;
+  /** The step's name and number in another flow; Prepare's own when left out. */
+  readonly place?: StepPlace;
+  /** Add disk's request; Prepare's own when left out. */
+  readonly add?: AddDiskWrite;
+  /** What is added, in place of the new pools: such as the Pool the disk mirrors. */
+  readonly adds?: React.ReactNode;
+  /** Once added, the card's actions in place of Create sync job and Open disk. */
+  readonly addedActions?: React.ReactNode;
 }
 
 /** Add disk: a Label and what is added, then Add disk as the Add disk dialog does, without the wake. */
-export function AddStep({ preparation, backOut }: AddStepProps) {
-  const add = useAddPreparedDisk(preparation.busId);
+export function AddStep({ preparation, backOut, place, add: given, adds, addedActions }: AddStepProps) {
+  const own = useAddPreparedDisk(preparation.busId);
+  const add = given ?? own;
   const addition = preparation.addition;
   const [label, setLabel] = useState(addition?.label ?? "");
   const [labelError, setLabelError] = useState<string | null>(null);
@@ -62,15 +76,17 @@ export function AddStep({ preparation, backOut }: AddStepProps) {
     const diskId = encodeURIComponent(addition.diskId);
     return (
       <StepCard
-        step="add"
+        step={place ?? "add"}
         backOut={{ note: "The disk is added: NotLost keeps it safe now.", onCancel: null }}
         actions={
-          <>
-            <RouterButtonLink variant="secondary" to={`/jobs/new?diskId=${diskId}`}>
-              Create sync job
-            </RouterButtonLink>
-            <RouterButtonLink to={`/disks/${diskId}`}>Open disk</RouterButtonLink>
-          </>
+          addedActions ?? (
+            <>
+              <RouterButtonLink variant="secondary" to={`/jobs/new?diskId=${diskId}`}>
+                Create sync job
+              </RouterButtonLink>
+              <RouterButtonLink to={`/disks/${diskId}`}>Open disk</RouterButtonLink>
+            </>
+          )
         }
       >
         <Alert tone="success" title="Disk added">
@@ -84,7 +100,7 @@ export function AddStep({ preparation, backOut }: AddStepProps) {
   const showError = add.isError && labelError === null;
   return (
     <StepCard
-      step="add"
+      step={place ?? "add"}
       backOut={backOut}
       actions={
         <Button loading={running} onClick={submit}>
@@ -125,16 +141,18 @@ export function AddStep({ preparation, backOut }: AddStepProps) {
             {diskName(disk)} · {formatSize(disk.sizeBytes)}
           </p>
         )}
-        <ul className="m-0 flex list-none flex-col gap-1 p-0">
-          {pools.map((pool) => (
-            <li key={String(pool.partition)} className="flex flex-wrap items-baseline gap-2 type-body-sm">
-              <span className="font-mono text-fg-1">{pool.name}</span>
-              <span className="text-fg-3">
-                Single · {placeLabel(pool.partition)} · {formatSize(pool.sizeBytes)}
-              </span>
-            </li>
-          ))}
-        </ul>
+        {adds ?? (
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {pools.map((pool) => (
+              <li key={String(pool.partition)} className="flex flex-wrap items-baseline gap-2 type-body-sm">
+                <span className="font-mono text-fg-1">{pool.name}</span>
+                <span className="text-fg-3">
+                  Single · {placeLabel(pool.partition)} · {formatSize(pool.sizeBytes)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       {running && <Working label="Adding the disk…" lines={[]} />}
       {addition?.status === "refused" && !running && (

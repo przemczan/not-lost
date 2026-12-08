@@ -448,7 +448,11 @@ pool** when it is; a `Menu` beside it holds **Export pool** and **Start scrub**.
   - **`pool-degraded`**, a warning: "Mirrored on Backup A and Backup B, but Backup B is missing.
     Your data has only one copy until it is back." Backup B's row is Missing, with **Replace**;
   - **`pool-incomplete`**, a warning: "Its other disk isn't added yet. Add it to use this pool."
-    with **Add disk**. The header reads "Mirror · on Backup A", as the other side has no Disk;
+    with **Add disk** and **Add a new mirror disk**. The header reads "Mirror · on Backup A", as the
+    other side has no Disk. **Add a new mirror disk** opens a confirm dialog, "`<pool>`'s other disk
+    is lost": anything newer on that disk is gone for good. Confirming turns the alert into
+    `pool-degraded` (no host command runs), and **Replace** then fills the side. The disk that only
+    has the out-of-date side is a separate case ("Open a stale mirror disk read-only");
   - **`stale-mirror-disk`**, a danger alert: "Backup B missed the changes made while it was away.
     Connect Backup A to wake this pool." Wake pool is disabled with that reason;
   - **`unknown-member`**, a danger alert: "This pool was changed outside NotLost: it has a disk
@@ -474,32 +478,39 @@ like [Prepare a disk](#prepare-a-disk).
 mock: [storage-management.html](storage-management.html#f7).
 
 - **Purpose:** make a Single Pool a Mirror on a second Disk, or give a Mirror a new disk in place of
-  one that is missing or failing.
-- **Where they start:** **Add a mirror disk** in the Status card of a Single Pool, and of a Mirror
-  whose other side was lost (`pool-incomplete`, as "Add a new mirror disk"). **Replace** on a row
-  of The pool's disks, for a Mirror: always offered, and the row's main action when the Disk is
-  Missing or has errors. Both need the Pool imported; not imported, they are disabled with "Wake
-  the pool first".
+  one that is missing or failing. The new disk is always used whole.
+- **Where they start:** **Add a mirror disk** in the Status card of a Single Pool. **Replace** on a
+  member row of The pool's disks, for a Mirror: the row's main action when the Disk is Missing or
+  has errors, else in the row `Menu`. On a `pool-incomplete` Mirror, the alert offers **Add a new
+  mirror disk**, which opens a confirm dialog "`<pool>`'s other disk is lost" (see Pool ›
+  Overview). Both pages need the Pool imported; not imported, they are disabled with "Wake the pool
+  first", and they are also refused while a run is active or a resilver runs. A `hand` lease is
+  held while the page is open.
 - **Header:** the breadcrumbs of the Pool, then the page. The title is "Add a mirror disk" or
   "Replace a mirror disk"; the description names the Pool and, once picked, the new disk: "To
   `external-backup` · Seagate Expansion 14TB · 14 TB", or "Backup B in `documents` · Samsung T7
   2TB · 2 TB" for a Replace.
-- **Steps:** a `Timeline` of the steps, as in Prepare:
-  1. **Pick a disk:** as Prepare's, and disks smaller than the Pool's side are disabled with
-     "Smaller than the pool (2 TB)".
+- **Steps:** a `Timeline` of four steps, with no Partitions step:
+  1. **Pick a disk:** as Prepare's, and disks smaller than the side that stays (`tooSmall`) are
+     disabled with "Smaller than the pool (2 TB)".
   2. **Wipe:** as Prepare's.
   3. **Attach** (add) or **Replace** (replace): the Pool, the side that stays, on a Replace the
-     side that leaves (its Disk and vdev GUID), and the new disk as a Whole disk. Add runs `pool.attachMirrorDisk` with no further confirmation, as the disk was just
-     wiped. Replace opens the [typed confirmation dialog](#typed-confirmation-dialog) for
+     side that leaves (its Disk and vdev GUID) and the new disk as a Whole disk. Attach runs
+     `pool.attachMirrorDisk` with no further confirmation, as the disk was just wiped. **Replace**
+     opens the [typed confirmation dialog](#typed-confirmation-dialog) for
      `pool.replaceMirrorDisk`: the phrase is the Pool's name, and the preview names the Pool, the
-     side that leaves by its Disk and vdev GUID, and the new disk.
+     side that leaves by its Disk and vdev GUID, and the new disk. A failing side stays a source
+     until the resilver ends.
   4. **Add disk:** the Label of the new Disk, then Add disk, which links it to the Pool. Done: the
-     Pool's Overview, Resilvering with its progress. The Pool holds the `upkeep` lease, so it stays
-     awake until the copy ends.
-- **States:** each step's progress and failure, as in Prepare; Start again after a helper restart;
-  refused (the Pool isn't imported, a run is copying to it, or `target-in-use` or `target-system` on
-  the new disk); the Disk that leaves on a Replace is named in the done alert, with what it still
-  holds ("Backup B holds no other pool").
+     Pool's Overview. The Pool holds the `upkeep` lease, so it stays awake until the copy ends.
+- **States:** each step's progress and failure (the host's message, with Try again), as in
+  Prepare; Start again after a helper restart; refused (the Pool isn't imported, a run is active, a
+  resilver runs, or `target-in-use` or `target-system` on the new disk). After Attach or Replace the
+  Pool's member rows read "Being replaced" (the side that leaves, until ZFS detaches it) and
+  "Resilvering" (the new side), with the Status card's progress. When the resilver ends, the done
+  alert names the Disk that left and says whether it is forgotten or kept: "Backup B is forgotten
+  (it holds no other pool)", or "Backup B is kept (it holds `photos`)". Leaving before Add disk keeps
+  the Pool working; its next wake shows `pool-incomplete` with **Add disk**.
 - **Leads to:** Pool › Overview.
 
 ### Pool › Datasets

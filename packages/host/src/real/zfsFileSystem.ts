@@ -2,6 +2,7 @@ import {
   assertDestroyTarget,
   assertDeviceRef,
   assertExistingPoolName,
+  assertMemberRef,
   assertPoolName,
   assertPropertiesApply,
   assertPropertyValues,
@@ -16,6 +17,7 @@ import {
   type FileSystemPort,
   type ImportablePool,
   type ImportedPool,
+  type MemberRef,
   type NewPool,
   type PoolLayout,
   type PoolMember,
@@ -145,8 +147,9 @@ export class ZfsFileSystem implements FileSystemPort {
       if (leaf.member !== null) members.push(leaf.member);
     }
     let layout: PoolLayout = layoutLabel === null ? "other" : layoutFromLabel(layoutLabel, { hasAuxiliaryVdevs });
-    // Devices 0006: the two sides of a Mirror are on two different disks.
-    if (layout === "mirror" && members.length === 2 && members[0]?.disk === members[1]?.disk) layout = "other";
+    // Devices 0006: the sides of a Mirror are on different disks, and so are the old and new leaf of a side being
+    // replaced, which makes three members.
+    if (layout === "mirror" && new Set(members.map((member) => member.disk)).size !== members.length) layout = "other";
     const absentMembers = layoutLabel === null ? [] : absentMirrorChildren(layoutLabel, present);
     return { tree: { devices: await resolveParentDisks(vdevs, this.blockDevices), layout, members, absentMembers }, complete };
   }
@@ -227,24 +230,77 @@ export class ZfsFileSystem implements FileSystemPort {
     await this.execute(["zpool", "destroy", pool], ZFS_POOL_TIMEOUT_MS);
   }
 
+  /** `zpool attach <pool> <guid> <ref>`, never `-f`; then the new leaf's vdev GUID from the pool's status. */
+  async attachMirrorDevice(pool: string, existingMember: MemberRef, newDevice: DeviceRef): Promise<{ readonly vdevGuid: string }> {
+    return this.addLeaf("attach", pool, existingMember, newDevice);
+  }
+
+  /** `zpool replace <pool> <guid> <ref>`, never `-f`; then the new leaf's vdev GUID from the pool's status. */
+  async replaceMirrorDevice(pool: string, oldMember: MemberRef, newDevice: DeviceRef): Promise<{ readonly vdevGuid: string }> {
+    return this.addLeaf("replace", pool, oldMember, newDevice);
+  }
+
   /**
-   * `zpool status -P -L -p` gives each leaf's path, state and error counts, and `zpool status -g -p` the same tree with
-   * vdev GUIDs for names; the two are zipped by position (platform 0015).
+   * Runs `zpool attach` or `zpool replace` on a leaf named by its vdev GUID, which names a missing leaf too, and finds
+   * the new leaf in the status read after: the present leaf whose kernel name is the one `newDevice` resolves to, or a
+   * partition of it, as ZFS partitions a Whole disk it is given.
+   */
+  private async addLeaf(
+    command: "attach" | "replace",
+    pool: string,
+    member: MemberRef,
+    newDevice: DeviceRef,
+  ): Promise<{ readonly vdevGuid: string }> {
+    assertExistingPoolName(pool);
+    assertMemberRef(member);
+    assertDeviceRef(newDevice);
+    await this.execute(["zpool", command, pool, member, newDevice], ZFS_POOL_TIMEOUT_MS);
+    const target = await this.kernelNameOf(newDevice);
+    const { leaves } = await this.readStatus(pool);
+    const found: string[] = [];
+    if (target !== null) {
+      for (const { leaf, vdevGuid } of leaves) {
+        if (leaf.missing || leaf.replacing === "old") continue;
+        const name = await resolveBlockDevice(leaf.name, this.blockDevices);
+        if (name !== null && (name === target || (await parentDisk(name, this.blockDevices)) === target)) found.push(vdevGuid);
+      }
+    }
+    const [vdevGuid] = found;
+    if (vdevGuid === undefined || found.length > 1) {
+      throw new ZfsOperationFailed("unknown", `${newDevice} was added to pool ${pool} but its status doesn't show it as one leaf.`);
+    }
+    return { vdevGuid };
+  }
+
+  /** The kernel name (`sdd1`) a stable path resolves to, read under the adapter's `/dev`; null when it resolves to none. */
+  private async kernelNameOf(device: DeviceRef): Promise<string | null> {
+    const devRoot = this.blockDevices.devRoot ?? "/dev";
+    return resolveBlockDevice(path.join(devRoot, path.relative("/dev", device)), this.blockDevices);
+  }
+
+  /**
+   * `zpool status -P -L -p` gives each leaf's path, state, error counts and side of a `replacing` vdev, and
+   * `zpool status -g -p` the same tree with vdev GUIDs for names; the two are zipped by position (platform 0015).
    */
   async poolStatus(pool: string): Promise<PoolStatus> {
+    const { leaves, state, scan, dataErrors, message } = await this.readStatus(pool);
+    const members: PoolStatusMember[] = [];
+    for (const { leaf, vdevGuid } of leaves) {
+      const { readErrors, writeErrors, checksumErrors, state: leafState, replacing } = leaf;
+      members.push({ vdevGuid, device: await this.leafDevice(leaf), state: leafState, readErrors, writeErrors, checksumErrors, replacing });
+    }
+    return { state, members, scan, dataErrors, message };
+  }
+
+  /** Both status trees, each leaf of the `-P -L` one with the vdev GUID at its position in the `-g` one. */
+  private async readStatus(pool: string) {
     const byPath = parsePoolStatus(await this.execute(["zpool", "status", "-P", "-L", "-p", pool]));
     const byGuid = parsePoolStatus(await this.execute(["zpool", "status", "-g", "-p", pool]));
     if (byPath.leaves.length !== byGuid.leaves.length) {
       throw new ZfsOperationFailed("unknown", `The devices of pool ${pool} changed while its status was read.`);
     }
-    const members: PoolStatusMember[] = [];
-    for (const [index, leaf] of byPath.leaves.entries()) {
-      const { readErrors, writeErrors, checksumErrors, state } = leaf;
-      const vdevGuid = byGuid.leaves[index]?.name ?? "";
-      members.push({ vdevGuid, device: await this.leafDevice(leaf), state, readErrors, writeErrors, checksumErrors });
-    }
-    const { state, scan, dataErrors, message } = byPath;
-    return { state, members, scan, dataErrors, message };
+    const leaves = byPath.leaves.map((leaf, index) => ({ leaf, vdevGuid: byGuid.leaves[index]?.name ?? "" }));
+    return { ...byPath, leaves };
   }
 
   /** A leaf's disk (`sdb`), or its path when it is a file; null when its device is gone. */

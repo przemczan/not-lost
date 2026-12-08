@@ -2,8 +2,9 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CommandTimedOut } from "../../src/errors.ts";
+import { CommandTimedOut, ZfsOperationFailed } from "../../src/errors.ts";
 import { isPartition, partitionNumberOf, partitionUuidOf, partitionsOf, resolveParentDisks } from "../../src/real/blockDevices.ts";
+import { ZFS_POOL_TIMEOUT_MS } from "../../src/real/timeouts.ts";
 import { ZfsFileSystem } from "../../src/real/zfsFileSystem.ts";
 import { readFixture } from "../support/fixture.ts";
 import { RecordingRunner } from "../support/recordingRunner.ts";
@@ -347,6 +348,96 @@ describe("ZfsFileSystem layout and members", () => {
     const [pool] = await new ZfsFileSystem({ runner, blockDevices }).listImportedPools();
     expect(pool?.layout).toBe("other");
     expect(pool?.members.map((member) => member.vdevGuid)).toEqual(["111222333444555666", "222333444555666777"]);
+  });
+
+  /** The config tree of `vault` while its side on `sdc1` is replaced by `sdd1`, by path under the test's `/dev`. */
+  const statusLines = () => [
+    "\t  mirror-0  ONLINE  0 0 0",
+    `\t    ${path.join(blockDevices.devRoot, "sdb1")}  ONLINE  0 0 0`,
+    "\t    replacing-1  ONLINE  0 0 0",
+    `\t      ${path.join(blockDevices.devRoot, "sdc1")}  ONLINE  3 0 12`,
+    `\t      ${path.join(blockDevices.devRoot, "sdd1")}  ONLINE  0 0 0  (resilvering)`,
+  ];
+
+  describe("a side being replaced", () => {
+    const replacingLabel = readFixture("zdb/label-mirror-replacing.txt");
+    /** The same label read from another leaf: only its own guid differs. */
+    const labelOf = (guid: string) => replacingLabel.replace(/^ {4}guid: 333444555666777888$/m, `    guid: ${guid}`);
+    const guidLines = [
+      "\t  5550001112223334445  ONLINE  0 0 0",
+      "\t    111222333444555666  ONLINE  0 0 0",
+      "\t    4040404040404040404  ONLINE  0 0 0",
+      "\t      222333444555666777  ONLINE  3 0 12",
+      "\t      333444555666777888  ONLINE  0 0 0",
+    ];
+
+    it("is a mirror with its three leaves as members, the old and new leaf of the side on different disks", async () => {
+      const runner = hostWith(
+        { sdb1: labelOf("111222333444555666"), sdc1: labelOf("222333444555666777"), sdd1: replacingLabel },
+        { list: "vault\t9876543210987654321\t100\t10\t90\tONLINE\n", status: statusTree(statusLines()) },
+      );
+      const [pool] = await new ZfsFileSystem({ runner, blockDevices }).listImportedPools();
+      expect(pool).toMatchObject({ devices: ["sdb", "sdc", "sdd"], layout: "mirror", absentMembers: [] });
+      expect(pool?.members.map((member) => [member.vdevGuid, member.disk])).toEqual([
+        ["111222333444555666", "sdb"],
+        ["222333444555666777", "sdc"],
+        ["333444555666777888", "sdd"],
+      ]);
+    });
+
+    it("reads each leaf's side of the replacing vdev into the status", async () => {
+      const runner = new RecordingRunner().reply({ stdout: statusTree(statusLines()) }).reply({ stdout: statusTree(guidLines) });
+      const { members } = await new ZfsFileSystem({ runner, blockDevices }).poolStatus("vault");
+      expect(members.map(({ vdevGuid, device, replacing, checksumErrors }) => [vdevGuid, device, replacing, checksumErrors])).toEqual([
+        ["111222333444555666", "sdb", null, 0],
+        ["222333444555666777", "sdc", "old", 12],
+        ["333444555666777888", "sdd", "new", 0],
+      ]);
+    });
+
+    it("replaces by the old leaf's GUID, never -f, and answers the new leaf's GUID from the leaf the device resolves to", async () => {
+      const runner = new RecordingRunner()
+        .reply({})
+        .reply({ stdout: statusTree(statusLines()) })
+        .reply({ stdout: statusTree(guidLines) });
+      const ref = `/dev/disk/by-partuuid/${UUID_D}`;
+      const added = await new ZfsFileSystem({ runner, blockDevices }).replaceMirrorDevice("vault", "222333444555666777", ref);
+      expect(added).toEqual({ vdevGuid: "333444555666777888" });
+      expect(runner.argvs).toEqual([
+        ["zpool", "replace", "vault", "222333444555666777", ref],
+        ["zpool", "status", "-P", "-L", "-p", "vault"],
+        ["zpool", "status", "-g", "-p", "vault"],
+      ]);
+      expect(runner.calls[0]?.options.timeoutMs).toBe(ZFS_POOL_TIMEOUT_MS);
+    });
+
+    it("attaches to a Single pool's leaf and finds the new leaf on a partition of the Whole disk it was given", async () => {
+      await symlink("../../sdc", path.join(blockDevices.devRoot, "disk/by-id/usb-Toshiba_Canvio-0:0"));
+      const runner = new RecordingRunner()
+        .reply({})
+        .reply({
+          stdout: statusTree([
+            "\t  mirror-0  ONLINE  0 0 0",
+            `\t    ${path.join(blockDevices.devRoot, "sdb1")}  ONLINE  0 0 0`,
+            `\t    ${path.join(blockDevices.devRoot, "sdc1")}  ONLINE  0 0 0  (resilvering)`,
+          ]),
+        })
+        .reply({ stdout: statusTree(["\t  77  ONLINE  0 0 0", "\t    31  ONLINE  0 0 0", "\t    32  ONLINE  0 0 0"]) });
+      const ref = "/dev/disk/by-id/usb-Toshiba_Canvio-0:0";
+      const added = await new ZfsFileSystem({ runner, blockDevices }).attachMirrorDevice("vault", "31", ref);
+      expect(added).toEqual({ vdevGuid: "32" });
+      expect(runner.argvs[0]).toEqual(["zpool", "attach", "vault", "31", ref]);
+    });
+
+    it("fails when the status shows no leaf on the device", async () => {
+      const runner = new RecordingRunner()
+        .reply({})
+        .reply({ stdout: statusTree([`\t  ${path.join(blockDevices.devRoot, "sdb1")}  ONLINE  0 0 0`]) })
+        .reply({ stdout: statusTree(["\t  31  ONLINE  0 0 0"]) });
+      await expect(
+        new ZfsFileSystem({ runner, blockDevices }).attachMirrorDevice("vault", "31", `/dev/disk/by-partuuid/${UUID_D}`),
+      ).rejects.toBeInstanceOf(ZfsOperationFailed);
+    });
   });
 
   it("names each status member's disk, as the listings resolve devices, and a file-backed leaf by its path", async () => {

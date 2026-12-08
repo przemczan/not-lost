@@ -77,6 +77,7 @@ export class FakeZfsHost {
       layout: layout ?? defaultLayout(poolMembers, absentMembers),
       members: poolMembers,
       absentMembers: [...absentMembers],
+      replacements: [],
       datasets: new Map(),
       scan: null,
     };
@@ -112,15 +113,24 @@ export class FakeZfsHost {
 
   /**
    * Moves a seeded pool's running scan on: to `progress` (0 to 1), or to its end with `finish`, which sets progress 1
-   * and `finishedAt` to the clock's time. Throws when none runs.
+   * and `finishedAt` to the clock's time, and for a resilver detaches the old leaves being replaced (`finishResilver`).
+   * Throws when none runs.
    */
   advanceScan(poolName: string, { progress, finish = false }: { readonly progress?: number; readonly finish?: boolean }): void {
     const pool = this.requirePool(poolName);
     const scan = pool.scan;
     if (scan?.state !== "running") throw new Error(`No scan runs on seeded pool ${poolName}.`);
-    pool.scan = finish
-      ? { ...scan, state: "finished", progress: 1, finishedAt: this.state.now() }
-      : { ...scan, progress: Math.min(1, Math.max(0, progress ?? scan.progress)) };
+    if (finish && scan.kind === "resilver") this.state.finishResilver(pool);
+    else if (finish) pool.scan = { ...scan, state: "finished", progress: 1, finishedAt: this.state.now() };
+    else pool.scan = { ...scan, progress: Math.min(1, Math.max(0, progress ?? scan.progress)) };
+  }
+
+  /**
+   * Ends the resilver `attachMirrorDevice` or `replaceMirrorDevice` started (`advanceScan` with `finish` does the
+   * same): the scan finished, and each old leaf being replaced detached, as ZFS does. Throws when no resilver runs.
+   */
+  finishResilver(poolName: string): void {
+    this.state.finishResilver(this.requirePool(poolName));
   }
 
   /**

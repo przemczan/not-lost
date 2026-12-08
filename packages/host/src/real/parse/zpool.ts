@@ -9,11 +9,18 @@ export interface VdevRow {
   readonly name: string;
   readonly state: string;
   readonly rest: string;
+  /**
+   * A leaf's side of the `replacing-N` vdev it is in: `"old"` for its first child, the leaf leaving, `"new"` for a
+   * later one; `null` outside one. Read by name, so a `-g` tree, which names that vdev by its GUID, gives `null`.
+   */
+  readonly replacing: "old" | "new" | null;
 }
+
+const REPLACING_VDEV = /^replacing-\d+$/;
 
 /**
  * The leaf rows of the config tree that `zpool import` and `zpool status` print after `config:`, in order. The pool
- * itself, groups such as `mirror-0` and the `logs` or `spares` headings are not leaves.
+ * itself, groups such as `mirror-0` and `replacing-1`, and the `logs` or `spares` headings are not leaves.
  */
 export function parseLeafRows(text: string): VdevRow[] {
   const afterConfig = text.split(/^\s*config:.*$/m)[1] ?? "";
@@ -21,7 +28,19 @@ export function parseLeafRows(text: string): VdevRow[] {
     const match = VDEV_LINE.exec(line);
     return match ? [{ depth: (match[1] ?? "").length, name: match[2] ?? "", state: match[3] ?? "", rest: match[4] ?? "" }] : [];
   });
-  return rows.filter((row, index) => row.depth > 0 && (rows[index + 1]?.depth ?? 0) <= row.depth);
+  // The rows above the current one, each with how many children it has had so far.
+  const ancestors: { depth: number; name: string; children: number }[] = [];
+  const leaves: VdevRow[] = [];
+  for (const [index, row] of rows.entries()) {
+    while ((ancestors.at(-1)?.depth ?? -1) >= row.depth) ancestors.pop();
+    const parent = ancestors.at(-1);
+    const position = parent === undefined ? 0 : parent.children++;
+    ancestors.push({ depth: row.depth, name: row.name, children: 0 });
+    if (row.depth === 0 || (rows[index + 1]?.depth ?? 0) > row.depth) continue;
+    const replacing = parent !== undefined && REPLACING_VDEV.test(parent.name) ? (position === 0 ? "old" : "new") : null;
+    leaves.push({ ...row, replacing });
+  }
+  return leaves;
 }
 
 /**

@@ -2,7 +2,7 @@ import type { PoolSummary, RunPage, RunSummary } from "@notlost/contracts";
 import { Alert } from "@notlost/design-system";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { poolPath } from "../pools/index.ts";
+import { LostMirrorDisk, poolPath } from "../pools/index.ts";
 import {
   dropNotice,
   errorMessage,
@@ -112,7 +112,12 @@ export function MirrorNotices({ troubles }: { readonly troubles: readonly Mirror
   return (
     <section aria-label="Pool notices" className="flex flex-col gap-3">
       {troubles.map(({ pool, title, message }) => (
-        <Alert key={pool.id} tone="warning" title={title}>
+        <Alert
+          key={pool.id}
+          tone="warning"
+          title={title}
+          action={pool.problem?.code === "pool-incomplete" ? <LostMirrorDisk pool={pool} /> : undefined}
+        >
           <span className="flex flex-col gap-1.5">
             <span>{message}</span>
             <Link to={poolPath(pool.id)} className={linkClass}>

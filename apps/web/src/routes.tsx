@@ -12,6 +12,7 @@ import { AppFrame } from "./frame/app-frame.tsx";
 import { OverviewPage } from "./overview/overview-page.tsx";
 import { NotFoundPage } from "./pages/not-found-page.tsx";
 import { PoolLayout } from "./pools/pool-layout.tsx";
+import { MirrorDiskPage } from "./pools/mirror/mirror-disk-page.tsx";
 import { PoolOverviewPage } from "./pools/pool-overview-page.tsx";
 import { PoolSettingsPage } from "./pools/pool-settings-page.tsx";
 import { PoolFilesPage, PoolJobsPage, PoolSnapshotsPage } from "./pools/pool-tab-pages.tsx";
@@ -76,6 +77,9 @@ export const appRoutes: RouteObject[] = [
                       { path: "settings", element: <PoolSettingsPage /> },
                     ],
                   },
+                  // Add a mirror disk and Replace a mirror disk, laid out like Prepare a disk rather than as a tab.
+                  { path: "mirror/add", element: <MirrorDiskPage key="add" mode="add" /> },
+                  { path: "mirror/replace", element: <MirrorDiskPage key="replace" mode="replace" /> },
                 ],
               },
               {

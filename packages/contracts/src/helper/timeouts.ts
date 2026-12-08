@@ -14,6 +14,8 @@ const SLOW_OPERATIONS: ReadonlySet<HelperOperationName> = new Set<HelperOperatio
   "disk.wipe",
   "pool.create",
   "pool.destroy",
+  "pool.attachMirrorDisk",
+  "pool.replaceMirrorDisk",
 ]);
 
 /**

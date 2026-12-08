@@ -11,6 +11,11 @@ export interface ParsedStatusLeaf {
   readonly checksumErrors: number;
   /** Its device is gone: it is shown by its GUID or with `was <path>`, or it is unavailable or removed. */
   readonly missing: boolean;
+  /**
+   * Its side of the `replacing-N` vdev it is in: `"old"` its first child, `"new"` a later one, `null` outside one.
+   * Read with `-P` only: `-g` names that vdev by its GUID, so every leaf of a `-g` tree has `null`.
+   */
+  readonly replacing: "old" | "new" | null;
 }
 
 export interface ParsedPoolStatus {
@@ -144,7 +149,7 @@ export function parseScan(text: string | undefined): PoolScan | null {
 }
 
 function parseLeaves(block: string): ParsedStatusLeaf[] {
-  return parseLeafRows(block).map(({ name, state: stateText, rest }) => {
+  return parseLeafRows(block).map(({ name, state: stateText, rest, replacing }) => {
     const counts = COUNTS.exec(rest);
     const state = healthState(stateText);
     const note = counts?.[4] ?? rest.trim();
@@ -155,6 +160,7 @@ function parseLeaves(block: string): ParsedStatusLeaf[] {
       writeErrors: parseNiceNumber(counts?.[2] ?? "0"),
       checksumErrors: parseNiceNumber(counts?.[3] ?? "0"),
       missing: /^\d+$/.test(name) || note.startsWith("was ") || state === "unavailable" || state === "removed",
+      replacing,
     };
   });
 }

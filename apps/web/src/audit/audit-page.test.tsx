@@ -59,6 +59,27 @@ describe("Audit log", () => {
     expect(screen.getByRole("columnheader", { name: "When (UTC)" })).toBeTruthy();
   });
 
+  it("names the mirror disk actions", async () => {
+    const entry = page().entries[0]!;
+    mockApi({
+      ...base,
+      "GET /api/audit": () =>
+        Response.json(
+          page({
+            entries: [
+              { ...entry, id: 4, action: "mirror-disk-replace", detail: "Replaced Backup B" },
+              { ...entry, id: 3, action: "mirror-disk-lost", detail: "Marked 5555 lost" },
+            ],
+          }),
+        ),
+    });
+    renderApp("/audit");
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("Replace mirror disk")).toBeTruthy();
+    expect(within(table).getByText("Mark mirror disk lost")).toBeTruthy();
+  });
+
   it("says nothing has been recorded when there are no entries", async () => {
     mockApi({ ...base, "GET /api/audit": () => Response.json(page({ entries: [], disks: [] })) });
     renderApp("/audit");

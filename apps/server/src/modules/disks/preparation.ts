@@ -52,6 +52,8 @@ interface HostRead {
   readonly createdPools: readonly CreatedPool[];
   /** Pools imported on the disk that have no Pool row and that the helper doesn't list as created: left by a helper restart. */
   readonly orphanPools: readonly CreatedPool[];
+  /** The added Pool a mirror disk flow attached the disk to, imported on it: Add disk links its new member. */
+  readonly attachedPools: readonly CreatedPool[];
   readonly poolsFound: readonly string[];
   readonly takenPoolNames: readonly string[];
 }
@@ -80,6 +82,8 @@ interface Preparation {
   additionId: string | null;
   /** The GUIDs Add disk confirms: the pools this preparation created. */
   ownGuids: ReadonlySet<string>;
+  /** The GUIDs of the added Pools a mirror disk flow attached this disk to (`noteAttached`). */
+  attachedGuids: ReadonlySet<string>;
 }
 
 const MiB = 1024 * 1024;
@@ -164,6 +168,15 @@ export class Preparations implements DiskPreparations {
     }
   }
 
+  /**
+   * Add a mirror disk or Replace attached this disk, being prepared, to the added Pool with this GUID (devices spec): the
+   * Pool holds the disk now, so it is in use, and Add disk goes on to link the Pool's new member.
+   */
+  noteAttached(busId: string, poolGuid: string): void {
+    const preparation = this.#preparation(busId);
+    preparation.attachedGuids = new Set([...preparation.attachedGuids, poolGuid]);
+  }
+
   async get(busId: string): Promise<DiskPreparation> {
     const preparation = this.#preparation(busId);
     // A step is running: what it last read, so the view never waits for it.
@@ -199,6 +212,7 @@ export class Preparations implements DiskPreparations {
       preparation.wholeDisk = null;
       preparation.rows = null;
       preparation.ownGuids = new Set();
+      preparation.attachedGuids = new Set();
     });
   }
 
@@ -332,7 +346,7 @@ export class Preparations implements DiskPreparations {
     const read = await this.#deps.queue.run(usbKey(busId), () => this.#refresh(preparation));
     requireDevice(read);
     // This preparation's pools, and after a helper restart the pools it left on the disk (Go on to Add disk).
-    const own = [...createdWithoutPool(this.#deps.db, read), ...read.orphanPools];
+    const own = [...createdWithoutPool(this.#deps.db, read), ...read.orphanPools, ...read.attachedPools];
     preparation.ownGuids = new Set([...preparation.ownGuids, ...own.map((pool) => pool.guid)]);
     preparation.adding = true;
     preparation.additionId = null;
@@ -392,6 +406,7 @@ export class Preparations implements DiskPreparations {
       beingPrepared: false,
       createdPools: [],
       orphanPools: [],
+      attachedPools: [],
       poolsFound: [],
       takenPoolNames: [],
     };
@@ -427,6 +442,9 @@ export class Preparations implements DiskPreparations {
     });
     const takenPoolNames = [...new Set(pools.map((pool) => pool.name))].toSorted();
     const onDisk = poolsOnDevice(pools, listed);
+    const attachedPools = onDisk
+      .filter((pool) => "health" in pool && preparation.attachedGuids.has(pool.guid))
+      .map((pool) => ({ name: pool.name, guid: pool.guid }));
     let layout: HostDiskLayout | null;
     let beingPrepared: boolean;
     let createdPools: CreatedPool[];
@@ -436,8 +454,9 @@ export class Preparations implements DiskPreparations {
       createdPools = answer.createdPools;
     } catch (error) {
       const orphans = orphansOf(db, onDisk, []);
-      // The helper restarted after Pools were created: they hold the disk, so it is in use, and only Add disk goes on.
-      if (!(isTargetRefusal(error, "target-in-use") && orphans.length > 0)) throw toPreparationError(error);
+      // The helper restarted after Pools were created, or a mirror disk flow attached the disk to an added Pool: they
+      // hold the disk, so it is in use, and only Add disk goes on.
+      if (!(isTargetRefusal(error, "target-in-use") && (orphans.length > 0 || attachedPools.length > 0))) throw toPreparationError(error);
       layout = null;
       beingPrepared = false;
       createdPools = [];
@@ -448,6 +467,7 @@ export class Preparations implements DiskPreparations {
       beingPrepared,
       createdPools,
       orphanPools: beingPrepared ? [] : orphansOf(db, onDisk, createdPools),
+      attachedPools,
       poolsFound: [...new Set([...onDisk.map((pool) => pool.name), ...(layout === null ? [] : zfsLabels(layout))])].toSorted(),
       takenPoolNames,
     };
@@ -487,7 +507,8 @@ export class Preparations implements DiskPreparations {
       };
     }
     const rows = this.#rows(preparation).map((row) => poolRow(row, [...read.createdPools, ...read.orphanPools]));
-    const startAgain = !read.beingPrepared && (read.orphanPools.length > 0 || preparation.wiped !== null);
+    const startAgain =
+      !read.beingPrepared && read.attachedPools.length === 0 && (read.orphanPools.length > 0 || preparation.wiped !== null);
     return {
       ...base,
       step: addition !== null ? "add" : stepOf(read, rows),
@@ -540,6 +561,7 @@ export class Preparations implements DiskPreparations {
         adding: false,
         additionId: null,
         ownGuids: new Set(),
+        attachedGuids: new Set(),
       };
       this.#preparations.set(busId, preparation);
     }
@@ -783,6 +805,7 @@ function poolRow(row: Row, created: readonly CreatedPool[]): PreparationPool {
 
 /** The first step not done (devices 0006). */
 function stepOf(read: HostRead, rows: readonly PreparationPool[]): PreparationStep {
+  if (read.attachedPools.length > 0) return "add";
   if (!read.beingPrepared) return read.orphanPools.length > 0 ? "add" : "wipe";
   if (rows.length === 0) return "partitions";
   return rows.every((row) => row.status === "created") ? "add" : "pools";

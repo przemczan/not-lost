@@ -6,11 +6,15 @@ import {
   Card,
   DataTable,
   DescriptionList,
+  Icon,
+  IconButton,
+  Menu,
   ProgressBar,
   QuotaMeter,
   type DataTableColumn,
 } from "@notlost/design-system";
-import { Link, useNavigate } from "react-router";
+import { useId } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import { ADD_DISK_PATH, errorMessage, formatSize, ImportAnyway, partitionLabel } from "../disks/index.ts";
 import { diskPath, DiskNextRun, DiskQueueCard, DiskRecentRuns } from "../sync/index.ts";
 import { formatTime, MISSING_VALUE } from "../ui/index.ts";
@@ -26,6 +30,40 @@ import {
 import { usePool } from "./pool-layout.tsx";
 import { usePoolStatusQuery } from "./pool-queries.ts";
 import type { PoolActions } from "./use-pool-actions.ts";
+import { LostMirrorDisk, lostMemberOf } from "./mirror/lost-mirror-disk.tsx";
+import { doneLines, isMirrorDiskDoneState, mirrorDiskPath } from "./mirror/mirror-labels.ts";
+
+/** "Missing" with since when below it, kept narrow so the disks' table fits its card. */
+function MissingSince({ since, tone }: { readonly since: string | null; readonly tone: "danger" | "warning" }) {
+  return (
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <Badge tone={tone}>Missing</Badge>
+      {since !== null && <span className="type-caption text-fg-3">since {formatTime(since)}</span>}
+    </span>
+  );
+}
+
+/**
+ * Why Add a mirror disk and Replace are disabled, or null when they aren't: the Pool asleep, a run using it, or a
+ * resilver copying onto one of its disks.
+ */
+function mirrorChangeBlock(pool: PoolDetail, actions: PoolActions): string | null {
+  const what = pool.layout === "single" ? "add a mirror disk" : "replace one of its disks";
+  if (!isPoolImported(pool.state)) {
+    // An incomplete Mirror can't be woken: its alert's Add a new mirror disk is the way on.
+    if (pool.problem?.code !== "pool-incomplete") return `Wake the pool first to ${what}.`;
+    return lostMemberOf(pool) === null
+      ? "Add its other disk first."
+      : "If its other disk is lost, use Add a new mirror disk above to replace it.";
+  }
+  if (actions.runActive) return `Wait for the run to end to ${what}.`;
+  if (actions.resilvering) return `Wait for the resilver to end to ${what}.`;
+  return null;
+}
+
+/** Whether a member is the disk being added or replaced in: on no Disk yet, and resilvering. */
+const isNewDisk = (member: PoolStatusMember, resilvering: boolean) =>
+  member.diskId === null && member.device !== null && (member.replacing === "new" || resilvering);
 
 function DiskName({
   diskId,
@@ -92,9 +130,12 @@ function PoolProblem({ pool, actions }: { readonly pool: PoolDetail; readonly ac
           tone="warning"
           title="Pool incomplete"
           action={
-            <Button variant="secondary" size="sm" onClick={() => void navigate(ADD_DISK_PATH)}>
-              Add disk
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" size="sm" onClick={() => void navigate(ADD_DISK_PATH)}>
+                Add disk
+              </Button>
+              <LostMirrorDisk pool={pool} />
+            </div>
           }
         >
           {problem.message}
@@ -148,54 +189,180 @@ function ActionErrors({ actions }: { readonly actions: PoolActions }) {
   );
 }
 
-/** A disk's state in the Status card; one the Pool was imported without says since when (devices 0007). */
-function MemberState({ member }: { readonly member: PoolStatusMember }) {
-  const since = member.missingSince === null ? null : `Missing since ${formatTime(member.missingSince)}`;
-  if (member.device === null) return <Badge tone="danger">{since ?? "Missing"}</Badge>;
+/**
+ * A disk's state in the Status card; one the Pool was imported without says since when (devices 0007). While a
+ * replace resilvers, the side that leaves is Being replaced and the new one Resilvering; so is a side coming back.
+ */
+function MemberState({ member, resilvering }: { readonly member: PoolStatusMember; readonly resilvering: boolean }) {
+  if (member.replacing === "old") return <Badge tone="warning">Being replaced</Badge>;
+  if (member.replacing === "new" || (resilvering && member.device !== null && member.missingSince !== null)) {
+    return <Badge tone="info">Resilvering</Badge>;
+  }
+  if (member.device === null) return <MissingSince since={member.missingSince} tone="danger" />;
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
+    <span className="inline-flex flex-col items-start gap-0.5">
       <Badge tone={healthStateTones[member.state]}>{healthStateLabels[member.state]}</Badge>
-      {since !== null && <span className="type-caption text-fg-3">{since}</span>}
+      {member.missingSince !== null && <span className="type-caption text-fg-3">Missing since {formatTime(member.missingSince)}</span>}
     </span>
   );
 }
 
-function memberColumns(pool: PoolDetail): DataTableColumn<PoolStatusMember>[] {
+/** Where Replace stands: blocked with the id of the line saying why, or not. */
+interface ChangeBlock {
+  readonly blocked: boolean;
+  readonly reasonId: string;
+}
+
+/**
+ * Replace on a row of a Mirror: the row's main action when its Disk is missing or has errors, else in its menu. Both
+ * go to Replace a mirror disk. While blocked the main button is disabled with why, and the menu, whose only item it
+ * is, isn't shown.
+ */
+function ReplaceAction({
+  pool,
+  vdevGuid,
+  name,
+  main,
+  block,
+}: {
+  readonly pool: PoolDetail;
+  readonly vdevGuid: string;
+  readonly name: string;
+  readonly main: boolean;
+  readonly block: ChangeBlock;
+}) {
+  const navigate = useNavigate();
+  const replace = () => void navigate(mirrorDiskPath(pool.id, "replace", vdevGuid));
+  if (main) {
+    return (
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={block.blocked}
+        aria-describedby={block.blocked ? block.reasonId : undefined}
+        aria-label={`Replace ${name}`}
+        onClick={replace}
+      >
+        Replace
+      </Button>
+    );
+  }
+  if (block.blocked) return null;
+  return (
+    <Menu
+      trigger={<IconButton icon={<Icon name="more-horizontal" />} label={`More actions for ${name}`} />}
+      items={[{ label: "Replace", onSelect: replace }]}
+    />
+  );
+}
+
+const hasErrors = (member: PoolStatusMember) => member.readErrors + member.writeErrors + member.checksumErrors > 0;
+
+/** A member's Disk; the disk being added or replaced in, on no Disk yet, is the New disk, with its kernel name. */
+function MemberDisk({ member, resilvering }: { readonly member: PoolStatusMember; readonly resilvering: boolean }) {
+  if (isNewDisk(member, resilvering)) {
+    return (
+      <span className="inline-flex flex-col items-start gap-0.5">
+        <span className="type-label text-fg-1">New disk</span>
+        <span className="type-caption text-fg-3">{member.device}</span>
+      </span>
+    );
+  }
+  return <DiskName diskId={member.diskId} label={member.diskLabel} fallback={member.device ?? "Unknown disk"} />;
+}
+
+function memberColumns(pool: PoolDetail, block: ChangeBlock): DataTableColumn<PoolStatusMember>[] {
   const stored = (member: PoolStatusMember) => pool.members.find((item) => item.diskId !== null && item.diskId === member.diskId);
+  const resilvering = pool.scan?.kind === "resilver";
   return [
     {
       key: "disk",
       header: "Disk",
-      render: (member) => <DiskName diskId={member.diskId} label={member.diskLabel} fallback={member.device ?? "Unknown disk"} />,
+      render: (member) => <MemberDisk member={member} resilvering={resilvering} />,
     },
     { key: "place", header: "Partition", render: (member) => placeOf(stored(member)) },
     {
       key: "state",
       header: "State",
-      render: (member) => <MemberState member={member} />,
+      wrap: true,
+      render: (member) => <MemberState member={member} resilvering={resilvering} />,
     },
     { key: "read", header: "Read", align: "right", mono: true, render: (member) => member.readErrors },
     { key: "write", header: "Write", align: "right", mono: true, render: (member) => member.writeErrors },
     { key: "checksum", header: "Checksum", align: "right", mono: true, render: (member) => member.checksumErrors },
+    ...(pool.layout === "mirror"
+      ? [
+          {
+            key: "actions",
+            header: "",
+            align: "right",
+            render: (member: PoolStatusMember) =>
+              member.replacing === null && (
+                <ReplaceAction
+                  pool={pool}
+                  vdevGuid={member.vdevGuid}
+                  name={member.diskLabel ?? member.device ?? "this disk"}
+                  main={member.device === null || member.missingSince !== null || hasErrors(member)}
+                  block={block}
+                />
+              ),
+          } satisfies DataTableColumn<PoolStatusMember>,
+        ]
+      : []),
   ];
 }
 
-const storedColumns: DataTableColumn<PoolMember>[] = [
-  {
-    key: "disk",
-    header: "Disk",
-    render: (member) => <DiskName diskId={member.diskId} label={member.diskLabel} fallback="A disk not added yet" />,
-  },
-  { key: "place", header: "Partition", render: (member) => placeOf(member) },
-  {
-    key: "missing",
-    header: "Missing",
-    render: (member) =>
-      member.missingSince === null ? null : <Badge tone="warning">Missing since {formatTime(member.missingSince)}</Badge>,
-  },
-];
+function storedColumns(pool: PoolDetail, block: ChangeBlock): DataTableColumn<PoolMember>[] {
+  const columns: DataTableColumn<PoolMember>[] = [
+    {
+      key: "disk",
+      header: "Disk",
+      render: (member) => <DiskName diskId={member.diskId} label={member.diskLabel} fallback="A disk not added yet" />,
+    },
+    { key: "place", header: "Partition", render: (member) => placeOf(member) },
+    // Only when a disk is missing: an empty column says nothing.
+    ...(pool.members.some((member) => member.missingSince !== null)
+      ? [
+          {
+            key: "missing",
+            header: "Missing",
+            wrap: true,
+            render: (member: PoolMember) =>
+              member.missingSince === null ? null : <MissingSince since={member.missingSince} tone="warning" />,
+          } satisfies DataTableColumn<PoolMember>,
+        ]
+      : []),
+  ];
+  if (pool.layout !== "mirror") return columns;
+  return [
+    ...columns,
+    {
+      key: "actions",
+      header: "",
+      align: "right",
+      render: (member) =>
+        member.vdevGuid !== null && (
+          <ReplaceAction
+            pool={pool}
+            vdevGuid={member.vdevGuid}
+            name={member.diskLabel ?? "this disk"}
+            main={member.missingSince !== null}
+            block={block}
+          />
+        ),
+    },
+  ];
+}
 
-function ImportedStatus({ pool, status }: { readonly pool: PoolDetail; readonly status: PoolStatusView }) {
+function ImportedStatus({
+  pool,
+  status,
+  block,
+}: {
+  readonly pool: PoolDetail;
+  readonly status: PoolStatusView;
+  readonly block: ChangeBlock;
+}) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -204,7 +371,13 @@ function ImportedStatus({ pool, status }: { readonly pool: PoolDetail; readonly 
         </Badge>
         <span className="type-caption text-fg-3">Read {formatTime(status.readAt)}</span>
       </div>
-      <DataTable columns={memberColumns(pool)} rows={[...status.members]} rowKey="vdevGuid" density="compact" caption="The pool's disks" />
+      <DataTable
+        columns={memberColumns(pool, block)}
+        rows={[...status.members]}
+        rowKey="vdevGuid"
+        density="compact"
+        caption="The pool's disks"
+      />
       {status.dataErrors === 0 ? (
         <p className="m-0 type-body text-fg-2">{damagedFilesLine(0)}</p>
       ) : (
@@ -218,14 +391,39 @@ function ImportedStatus({ pool, status }: { readonly pool: PoolDetail; readonly 
   );
 }
 
-function StatusCard({ pool }: { readonly pool: PoolDetail }) {
+/** Add a mirror disk, in the Status card's header of a Single Pool; disabled with why while blocked. */
+function AddMirrorDisk({ pool, block }: { readonly pool: PoolDetail; readonly block: ChangeBlock }) {
+  const navigate = useNavigate();
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      disabled={block.blocked}
+      aria-describedby={block.blocked ? block.reasonId : undefined}
+      onClick={() => void navigate(mirrorDiskPath(pool.id, "add"))}
+    >
+      Add a mirror disk
+    </Button>
+  );
+}
+
+function StatusCard({ pool, actions }: { readonly pool: PoolDetail; readonly actions: PoolActions }) {
   const query = usePoolStatusQuery(pool);
+  const reasonId = useId();
   const status = query.data?.status ?? null;
   const imported = isPoolImported(pool.state);
+  const offers = pool.layout === "single" || pool.members.some((member) => member.vdevGuid !== null);
+  const reason = mirrorChangeBlock(pool, actions);
+  const block: ChangeBlock = { blocked: reason !== null, reasonId };
   return (
-    <Card title="Status">
+    <Card title="Status" actions={pool.layout === "single" ? <AddMirrorDisk pool={pool} block={block} /> : undefined}>
+      {reason !== null && offers && (
+        <p id={reasonId} className="m-0 mb-3 type-caption text-fg-3">
+          {reason}
+        </p>
+      )}
       {imported && status !== null ? (
-        <ImportedStatus pool={pool} status={status} />
+        <ImportedStatus pool={pool} status={status} block={block} />
       ) : imported && query.isError ? (
         <Alert tone="danger" title="Couldn't read the pool's status">
           {errorMessage(query.error)}
@@ -236,13 +434,18 @@ function StatusCard({ pool }: { readonly pool: PoolDetail }) {
       ) : (
         <div className="flex flex-col gap-3">
           <DataTable
-            columns={storedColumns}
+            columns={storedColumns(pool, block)}
             rows={[...pool.members]}
             rowKey={(member) => member.vdevGuid ?? member.diskId ?? member.partitionUuid ?? "member"}
             density="compact"
             caption="The pool's disks"
           />
-          <p className="m-0 type-body text-fg-3">Wake the pool to read its status.</p>
+          <p className="m-0 type-body text-fg-3">
+            {/* An incomplete Mirror can't be woken: the line above says what to do instead. */}
+            {pool.problem?.code === "pool-incomplete"
+              ? "Its status is read once both its disks are in the pool."
+              : "Wake the pool to read its status."}
+          </p>
         </div>
       )}
     </Card>
@@ -362,17 +565,36 @@ function DetailsCard({ pool }: { readonly pool: PoolDetail }) {
   );
 }
 
+/** What Add a mirror disk or Replace did, passed by its page on Done; dismissed, it is gone from the history entry. */
+function MirrorDiskDoneAlert() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const state: unknown = location.state;
+  if (!isMirrorDiskDoneState(state)) return null;
+  const { title, lines } = doneLines(state.mirrorDiskDone);
+  return (
+    <Alert tone="success" title={title} onClose={() => void navigate(location.pathname, { replace: true, state: null })}>
+      {lines.map((line) => (
+        <span key={line} className="block">
+          {line}
+        </span>
+      ))}
+    </Alert>
+  );
+}
+
 /** `/pools/:poolId`: the Pool's state, disks and errors, scrub, queue, recent runs, space and identity. */
 export function PoolOverviewPage() {
   const { pool, actions } = usePool();
   const queueDisk = pool.members.find((member) => member.diskId !== null)?.diskId ?? null;
   return (
     <div className="flex flex-col gap-4">
+      <MirrorDiskDoneAlert />
       <PoolProblem pool={pool} actions={actions} />
       <ActionErrors actions={actions} />
       <div className="grid items-start gap-4 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
-          <StatusCard pool={pool} />
+          <StatusCard pool={pool} actions={actions} />
           <ScrubCard pool={pool} actions={actions} />
           {queueDisk !== null && <DiskQueueCard diskId={queueDisk} poolId={pool.id} />}
           <DiskRecentRuns poolId={pool.id} />

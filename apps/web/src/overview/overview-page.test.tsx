@@ -412,6 +412,41 @@ describe("Overview", () => {
     expect(screen.queryByText("All quiet")).toBeNull();
   });
 
+  it("offers Add a new mirror disk on an incomplete Mirror: it marks the other disk lost, wakes the pool and goes on to Replace", async () => {
+    const at = "2026-12-07T09:00:00.000Z";
+    const [first] = makePool().members;
+    const incomplete = makePool({
+      id: "p3",
+      name: "vault",
+      layout: "mirror",
+      members: [
+        { ...first!, vdevGuid: "111" },
+        { ...first!, diskId: null, diskLabel: null, vdevGuid: "222" },
+      ],
+      problem: { code: "pool-incomplete", message: "Pool vault is mirrored, but its other disk isn't added yet.", at },
+    });
+    const { calls } = api({
+      disks: [makeDisk({ pools: [incomplete] })],
+      extra: {
+        "POST /api/pools/p3/members/222/lost": () => new Response(null, { status: 204 }),
+        "POST /api/pools/p3/wake": () => new Response(null, { status: 202 }),
+      },
+    });
+    const router = renderApp("/");
+
+    const notices = within(await screen.findByRole("region", { name: "Pool notices" }));
+    fireEvent.click(notices.getByRole("button", { name: "Add a new mirror disk" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "vault's other disk is lost" }));
+    expect(dialog.getByText(/If the other disk holds anything newer than this one, it is lost\./)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Treat it as lost" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/pools/p3/mirror/replace"));
+    expect(router.state.location.search).toBe("?member=222");
+    const posted = calls.filter((call) => call.method === "POST").map((call) => call.url);
+    expect(posted).toContain("/api/pools/p3/members/222/lost");
+    expect(posted).toContain("/api/pools/p3/wake");
+  });
+
   it("asks for the notices again when a run ends", async () => {
     const { calls, state } = api({ active: [makeRun()] });
     renderApp("/");

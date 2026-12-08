@@ -131,9 +131,10 @@ describe("Prepare a disk", () => {
       const wd = await screen.findByRole<HTMLInputElement>("radio", { name: /WD Elements 25A3/ });
       expect(screen.getByText(/4\.0 TB · Port 2-1 · Serial WX44 · 2 partitions: ext4, ntfs/)).toBeTruthy();
       expect(screen.getByText(/1 partition · 1 ZFS pool: old-backup/)).toBeTruthy();
-      expect(screen.getByText(/Added as Backup A\./)).toBeTruthy();
-      expect(screen.getByText(/In use: mounted at \/media\/usb\./)).toBeTruthy();
-      expect(screen.getByText(/Holds the system\./)).toBeTruthy();
+      // Each reason on its own line, apart from the disk's facts.
+      expect(screen.getByText("Added as Backup A")).toBeTruthy();
+      expect(screen.getByText("In use: mounted at /media/usb")).toBeTruthy();
+      expect(screen.getByText("Holds the system")).toBeTruthy();
       expect(screen.getByRole<HTMLInputElement>("radio", { name: /Seagate/ }).disabled).toBe(true);
       expect(screen.getByRole<HTMLInputElement>("radio", { name: /SanDisk/ }).disabled).toBe(true);
       expect(screen.getByRole<HTMLButtonElement>("button", { name: "Continue" }).disabled).toBe(true);

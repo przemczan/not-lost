@@ -39,11 +39,11 @@ async function filePools() {
   const zpool = (...args: string[]) => runChecked(runner, ["zpool", ...args], { timeoutMs: 120_000 });
   const zfs = (...args: string[]) => runChecked(runner, ["zfs", ...args], { timeoutMs: 60_000 });
 
-  const sparseFile = async (name: string) => {
+  const sparseFile = async (name: string, sizeBytes = POOL_SIZE_BYTES) => {
     const file = path.join(directory, `${name}.img`);
     // `truncate` opens the file for update, so it must exist first; growing it then leaves it sparse.
     await writeFile(file, "", { flag: "wx" });
-    await truncate(file, POOL_SIZE_BYTES);
+    await truncate(file, sizeBytes);
     return file;
   };
   const poolGuid = async (name: string) => (await runChecked(runner, ["zpool", "get", "-Hp", "-o", "value", "guid", name])).stdout.trim();
@@ -95,11 +95,11 @@ async function filePools() {
     },
     /**
      * A loop device on a sparse file, attached with `--partscan`, with one GPT partition of the ZFS type, by its
-     * `/dev/disk/by-partuuid/` link once udev made it.
+     * `/dev/disk/by-partuuid/` link once udev made it. Twice a file vdev's size, so it can replace one.
      */
     blankDevice: async () => {
       const poolName = newPoolName();
-      const file = await sparseFile(`${poolName}-disk`);
+      const file = await sparseFile(`${poolName}-disk`, 2 * POOL_SIZE_BYTES);
       const loop = (await runChecked(runner, ["losetup", "--find", "--show", "--partscan", file], { timeoutMs: 60_000 })).stdout.trim();
       if (!LOOP_DEVICE.test(loop)) throw new Error(`losetup attached ${JSON.stringify(loop)}, not a loop device.`);
       loopDevices.push(loop);
@@ -111,19 +111,20 @@ async function filePools() {
       return { device: `/dev/disk/by-partuuid/${uuid}`, poolName };
     },
     cleanup: async () => {
-      // A pool a case left on a loop device goes first, or its device can't be detached. Each name is exactly one
-      // this harness gave out; one that was never made or is already destroyed makes the destroy fail, harmlessly.
+      // A pool a case left on a loop device goes first, or its device can't be detached; a file-backed one may hold a
+      // loop device too, once a case attached or replaced one in it. Each name is exactly one this harness gave out;
+      // one that was never made or is already destroyed makes the destroy fail, harmlessly.
       for (const name of portPools) {
         await runner.run(["zpool", "destroy", "-f", name], { timeoutMs: 120_000 });
         // ZFS made the default mountpoint `/<name>`; removed only when empty.
         await rmdir(path.join("/", name)).catch(() => undefined);
       }
-      for (const loop of loopDevices) await runner.run(["losetup", "--detach", loop], { timeoutMs: 60_000 });
       for (const name of created) {
         // Exported pools must be imported to be destroyed. Both names are exactly one this harness created.
         await runner.run(["zpool", "import", "-f", "-d", directory, name], { timeoutMs: 120_000 });
         await runner.run(["zpool", "destroy", "-f", name], { timeoutMs: 120_000 });
       }
+      for (const loop of loopDevices) await runner.run(["losetup", "--detach", loop], { timeoutMs: 60_000 });
       await rm(directory, { recursive: true, force: true });
     },
   };

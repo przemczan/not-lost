@@ -2,7 +2,7 @@ import type { DiskPreparation, HostPartition } from "@notlost/contracts";
 import { Alert, Button, DataTable, type DataTableColumn } from "@notlost/design-system";
 import { MISSING_VALUE } from "../../ui/index.ts";
 import { formatSize } from "../format-bytes.ts";
-import { type BackOut, StepCard, Working } from "./step-card.tsx";
+import { type BackOut, StepCard, type StepPlace, Working } from "./step-card.tsx";
 
 /** What the helper does in a wipe, in order. */
 export const WIPE_STEPS = ["Clearing ZFS labels", "Removing signatures", "Clearing the partition table", "Checking it is empty"] as const;
@@ -30,14 +30,16 @@ export interface WipeStepProps {
   /** The host's message when the wipe failed. */
   readonly failure: string | null;
   readonly backOut: BackOut;
+  /** The step's name and number in another flow; Prepare's own when left out. */
+  readonly place?: StepPlace;
 }
 
 /** Wipe: the disk's layout as read, what a wipe does, and Wipe disk…, through the typed confirmation. */
-export function WipeStep({ preparation, onWipe, running, failure, backOut }: WipeStepProps) {
+export function WipeStep({ preparation, onWipe, running, failure, backOut, place }: WipeStepProps) {
   const { partitions, poolsFound } = preparation;
   return (
     <StepCard
-      step="wipe"
+      step={place ?? "wipe"}
       backOut={backOut}
       actions={
         <Button variant="danger" disabled={running} onClick={onWipe}>

@@ -132,6 +132,8 @@ export const hostPoolStatusMemberSchema = z.strictObject({
   readErrors: z.number().int().nonnegative(),
   writeErrors: z.number().int().nonnegative(),
   checksumErrors: z.number().int().nonnegative(),
+  /** The leaf's side of a `replacing` vdev while ZFS resilvers onto a new device; null outside one (platform 0015). */
+  replacing: z.enum(["old", "new"]).nullable(),
 });
 
 export const hostPoolScanSchema = z.strictObject({
@@ -225,6 +227,13 @@ export const poolDeviceSchema = z.strictObject({
 });
 export type PoolDevice = z.infer<typeof poolDeviceSchema>;
 
+/** A leaf vdev's GUID as ZFS prints it: decimal text, never 0. */
+export const vdevGuidSchema = z.string().regex(/^[1-9]\d{0,19}$/);
+
+/** The new side of a mirror: always the Whole disk of a disk being prepared (devices 0006). */
+export const mirrorDiskDeviceSchema = z.strictObject({ busId: busIdSchema, partition: z.literal("whole") });
+export type MirrorDiskDevice = z.infer<typeof mirrorDiskDeviceSchema>;
+
 /** The disk a `disk.wipe` named, as the audit log records a disk that has no `disks` row (platform 0016). */
 export const wipedDiskSchema = z.strictObject({
   busId: z.string(),
@@ -244,7 +253,14 @@ export const wipeGoesSchema = z.strictObject({
 export type WipeGoes = z.infer<typeof wipeGoesSchema>;
 
 /** The operations `confirmation.issue` issues for (platform 0016). Later Tasks add theirs here and a preview below. */
-export const confirmationOperationSchema = z.enum(["dataset.destroy", "zvol.destroy", "zvol.resize", "disk.wipe", "pool.destroy"]);
+export const confirmationOperationSchema = z.enum([
+  "dataset.destroy",
+  "zvol.destroy",
+  "zvol.resize",
+  "disk.wipe",
+  "pool.destroy",
+  "pool.replaceMirrorDisk",
+]);
 export type ConfirmationOperation = z.infer<typeof confirmationOperationSchema>;
 
 /** The target each confirmed operation takes, keyed by operation. */
@@ -256,6 +272,8 @@ export const confirmationRequestSchema = z.discriminatedUnion("operation", [
   /** A USB disk by its bus id. */
   z.strictObject({ operation: z.literal("disk.wipe"), target: busIdSchema }),
   z.strictObject({ operation: z.literal("pool.destroy"), target: poolNameSchema }),
+  /** The pool, the leaf that leaves by its vdev GUID, and the USB disk being prepared that takes its place. */
+  z.strictObject({ operation: z.literal("pool.replaceMirrorDisk"), target: poolNameSchema, member: vdevGuidSchema, busId: busIdSchema }),
 ]);
 export type ConfirmationRequestArguments = z.infer<typeof confirmationRequestSchema>;
 
@@ -309,6 +327,20 @@ export const poolDestroyPreviewSchema = z.strictObject({
 });
 export type PoolDestroyPreview = z.infer<typeof poolDestroyPreviewSchema>;
 
+export const mirrorDiskReplacePreviewSchema = z.strictObject({
+  operation: z.literal("pool.replaceMirrorDisk"),
+  pool: z.string(),
+  guid: z.string(),
+  /**
+   * The side that leaves: its vdev GUID, and its disk by its model, else its USB product name, else its bus id, as
+   * `pool.destroy` names disks; `disk` is null for a missing side.
+   */
+  leaving: z.strictObject({ vdevGuid: z.string(), disk: z.string().nullable() }),
+  /** The disk being prepared that takes its place. */
+  newDisk: wipedDiskSchema,
+});
+export type MirrorDiskReplacePreview = z.infer<typeof mirrorDiskReplacePreviewSchema>;
+
 /** What the helper shows of a confirmed operation's target, keyed by operation. */
 export const confirmationPreviewSchema = z.discriminatedUnion("operation", [
   datasetDestroyPreviewSchema,
@@ -316,6 +348,7 @@ export const confirmationPreviewSchema = z.discriminatedUnion("operation", [
   zvolResizePreviewSchema,
   diskWipePreviewSchema,
   poolDestroyPreviewSchema,
+  mirrorDiskReplacePreviewSchema,
 ]);
 export type ConfirmationPreview = z.infer<typeof confirmationPreviewSchema>;
 
@@ -441,6 +474,32 @@ export const helperOperations = {
     true,
     z.strictObject({ pool: poolNameSchema, confirmation: confirmationArgument.optional() }),
     z.strictObject({ ok: z.boolean(), message: z.string().nullable(), guid: z.string() }),
+  ),
+  /**
+   * `zpool attach` of a Whole disk being prepared to the only leaf of an imported Single pool, making it a two-way
+   * mirror; never `-f` (helper spec, pool.attachMirrorDisk). Answers the new leaf's vdev GUID.
+   */
+  "pool.attachMirrorDisk": operation(
+    "unary",
+    true,
+    z.strictObject({ pool: poolNameSchema, member: vdevGuidSchema, device: mirrorDiskDeviceSchema }),
+    z.strictObject({ vdevGuid: z.string() }),
+  ),
+  /**
+   * `zpool replace` of a present or missing leaf of an imported two-way mirror with a Whole disk being prepared, after
+   * a typed confirmation (platform 0016); never `-f`. Answers once the command ran, `ok: false` with the host's
+   * message when it failed (`vdevGuid` null then); a refusal before any command is an error instead.
+   */
+  "pool.replaceMirrorDisk": operation(
+    "unary",
+    true,
+    z.strictObject({
+      pool: poolNameSchema,
+      member: vdevGuidSchema,
+      device: mirrorDiskDeviceSchema,
+      confirmation: confirmationArgument.optional(),
+    }),
+    z.strictObject({ ok: z.boolean(), message: z.string().nullable(), vdevGuid: z.string().nullable() }),
   ),
   "pool.importForce": operation("unary", true, guid, nothing),
   "pool.export": operation("unary", true, pool, nothing),

@@ -22,6 +22,7 @@ import {
   listPoolMembers,
   listPools,
   listPoolsOnDisk,
+  markMemberLost,
   markMemberMissing,
   migrate,
   moveDatasetRetention,
@@ -32,6 +33,7 @@ import {
   recordHealth,
   recordPoolSpace,
   removePool,
+  removePoolMember,
   saveDatasetRetention,
   savePoolRetention,
   setPoolLayout,
@@ -397,6 +399,64 @@ describe("removePool", () => {
 
     expect(getSyncRun(database.db, "r1")).toMatchObject({ poolId: null, poolName: "tank", diskLabel: "Photos" });
     expect(getSyncRun(database.db, "r2")).toMatchObject({ poolId: "p2" });
+  });
+});
+
+describe("removePoolMember", () => {
+  it("forgets the leaving side's Disk when it holds no other Pool", () => {
+    addTwoDisks();
+    addDisk(database.db, { disk: disk("d3", "Spare"), pools: [] }, NOW);
+    insertPool(database.db, pool("pm", "mirror", { layout: "mirror" }), [member("d3", "va"), member(null, "vb")], NOW);
+    recordHealth(database.db, "d3", { report: { kind: "ata" }, unavailableReason: null, readAt: NOW });
+
+    expect(removePoolMember(database.db, "pm", "va")).toEqual({ disk: { id: "d3", label: "Spare" }, fate: "forgotten" });
+
+    expect(getDisk(database.db, "d3")).toBeUndefined();
+    expect(getHealth(database.db, "d3")).toBeNull();
+    expect(listPoolMembers(database.db, "pm").map((row) => row.vdevGuid)).toEqual(["vb"]);
+  });
+
+  it("keeps the leaving side's Disk when it holds another Pool", () => {
+    addTwoDisks();
+    insertPool(database.db, pool("pm", "mirror", { layout: "mirror" }), [member("d2", "va", partition(4)), member(null, "vb")], NOW);
+
+    expect(removePoolMember(database.db, "pm", "va")).toEqual({ disk: { id: "d2", label: "Archive" }, fate: "kept" });
+
+    expect(getDisk(database.db, "d2")).toBeDefined();
+    expect(listPoolsOnDisk(database.db, "d2").map((row) => row.id)).toEqual(["p3", "p2"]);
+  });
+
+  it("removes a member on no Disk, and answers undefined for a member the Pool doesn't have", () => {
+    addTwoDisks();
+    insertPool(database.db, pool("pm", "mirror", { layout: "mirror" }), [member("d1", "va", partition(4)), member(null, "vb")], NOW);
+
+    expect(removePoolMember(database.db, "pm", "vb")).toEqual({ disk: null, fate: null });
+    expect(removePoolMember(database.db, "pm", "vb")).toBeUndefined();
+    expect(removePoolMember(database.db, "p1", "va")).toBeUndefined();
+    expect(listPoolMembers(database.db, "pm").map((row) => row.vdevGuid)).toEqual(["va"]);
+    expect(getDisk(database.db, "d1")).toBeDefined();
+  });
+});
+
+describe("markMemberLost", () => {
+  it("marks only a member on no Disk, once", () => {
+    addDisk(
+      database.db,
+      {
+        disk: disk("d1", "Photos"),
+        pools: [{ pool: pool("p1", "tank", { layout: "mirror" }), members: [member("d1", "v1"), member(null, "v2")] }],
+      },
+      NOW,
+    );
+
+    expect(markMemberLost(database.db, "p1", "v1", NOW)).toBe(false);
+    expect(markMemberLost(database.db, "p1", "v9", NOW)).toBe(false);
+    expect(markMemberLost(database.db, "p1", "v2", NOW)).toBe(true);
+    expect(markMemberLost(database.db, "p1", "v2", LATER)).toBe(false);
+    expect(listPoolMembers(database.db, "p1").map((row) => [row.vdevGuid, row.missingSince])).toEqual([
+      ["v1", null],
+      ["v2", NOW],
+    ]);
   });
 });
 

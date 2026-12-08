@@ -54,13 +54,14 @@ interface FoundDisk {
  * imported. It saves nothing itself; a failure is a `DiskError` and the Disks stay as far along as they got.
  */
 export async function performPoolWake(env: PoolWakeEnv, { pool, disks }: WakeTarget, { force }: WakeOptions): Promise<WakeResult> {
-  // Devices 0007: a Mirror with a side on no added Disk is never woken, so nothing is bound for it.
-  if (env.storedMembers().some((member) => member.diskId === null)) throw new DiskError("pool-incomplete", incompleteMessage(pool.name));
   if (disks.length === 0) throw new DiskError("failed", `Pool ${pool.name} is on no added disk.`);
   env.step("finding");
   const [{ devices }, { pools: imported }] = await Promise.all([env.helper.call("usb.list", {}), env.helper.call("pool.listImported", {})]);
-  const found = locateAll(pool, disks, devices);
   const listed = imported.find((candidate) => candidate.guid === pool.guid);
+  // Devices 0007: a Mirror with a side on no added Disk is never woken, so nothing is bound for it. One imported
+  // already, as while Add a mirror disk waits for Add disk, goes on being used (devices spec).
+  if (listed === undefined && env.storedMembers().some(isWaiting)) throw new DiskError("pool-incomplete", incompleteMessage(pool.name));
+  const found = locateAll(pool, disks, devices);
   let missing: readonly string[];
   if (listed === undefined) {
     const unbound = found.filter((entry) => !entry.device.bound);
@@ -69,11 +70,11 @@ export async function performPoolWake(env: PoolWakeEnv, { pool, disks }: WakeTar
     env.step("waiting-for-pool");
     // A Mirror waits for the member of each Disk found; one whose Disk isn't plugged in isn't waited for.
     const importable = await waitForPool(env, pool.guid, force, pool.layout === "mirror" ? found.length : 0);
-    missing = await checkListing(env, pool, importable);
+    missing = await checkListing(env, pool, importable, { imported: false });
     env.step("importing");
     await importPool(env, pool.guid, force);
   } else {
-    missing = await checkListing(env, pool, listed);
+    missing = await checkListing(env, pool, listed, { imported: true });
   }
   env.step("mounting");
   return { ...(await mountOwnDatasets(env, pool.guid, found)), missing };
@@ -115,7 +116,12 @@ interface PoolListing {
  * a member it doesn't know or a stale Mirror Disk alone stops the wake. Returns the vdev GUIDs of the Mirror's members
  * that are missing, so the Pool imports degraded.
  */
-async function checkListing(env: PoolWakeEnv, pool: PoolRow, listing: PoolListing): Promise<readonly string[]> {
+async function checkListing(
+  env: PoolWakeEnv,
+  pool: PoolRow,
+  listing: PoolListing,
+  { imported }: { readonly imported: boolean },
+): Promise<readonly string[]> {
   // Bound since the first look: the devices list their block devices now.
   const { devices } = await env.helper.call("usb.list", {});
   const disks = env.addedDisks();
@@ -137,7 +143,7 @@ async function checkListing(env: PoolWakeEnv, pool: PoolRow, listing: PoolListin
     layout = "mirror";
   }
   const stored = env.storedMembers();
-  if (stored.some((member) => member.diskId === null)) throw new DiskError("pool-incomplete", incompleteMessage(listing.name));
+  if (!imported && stored.some(isWaiting)) throw new DiskError("pool-incomplete", incompleteMessage(listing.name));
   // A stored Mirror listed as anything else was changed outside NotLost.
   if (layout !== listing.layout) throw new DiskError("unknown-member", unknownMemberMessage(listing.name));
   checkMembers(listing, stored, disks, devices);
@@ -170,8 +176,18 @@ function storeAsMirror(env: PoolWakeEnv, listing: PoolListing, devices: readonly
 }
 
 /**
+ * A member on no added Disk that isn't known to be lost (devices 0007): its Disk is still to be added. A lost one, with
+ * `missing_since`, is a missing side, and the Pool wakes degraded without it.
+ */
+function isWaiting(member: PoolMemberRow): boolean {
+  return member.diskId === null && member.missingSince === null;
+}
+
+/**
  * Every vdev GUID listed, present or absent, must be a stored member's, and each present member's device must be on
- * its own Disk, on the stored Partition (devices 0006): else the Pool was changed outside NotLost.
+ * its own Disk, on the stored Partition (devices 0006): else the Pool was changed outside NotLost. A member waiting on
+ * no Disk is listed only while the Pool is imported, between Attach or Replace and Add disk (devices spec); while ZFS
+ * replaces a side the Mirror has three members.
  */
 function checkMembers(
   listing: PoolListing,
@@ -186,6 +202,7 @@ function checkMembers(
   }
   for (const member of listing.members) {
     const own = byGuid.get(member.vdevGuid);
+    if (own !== undefined && isWaiting(own)) continue;
     const disk = disks.find((candidate) => candidate.id === own?.diskId);
     const found = disk === undefined ? undefined : findDisk(disk, devices);
     const onItsDisk = found?.kind === "found" && found.device.blockDevices.includes(member.disk);

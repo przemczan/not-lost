@@ -12,6 +12,7 @@ const leaf = (name: string, extra: Partial<ParsedStatusLeaf> = {}): ParsedStatus
   writeErrors: 0,
   checksumErrors: 0,
   missing: false,
+  replacing: null,
   ...extra,
 });
 
@@ -94,6 +95,57 @@ describe("parsePoolStatus", () => {
     expect(status.message).toMatch(/^One or more devices could not be used .* Replace the device using 'zpool replace'\.$/);
   });
 
+  it("reads a failing side being replaced: its old leaf first with its errors, then the new one, both in replacing-1", () => {
+    const status = parsePoolStatus(readFixture("zpool-status/replacing-failing.txt"));
+    expect(status.state).toBe("online");
+    expect(status.leaves).toEqual([
+      leaf("/dev/sdb1"),
+      leaf("/dev/sdc1", { readErrors: 3, checksumErrors: 12, replacing: "old" }),
+      leaf("/dev/sdd1", { replacing: "new" }),
+    ]);
+    expect(status.scan).toMatchObject({ kind: "resilver", state: "running" });
+  });
+
+  it("reads a missing side being replaced: the old leaf by its GUID, unavailable, then the new one", () => {
+    const status = parsePoolStatus(readFixture("zpool-status/replacing-missing.txt"));
+    expect(status.state).toBe("degraded");
+    expect(status.leaves).toEqual([
+      leaf("/dev/sdb1"),
+      leaf("222333444555666777", { state: "unavailable", missing: true, replacing: "old" }),
+      leaf("/dev/sdd1", { replacing: "new" }),
+    ]);
+    expect(status.scan).toMatchObject({ kind: "resilver", state: "running" });
+  });
+
+  it("reads the -g twin of a replace as the same leaves, which can't tell the replacing vdev by its GUID", () => {
+    const byGuid = parsePoolStatus(readFixture("zpool-status/replacing-missing.g.txt"));
+    expect(byGuid.leaves.map(({ name, replacing }) => ({ name, replacing }))).toEqual([
+      { name: "111222333444555666", replacing: null },
+      { name: "222333444555666777", replacing: null },
+      { name: "333444555666777888", replacing: null },
+    ]);
+  });
+
+  it("reads a Single pool's leaf being replaced, directly under the pool, without failing", () => {
+    const status = parsePoolStatus(
+      [
+        "  pool: tank",
+        " state: ONLINE",
+        "config:",
+        "",
+        "\tNAME             STATE     READ WRITE CKSUM",
+        "\ttank             ONLINE       0     0     0",
+        "\t  replacing-0    ONLINE       0     0     0",
+        "\t    /dev/sdb1    ONLINE       0     0     0",
+        "\t    /dev/sdc1    ONLINE       0     0     0  (resilvering)",
+        "",
+        "errors: No known data errors",
+        "",
+      ].join("\n"),
+    );
+    expect(status.leaves).toEqual([leaf("/dev/sdb1", { replacing: "old" }), leaf("/dev/sdc1", { replacing: "new" })]);
+  });
+
   it("reads the count of damaged files and a finished scrub's errors", () => {
     const status = parsePoolStatus(readFixture("zpool-status/data-errors.txt"));
     expect(status.dataErrors).toBe(3);
@@ -109,12 +161,15 @@ describe("parsePoolStatus", () => {
     "resilver-running",
     "degraded-missing",
     "data-errors",
+    "replacing-failing",
+    "replacing-missing",
   ])("reads the -g twin of %s as the same tree with vdev GUIDs for names", (name) => {
     const byPath = parsePoolStatus(readFixture(`zpool-status/${name}.txt`));
     const byGuid = parsePoolStatus(readFixture(`zpool-status/${name}.g.txt`));
     expect(byGuid.leaves).toHaveLength(byPath.leaves.length);
     expect(byGuid.leaves.every((guidLeaf) => /^\d+$/.test(guidLeaf.name))).toBe(true);
     expect(byGuid.leaves.map((guidLeaf) => guidLeaf.state)).toEqual(byPath.leaves.map((pathLeaf) => pathLeaf.state));
+    expect(byGuid.leaves.map((guidLeaf) => guidLeaf.readErrors)).toEqual(byPath.leaves.map((pathLeaf) => pathLeaf.readErrors));
     expect({ ...byGuid, leaves: [] }).toEqual({ ...byPath, leaves: [] });
   });
 

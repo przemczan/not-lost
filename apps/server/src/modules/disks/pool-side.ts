@@ -392,13 +392,15 @@ export class PoolSide {
   #settleResilver(poolId: string): void {
     const core = this.#core;
     const members = listPoolMembers(core.db, poolId);
-    if (!members.some((member) => member.missingSince !== null)) return;
+    // A replace's missing side may have left already, its member deleted, while the Pool still says it is degraded.
+    const degraded = getPool(core.db, poolId)?.problemCode === "pool-degraded";
+    if (!degraded && !members.some((member) => member.missingSince !== null)) return;
     const view = this.#status.view(poolId);
     if (view === null || this.#status.runningKind(poolId) !== null || view.state !== "online") return;
     const online = new Set(view.members.filter((member) => member.state === "online").map((member) => member.vdevGuid));
     if (!members.every((member) => member.vdevGuid !== null && online.has(member.vdevGuid))) return;
     clearMembersMissing(core.db, poolId);
-    if (getPool(core.db, poolId)?.problemCode === "pool-degraded") clearPoolProblem(core.db, poolId);
+    if (degraded) clearPoolProblem(core.db, poolId);
     core.emitPool(poolId);
   }
 

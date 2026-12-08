@@ -216,6 +216,7 @@ export function makePoolStatus(overrides: Partial<PoolStatusView> = {}): PoolSta
         writeErrors: 0,
         checksumErrors: 0,
         missingSince: null,
+        replacing: null,
       },
     ],
     scan: null,

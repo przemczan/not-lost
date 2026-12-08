@@ -19,6 +19,7 @@ import { DiskSide } from "./disk-side.ts";
 import { toSummary } from "./disk-state.ts";
 import { HealthReads } from "./health-reads.ts";
 import { poolsOfDisk, requireDisk, requirePool } from "./links.ts";
+import { MirrorDiskChanges } from "./mirror-disk.ts";
 import { PoolSide } from "./pool-side.ts";
 import { PoolStatusReads } from "./pool-status.ts";
 import { Preparations } from "./preparation.ts";
@@ -32,6 +33,7 @@ import type {
   DiskPreparations,
   LeaseId,
   ManualSleepOptions,
+  MirrorDiskFlows,
   PoolLeases,
 } from "./types.ts";
 
@@ -46,6 +48,7 @@ class DevicesService implements DiskDevices {
   readonly ready: Promise<void>;
   readonly leases: PoolLeases;
   readonly preparations: DiskPreparations;
+  readonly mirrorDisks: MirrorDiskFlows;
   readonly #core: DevicesCore;
   readonly #pools: PoolSide;
   readonly #status: PoolStatusReads;
@@ -89,7 +92,7 @@ class DevicesService implements DiskDevices {
         void core.presence.refresh();
       },
     });
-    this.preparations = new Preparations({
+    const preparations = new Preparations({
       ...core.env,
       db: core.db,
       queue: core.queue,
@@ -100,6 +103,8 @@ class DevicesService implements DiskDevices {
         for (const pool of poolsOfDisk(core.db, diskId)) this.#disks.sleepIdleDisksOf(pool.id);
       },
     });
+    this.preparations = preparations;
+    this.mirrorDisks = new MirrorDiskChanges({ core, status: this.#status, preparations });
     this.ready = core.presence.start();
   }
 

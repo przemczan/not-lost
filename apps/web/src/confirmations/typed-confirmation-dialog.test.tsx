@@ -102,6 +102,32 @@ describe("Typed confirmation dialog", () => {
     expect(field().getAttribute("spellcheck")).toBe("false");
   });
 
+  it("heads a destroy's preview What goes", async () => {
+    serveConfirmations();
+    renderDialog();
+    await ready();
+    expect(screen.getByRole("heading", { name: "What goes" })).toBeTruthy();
+  });
+
+  it("heads a mirror disk replace's preview What changes, as only one side leaves", async () => {
+    serveConfirmations(() =>
+      Response.json(
+        issued({
+          preview: {
+            operation: "pool.replaceMirrorDisk",
+            pool: "documents",
+            guid: "987654321",
+            leaving: { vdevGuid: "5555", disk: "Samsung T7" },
+            newDisk: { busId: "2-1", fingerprint: "1058:25a3:WX44", model: "WD Elements 25A3", sizeBytes: 4_000_000_000_000 },
+          },
+        }),
+      ),
+    );
+    renderDialog();
+    expect(await screen.findByRole("heading", { name: "What changes" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "What goes" })).toBeNull();
+  });
+
   it("enables the button only when the trimmed text equals the phrase exactly", async () => {
     serveConfirmations();
     renderDialog();

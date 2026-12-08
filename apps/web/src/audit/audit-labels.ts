@@ -14,4 +14,6 @@ export const auditActionLabels: Record<AuditAction, string> = {
   "zvol-shrink": "Shrink zvol",
   "disk-wipe": "Wipe disk",
   "pool-destroy": "Destroy pool",
+  "mirror-disk-replace": "Replace mirror disk",
+  "mirror-disk-lost": "Mark mirror disk lost",
 };

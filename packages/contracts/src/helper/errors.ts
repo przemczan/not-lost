@@ -25,7 +25,8 @@ export type HelperErrorCode = z.infer<typeof helperErrorCodeSchema>;
  * root dataset), `mountpoint-not-allowed` (outside the Mountpoints rule) and `property-not-applicable` (a property
  * the target's type doesn't have, or a compression algorithm not offered) are the property operations' (devices 0009).
  * `not-a-zvol`, `invalid-size` (not a whole MiB of at least 1 MiB), `same-size` and `not-a-shrink` (a confirmation
- * asked for a grow) are the zvol operations' (devices 0010).
+ * asked for a grow) are the zvol operations' (devices 0010). `unsupported-layout`: `pool.attachMirrorDisk` on a pool
+ * that isn't Single, or `pool.replaceMirrorDisk` on one that isn't a two-way Mirror.
  */
 export const helperErrorReasons = [
   "source-empty",
@@ -45,6 +46,7 @@ export const helperErrorReasons = [
   "confirmation-mismatch",
   "confirmation-expired",
   "confirmation-stale",
+  "unsupported-layout",
 ] as const;
 
 export const helperErrorReasonSchema = z.enum(helperErrorReasons);

@@ -9,7 +9,12 @@ import {
   SmbOperationFailed,
   ZfsOperationFailed,
 } from "../src/errors.ts";
-import { INVALID_DEVICE_REFS, INVALID_EXISTING_POOL_NAMES, INVALID_NEW_POOL_NAMES } from "../src/contract/fileSystem.contract.ts";
+import {
+  INVALID_DEVICE_REFS,
+  INVALID_EXISTING_POOL_NAMES,
+  INVALID_MEMBER_REFS,
+  INVALID_NEW_POOL_NAMES,
+} from "../src/contract/fileSystem.contract.ts";
 import { MIB } from "../src/ports/diskPreparation.ts";
 import { newPoolNameProblem } from "../src/ports/fileSystem.ts";
 import { RealDiskPreparationPort } from "../src/real/diskPreparation.ts";
@@ -521,6 +526,59 @@ describe("ZFS file system argv", () => {
     });
   });
 
+  describe("attach and replace a mirror device", () => {
+    const ref = "/dev/disk/by-partuuid/7d1f3c2a-9e84-4b16-b0a5-63e2c8f4d917";
+    const operations = [
+      ["attach", (port: ZfsFileSystem, pool: string, member: string, device: string) => port.attachMirrorDevice(pool, member, device)],
+      ["replace", (port: ZfsFileSystem, pool: string, member: string, device: string) => port.replaceMirrorDevice(pool, member, device)],
+    ] as const;
+
+    it.each(operations)("runs zpool %s on the leaf's GUID and the stable path, never -f, then reads the status", async (command, run) => {
+      // Nothing resolves the path here, so no leaf is found: the command and the reads are what this checks.
+      const runner = new RecordingRunner().reply({}).reply(statusOf("replacing-failing")).reply(guidStatusOf("replacing-failing"));
+      await expect(run(new ZfsFileSystem({ runner }), "vault", "222333444555666777", ref)).rejects.toBeInstanceOf(ZfsOperationFailed);
+      expect(runner.argvs).toEqual([
+        ["zpool", command, "vault", "222333444555666777", ref],
+        ["zpool", "status", "-P", "-L", "-p", "vault"],
+        ["zpool", "status", "-g", "-p", "vault"],
+      ]);
+      expect(runner.calls[0]?.options.timeoutMs).toBe(ZFS_POOL_TIMEOUT_MS);
+      expect(runner.argvs.flat()).not.toContain("-f");
+      expect(runner.argvs.some((argv) => forbidden(argv, ["f"]))).toBe(false);
+    });
+
+    it.each(operations)("turns a refused %s into ZfsOperationFailed with ZFS's message, reading nothing back", async (_, run) => {
+      const stderr = `cannot attach ${ref} to 222333444555666777: no such device in pool\n`;
+      const runner = new RecordingRunner().reply({ exitCode: 1, stderr });
+      await expect(run(new ZfsFileSystem({ runner }), "vault", "222333444555666777", ref)).rejects.toMatchObject({
+        name: "ZfsOperationFailed",
+        message: stderr.trim(),
+      });
+      expect(runner.argvs).toHaveLength(1);
+    });
+
+    it.each(operations)("runs nothing to %s with a member that isn't a vdev GUID", async (_, run) => {
+      for (const member of INVALID_MEMBER_REFS) {
+        const { runner, port } = fileSystemSetup();
+        await expect(run(port, "vault", member, ref)).rejects.toBeInstanceOf(InvalidBlockDevice);
+        expect(runner.argvs).toEqual([]);
+      }
+    });
+
+    it.each(operations)("runs nothing to %s a device that isn't a stable path, or on a pool name no pool has", async (_, run) => {
+      for (const device of INVALID_DEVICE_REFS) {
+        const { runner, port } = fileSystemSetup();
+        await expect(run(port, "vault", "222333444555666777", device)).rejects.toBeInstanceOf(InvalidBlockDevice);
+        expect(runner.argvs).toEqual([]);
+      }
+      for (const pool of INVALID_EXISTING_POOL_NAMES) {
+        const { runner, port } = fileSystemSetup();
+        await expect(run(port, pool, "222333444555666777", ref)).rejects.toBeInstanceOf(InvalidPoolName);
+        expect(runner.argvs).toEqual([]);
+      }
+    });
+  });
+
   describe("pool status and scrub", () => {
     // Nothing resolves under this root, so a leaf's path is kept as a file's would be.
     const blockDevices = { devRoot: "/nonexistent/dev", sysfsRoot: "/nonexistent/sys" };
@@ -535,13 +593,41 @@ describe("ZFS file system argv", () => {
       expect(status).toEqual({
         state: "degraded",
         members: [
-          { vdevGuid: "111222333444555666", device: "/dev/sdb1", state: "online", readErrors: 0, writeErrors: 0, checksumErrors: 0 },
-          { vdevGuid: "222333444555666777", device: null, state: "unavailable", readErrors: 0, writeErrors: 0, checksumErrors: 0 },
+          {
+            vdevGuid: "111222333444555666",
+            device: "/dev/sdb1",
+            state: "online",
+            readErrors: 0,
+            writeErrors: 0,
+            checksumErrors: 0,
+            replacing: null,
+          },
+          {
+            vdevGuid: "222333444555666777",
+            device: null,
+            state: "unavailable",
+            readErrors: 0,
+            writeErrors: 0,
+            checksumErrors: 0,
+            replacing: null,
+          },
         ],
         scan: expect.objectContaining({ kind: "scrub", state: "finished" }),
         dataErrors: 0,
         message: expect.stringContaining("could not be used"),
       });
+    });
+
+    it("marks the old and new leaf of a missing side being replaced, the old one with no device", async () => {
+      const runner = new RecordingRunner().reply(statusOf("replacing-missing")).reply(guidStatusOf("replacing-missing"));
+      const status = await new ZfsFileSystem({ runner, blockDevices }).poolStatus("vault");
+      expect(status.state).toBe("degraded");
+      expect(status.members.map(({ vdevGuid, device, state, replacing }) => ({ vdevGuid, device, state, replacing }))).toEqual([
+        { vdevGuid: "111222333444555666", device: "/dev/sdb1", state: "online", replacing: null },
+        { vdevGuid: "222333444555666777", device: null, state: "unavailable", replacing: "old" },
+        { vdevGuid: "333444555666777888", device: "/dev/sdd1", state: "online", replacing: "new" },
+      ]);
+      expect(status.scan).toMatchObject({ kind: "resilver", state: "running" });
     });
 
     it("fails when the two trees differ, as when a device changed in between", async () => {
@@ -912,7 +998,9 @@ describe("disk preparation argv", () => {
     const zfs = new ZfsFileSystem({ runner: pools });
     await zfs.createPool({ name: "vault", layout: "single", devices: ["/dev/disk/by-id/usb-WD_Elements_1234-0:0"] }).catch(() => undefined);
     await zfs.destroyPool("vault");
-    // `zpool labelclear` needs -f to clear a label at all; a pool is never created or destroyed with it.
+    await zfs.attachMirrorDevice("vault", "31", "/dev/disk/by-id/usb-WD_Elements_1234-0:0").catch(() => undefined);
+    await zfs.replaceMirrorDevice("vault", "31", "/dev/disk/by-id/usb-WD_Elements_1234-0:0").catch(() => undefined);
+    // `zpool labelclear` needs -f to clear a label at all; a pool is never created, destroyed, attached to or replaced in with it.
     for (const argv of pools.argvs) expect(argv).not.toContain("-f");
 
     const calls = [...simulator.runner.calls, ...labels.calls];

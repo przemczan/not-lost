@@ -10,6 +10,10 @@ import type {
   DiskProblemCode,
   DiskState,
   DiskSummary,
+  MirrorDiskChange,
+  MirrorDiskErrorCode,
+  MirrorDiskLostErrorCode,
+  MirrorDiskQuery,
   PoolDestroyErrorCode,
   PoolDetail,
   PoolScan,
@@ -61,6 +65,28 @@ export class PoolDestroyError extends Error {
   readonly code: PoolDestroyErrorCode;
 
   constructor(code: PoolDestroyErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+  }
+}
+
+/** Why Add a mirror disk or Replace was refused or failed (devices spec); the routes answer each with its status. */
+export class MirrorDiskError extends Error {
+  override name = "MirrorDiskError";
+  readonly code: MirrorDiskErrorCode;
+
+  constructor(code: MirrorDiskErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+  }
+}
+
+/** Why "<pool>'s other disk is lost" was refused (devices 0007). */
+export class MirrorDiskLostError extends Error {
+  override name = "MirrorDiskLostError";
+  readonly code: MirrorDiskLostErrorCode;
+
+  constructor(code: MirrorDiskLostErrorCode, message: string, options?: ErrorOptions) {
     super(message, options);
     this.code = code;
   }
@@ -205,6 +231,8 @@ export interface DiskDevices {
 
   /** Prepare a disk (devices 0006). */
   readonly preparations: DiskPreparations;
+  /** Add a mirror disk and Replace a mirror disk (devices spec). */
+  readonly mirrorDisks: MirrorDiskFlows;
 
   /** Stops the presence poll and the timers. */
   close(): void;
@@ -261,4 +289,24 @@ export interface DiskPreparations {
   add(busId: string, body: AddPreparedDiskBody): Promise<DiskPreparation>;
   /** Called on every change of a preparation. Returns the unsubscribe. */
   onChange(listener: (preparation: DiskPreparation) => void): () => void;
+}
+
+/**
+ * Add a mirror disk and Replace a mirror disk (devices spec): Pick and Wipe as Prepare a disk has them, then Attach or
+ * Replace, then Add disk through the new disk's preparation. Each throws `MirrorDiskError`.
+ */
+export interface MirrorDiskFlows {
+  /** The flow as it stands, read from the host and the stored members each time. */
+  get(poolId: string, query: MirrorDiskQuery): Promise<MirrorDiskChange>;
+  /** Starts the flow, taking the Pool's `hand` lease until Add disk is done or the flow is left. */
+  start(poolId: string, query: Pick<MirrorDiskQuery, "mode" | "member">): Promise<MirrorDiskChange>;
+  /** Leaves the flow and gives the `hand` lease back. */
+  leave(poolId: string): void;
+  attach(poolId: string, busId: string): Promise<MirrorDiskChange>;
+  replace(
+    poolId: string,
+    body: { readonly busId: string; readonly member: string; readonly confirmation: ConfirmationArgument },
+  ): Promise<MirrorDiskChange>;
+  /** "<pool>'s other disk is lost". Throws `MirrorDiskLostError`. */
+  markLost(poolId: string, vdevGuid: string): void;
 }

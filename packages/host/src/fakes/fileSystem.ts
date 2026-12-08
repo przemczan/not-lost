@@ -3,6 +3,7 @@ import {
   assertDestroyTarget,
   assertDeviceRef,
   assertExistingPoolName,
+  assertMemberRef,
   assertPoolName,
   assertPropertiesApply,
   assertPropertyValues,
@@ -16,8 +17,11 @@ import {
   type FileSystemPort,
   type ImportablePool,
   type ImportedPool,
+  type MemberRef,
   type NewPool,
+  type PoolMember,
   type PoolStatus,
+  type PoolStatusMember,
 } from "../ports/fileSystem.ts";
 import { ZFS_COMPRESSION_ALGORITHMS, ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
 import type { FakeDiskPreparation } from "./diskPreparation.ts";
@@ -124,6 +128,7 @@ export class FakeFileSystem implements FileSystemPort {
       layout: "single",
       members: [{ vdevGuid: this.state.nextGuid(), disk, partitionUuid, partitionNumber, wholeDisk: partitionNumber === null }],
       absentMembers: [],
+      replacements: [],
       datasets,
       scan: null,
     };
@@ -155,19 +160,111 @@ export class FakeFileSystem implements FileSystemPort {
   }
 
   /**
+   * Attaches the device to a present leaf as `zpool attach` without `-f` does, its new leaf with a new vdev GUID and the
+   * device marked a `zfs_member` of the pool: a Single pool becomes a two-way mirror, a mirror a wider one (`other`),
+   * and a resilver starts. Refuses an unknown pool, a leaf it doesn't have or that is missing or being replaced, and a
+   * device that isn't there or is in use, as `createPool` does.
+   */
+  async attachMirrorDevice(name: string, existingMember: MemberRef, newDevice: DeviceRef): Promise<{ readonly vdevGuid: string }> {
+    assertExistingPoolName(name);
+    assertMemberRef(existingMember);
+    assertDeviceRef(newDevice);
+    this.failures.check("attachMirrorDevice");
+    const pool = this.state.requireImportedPool(name);
+    const command = `cannot attach ${newDevice} to ${existingMember}`;
+    if (!pool.members.some((member) => member.vdevGuid === existingMember)) {
+      throw failure(
+        "unknown",
+        `${command}: ${pool.absentMembers.includes(existingMember) ? "device is unavailable" : "no such device in pool"}`,
+      );
+    }
+    if (isReplacing(pool, existingMember)) throw failure("unknown", `${command}: can only attach to mirrors and top-level disks`);
+    const member = this.newMember(name, newDevice);
+    pool.members = [...pool.members, member];
+    if (!pool.devices.includes(member.disk)) pool.devices = [...pool.devices, member.disk];
+    pool.layout = pool.layout === "single" ? "mirror" : "other";
+    this.state.startResilver(pool);
+    return { vdevGuid: member.vdevGuid };
+  }
+
+  /**
+   * Replaces a present or missing leaf as `zpool replace` without `-f` does: the new leaf, with a new vdev GUID and the
+   * device marked a `zfs_member` of the pool, joins the old one in a `replacing` vdev and a resilver starts; the old
+   * leaf leaves when it finishes (`FakeZfsHost.finishResilver`). Refuses as `attachMirrorDevice` does.
+   */
+  async replaceMirrorDevice(name: string, oldMember: MemberRef, newDevice: DeviceRef): Promise<{ readonly vdevGuid: string }> {
+    assertExistingPoolName(name);
+    assertMemberRef(oldMember);
+    assertDeviceRef(newDevice);
+    this.failures.check("replaceMirrorDevice");
+    const pool = this.state.requireImportedPool(name);
+    const present = pool.members.some((member) => member.vdevGuid === oldMember);
+    const missing = pool.absentMembers.includes(oldMember);
+    if (!present && !missing) throw failure("unknown", `cannot replace ${oldMember} with ${newDevice}: no such device in pool`);
+    if (isReplacing(pool, oldMember)) throw failure("unknown", `cannot replace ${oldMember} with ${newDevice}: already being replaced`);
+    const member = this.newMember(name, newDevice);
+    pool.members = [...pool.members, member];
+    // A label shows a `replacing` vdev with a leaf present as present: its missing old leaf leaves the absent ones.
+    pool.absentMembers = pool.absentMembers.filter((guid) => guid !== oldMember);
+    if (!pool.devices.includes(member.disk)) pool.devices = [...pool.devices, member.disk];
+    pool.replacements.push({ oldVdevGuid: oldMember, newVdevGuid: member.vdevGuid, oldMissing: missing, layoutAfter: pool.layout });
+    // A Single pool's top-level vdev is the `replacing` one meanwhile, which no layout but `other` is.
+    if (pool.layout === "single") pool.layout = "other";
+    this.state.startResilver(pool);
+    return { vdevGuid: member.vdevGuid };
+  }
+
+  /** A new leaf on the device, which must be there and unused; the device is marked a `zfs_member` of the pool. */
+  private newMember(pool: string, device: DeviceRef): PoolMember {
+    const target = this.devices?.resolveRef(device) ?? null;
+    if (this.devices === null || target === null) throw failure("not-found", `cannot open '${device}': no such device in /dev`);
+    if (target.inUse) {
+      throw failure(
+        "unknown",
+        `invalid vdev specification\nuse '-f' to override the following errors:\n${device} contains a filesystem or a partition table`,
+      );
+    }
+    this.devices.setPoolSignature(device, pool);
+    const { disk, partitionUuid, partitionNumber } = target;
+    return { vdevGuid: this.state.nextGuid(), disk, partitionUuid, partitionNumber, wholeDisk: partitionNumber === null };
+  }
+
+  /**
    * One member per seeded member with its vdev GUID and disk, online, and the pool's scan; a mirror's absent side is
-   * unavailable with no device, and the pool degraded.
+   * unavailable with no device, and the pool degraded. A leaf being replaced is followed by its new leaf, `"old"` and
+   * `"new"`, a missing one unavailable after the absent sides.
    */
   async poolStatus(name: string): Promise<PoolStatus> {
     this.failures.check("poolStatus");
     const pool = this.state.requireImportedPool(name);
     const errors = { readErrors: 0, writeErrors: 0, checksumErrors: 0 };
+    const byGuid = new Map(pool.members.map((member) => [member.vdevGuid, member]));
+    const newLeaves = new Set(pool.replacements.map((replacement) => replacement.newVdevGuid));
+    const present = (vdevGuid: string, replacing: PoolStatusMember["replacing"]): PoolStatusMember[] => {
+      const member = byGuid.get(vdevGuid);
+      return member === undefined ? [] : [{ vdevGuid, device: member.disk, state: "online", ...errors, replacing }];
+    };
+    const missing = (vdevGuid: string, replacing: PoolStatusMember["replacing"]): PoolStatusMember => ({
+      vdevGuid,
+      device: null,
+      state: "unavailable",
+      ...errors,
+      replacing,
+    });
+    const members: PoolStatusMember[] = [];
+    for (const { vdevGuid } of pool.members) {
+      if (newLeaves.has(vdevGuid)) continue;
+      const replacement = pool.replacements.find((candidate) => candidate.oldVdevGuid === vdevGuid);
+      members.push(...present(vdevGuid, replacement === undefined ? null : "old"));
+      if (replacement !== undefined) members.push(...present(replacement.newVdevGuid, "new"));
+    }
+    members.push(...pool.absentMembers.map((vdevGuid) => missing(vdevGuid, null)));
+    for (const replacement of pool.replacements.filter((candidate) => candidate.oldMissing)) {
+      members.push(missing(replacement.oldVdevGuid, "old"), ...present(replacement.newVdevGuid, "new"));
+    }
     return {
-      state: pool.absentMembers.length > 0 ? "degraded" : "online",
-      members: [
-        ...pool.members.map(({ vdevGuid, disk }) => ({ vdevGuid, device: disk, state: "online" as const, ...errors })),
-        ...pool.absentMembers.map((vdevGuid) => ({ vdevGuid, device: null, state: "unavailable" as const, ...errors })),
-      ],
+      state: isDegraded(pool) ? "degraded" : "online",
+      members,
       scan: pool.scan === null ? null : { ...pool.scan },
       dataErrors: 0,
       message: null,
@@ -441,7 +538,15 @@ export class FakeFileSystem implements FileSystemPort {
   }
 }
 
-function importedPoolOf({ name, guid, devices, layout, members, absentMembers }: FakePool): ImportedPool {
+/** Whether the leaf is the old or the new one of a replacement. */
+const isReplacing = (pool: FakePool, vdevGuid: string) =>
+  pool.replacements.some((replacement) => replacement.oldVdevGuid === vdevGuid || replacement.newVdevGuid === vdevGuid);
+
+/** A side gone, or a missing side being replaced until the resilver ends. */
+const isDegraded = (pool: FakePool) => pool.absentMembers.length > 0 || pool.replacements.some((replacement) => replacement.oldMissing);
+
+function importedPoolOf(pool: FakePool): ImportedPool {
+  const { name, guid, devices, layout, members, absentMembers } = pool;
   return {
     name,
     guid,
@@ -453,6 +558,6 @@ function importedPoolOf({ name, guid, devices, layout, members, absentMembers }:
     allocatedBytes: FAKE_POOL_ALLOCATED_BYTES,
     freeBytes: FAKE_POOL_FREE_BYTES,
     // A mirror with a side gone is degraded, as `zpool list` shows it.
-    health: absentMembers.length > 0 ? "DEGRADED" : "ONLINE",
+    health: isDegraded(pool) ? "DEGRADED" : "ONLINE",
   };
 }

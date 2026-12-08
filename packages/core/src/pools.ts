@@ -168,12 +168,65 @@ export function removePool(db: Db, poolId: string): { removedDiskIds: string[] }
       .all()
       .flatMap(({ diskId }) => (diskId === null ? [] : [diskId]));
     tx.delete(pools).where(eq(pools.id, poolId)).run();
-    const removedDiskIds = diskIds.filter(
-      (diskId) => tx.select({ poolId: poolMembers.poolId }).from(poolMembers).where(eq(poolMembers.diskId, diskId)).get() === undefined,
-    );
-    if (removedDiskIds.length > 0) tx.delete(disks).where(inArray(disks.id, removedDiskIds)).run();
-    return { removedDiskIds: removedDiskIds.toSorted() };
+    return { removedDiskIds: forgetDisksWithNoPool(tx, diskIds) };
   });
+}
+
+/**
+ * Deletes each of these Disks that holds no Pool any more (devices 0011), its Health by cascade, so it is a USB disk
+ * that isn't added again. Returns the ids of the Disks deleted, sorted.
+ */
+function forgetDisksWithNoPool(tx: Executor, diskIds: readonly string[]): string[] {
+  const removedDiskIds = diskIds.filter(
+    (diskId) => tx.select({ poolId: poolMembers.poolId }).from(poolMembers).where(eq(poolMembers.diskId, diskId)).get() === undefined,
+  );
+  if (removedDiskIds.length > 0) tx.delete(disks).where(inArray(disks.id, removedDiskIds)).run();
+  return removedDiskIds.toSorted();
+}
+
+/** What became of the Disk of a member that left its Pool; both null when the member was on no Disk. */
+export interface RemovedMember {
+  readonly disk: { readonly id: string; readonly label: string } | null;
+  readonly fate: "kept" | "forgotten" | null;
+}
+
+/**
+ * Deletes one member of a Pool, as a Mirror's side ZFS detached once a replace's resilver ended, in one transaction:
+ * its Disk is forgotten when it then holds no Pool, and kept otherwise (devices 0011). Returns undefined when the Pool
+ * has no member with this vdev GUID.
+ */
+export function removePoolMember(db: Db, poolId: string, vdevGuid: string): RemovedMember | undefined {
+  return db.transaction((tx) => {
+    const ofMember = and(eq(poolMembers.poolId, poolId), eq(poolMembers.vdevGuid, vdevGuid));
+    const member = tx.select().from(poolMembers).where(ofMember).get();
+    if (member === undefined) return undefined;
+    const disk = member.diskId === null ? undefined : tx.select().from(disks).where(eq(disks.id, member.diskId)).get();
+    tx.delete(poolMembers).where(ofMember).run();
+    if (disk === undefined) return { disk: null, fate: null };
+    const forgotten = forgetDisksWithNoPool(tx, [disk.id]).length > 0;
+    return { disk: { id: disk.id, label: disk.label }, fate: forgotten ? "forgotten" : "kept" };
+  });
+}
+
+/**
+ * "<pool>'s other disk is lost" (devices 0007): sets `missing_since` on the Pool's member with this vdev GUID that is on
+ * no Disk, so the Pool wakes degraded without it. Returns false, changing nothing, for any other member.
+ */
+export function markMemberLost(db: Executor, poolId: string, vdevGuid: string, now: string): boolean {
+  return (
+    db
+      .update(poolMembers)
+      .set({ missingSince: now })
+      .where(
+        and(
+          eq(poolMembers.poolId, poolId),
+          eq(poolMembers.vdevGuid, vdevGuid),
+          isNull(poolMembers.diskId),
+          isNull(poolMembers.missingSince),
+        ),
+      )
+      .run().changes > 0
+  );
 }
 
 /**

@@ -3,6 +3,7 @@ import type {
   ConfirmationPreview,
   DatasetDestroyPreview,
   DiskWipePreview,
+  MirrorDiskReplacePreview,
   PoolDestroyPreview,
   ZvolDestroyPreview,
   ZvolResizePreview,
@@ -166,6 +167,52 @@ function PoolDestroyBody({ preview }: { readonly preview: PoolDestroyPreview }) 
   );
 }
 
+/**
+ * A mirror disk replace: the Pool, the side that leaves by its Disk (the Pool's own label when the caller knows it,
+ * else the helper's name for it) and vdev GUID, then the new disk.
+ */
+export function MirrorDiskReplaceBody({
+  preview,
+  leavingLabel,
+}: {
+  readonly preview: MirrorDiskReplacePreview;
+  readonly leavingLabel?: string | null | undefined;
+}) {
+  const { leaving, newDisk } = preview;
+  const helperName = leaving.disk ?? "Missing";
+  const leaves = leavingLabel === undefined || leavingLabel === null ? helperName : `${leavingLabel} (${helperName})`;
+  return (
+    <>
+      <Facts
+        rows={[
+          { label: "Pool", value: preview.pool, mono: true },
+          { label: "GUID", value: preview.guid, mono: true },
+        ]}
+      />
+      <section aria-label="Leaves the pool" className="flex flex-col gap-1 border-t border-solid border-border-subtle pt-2">
+        <h4 className="m-0 type-caption text-fg-3">Leaves the pool</h4>
+        <Facts
+          rows={[
+            { label: "Disk", value: leaves },
+            { label: "Vdev GUID", value: leaving.vdevGuid, mono: true },
+          ]}
+        />
+      </section>
+      <section aria-label="New disk" className="flex flex-col gap-1 border-t border-solid border-border-subtle pt-2">
+        <h4 className="m-0 type-caption text-fg-3">New disk</h4>
+        <Facts
+          rows={[
+            { label: "Disk", value: newDisk.model ?? newDisk.busId },
+            ...(newDisk.sizeBytes === null ? [] : [{ label: "Size", value: formatSize(newDisk.sizeBytes) }]),
+            { label: "USB port", value: newDisk.busId, mono: true },
+            { label: "Fingerprint", value: newDisk.fingerprint, mono: true },
+          ]}
+        />
+      </section>
+    </>
+  );
+}
+
 /** What goes for each operation, as its preview says it; a later operation adds its entry here. */
 export const confirmationPreviews: { readonly [Operation in ConfirmationOperation]: (preview: PreviewOf<Operation>) => React.ReactNode } = {
   "dataset.destroy": (preview) => <DatasetDestroyBody preview={preview} />,
@@ -173,7 +220,16 @@ export const confirmationPreviews: { readonly [Operation in ConfirmationOperatio
   "zvol.resize": (preview) => <ZvolResizeBody preview={preview} />,
   "disk.wipe": (preview) => <DiskWipeBody preview={preview} />,
   "pool.destroy": (preview) => <PoolDestroyBody preview={preview} />,
+  "pool.replaceMirrorDisk": (preview) => <MirrorDiskReplaceBody preview={preview} />,
 };
+
+/**
+ * The heading of the preview's box: "What goes", or "What changes" for a replace, where only one side leaves and a
+ * new disk comes in.
+ */
+export function previewHeading(operation: ConfirmationOperation): string {
+  return operation === "pool.replaceMirrorDisk" ? "What changes" : "What goes";
+}
 
 /** Renders the preview by its operation. */
 export function renderConfirmationPreview(preview: ConfirmationPreview): React.ReactNode {
@@ -181,5 +237,6 @@ export function renderConfirmationPreview(preview: ConfirmationPreview): React.R
   if (preview.operation === "zvol.destroy") return confirmationPreviews["zvol.destroy"](preview);
   if (preview.operation === "zvol.resize") return confirmationPreviews["zvol.resize"](preview);
   if (preview.operation === "disk.wipe") return confirmationPreviews["disk.wipe"](preview);
+  if (preview.operation === "pool.replaceMirrorDisk") return confirmationPreviews["pool.replaceMirrorDisk"](preview);
   return confirmationPreviews["pool.destroy"](preview);
 }

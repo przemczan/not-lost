@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { renderConfirmationPreview } from "./confirmation-previews.tsx";
+import { MirrorDiskReplaceBody, renderConfirmationPreview } from "./confirmation-previews.tsx";
 
 describe("Confirmation previews", () => {
   it("shows a wipe's disk, each partition with its size and file system, and the pools found", () => {
@@ -72,5 +72,32 @@ describe("Confirmation previews", () => {
     expect(screen.getByText("2.0 TB")).toBeTruthy();
     expect(screen.getByText("WD Elements 25A3")).toBeTruthy();
     expect(screen.getByText("1 dataset, 0 zvols, 0 snapshots")).toBeTruthy();
+  });
+
+  const replacePreview = {
+    operation: "pool.replaceMirrorDisk",
+    pool: "documents",
+    guid: "987654321",
+    leaving: { vdevGuid: "5555", disk: "Samsung T7" },
+    newDisk: { busId: "2-1", fingerprint: "1058:25a3:WX44", model: "WD Elements 25A3", sizeBytes: 4_000_000_000_000 },
+  } as const;
+
+  it("shows a mirror disk replace's pool, the side that leaves and the new disk", () => {
+    render(<div>{renderConfirmationPreview(replacePreview)}</div>);
+    expect(screen.getByText("documents")).toBeTruthy();
+    expect(screen.getByText("987654321")).toBeTruthy();
+    const leaves = within(screen.getByRole("region", { name: "Leaves the pool" }));
+    expect(leaves.getByText("Samsung T7")).toBeTruthy();
+    expect(leaves.getByText("5555")).toBeTruthy();
+    const disk = within(screen.getByRole("region", { name: "New disk" }));
+    expect(disk.getByText("WD Elements 25A3")).toBeTruthy();
+    expect(disk.getByText("4.0 TB")).toBeTruthy();
+    expect(disk.getByText("2-1")).toBeTruthy();
+    expect(disk.getByText("1058:25a3:WX44")).toBeTruthy();
+  });
+
+  it("names the side that leaves by its Disk when the page knows it, and a missing side as Missing", () => {
+    render(<MirrorDiskReplaceBody preview={{ ...replacePreview, leaving: { vdevGuid: "5555", disk: null } }} leavingLabel="Backup B" />);
+    expect(within(screen.getByRole("region", { name: "Leaves the pool" })).getByText("Backup B (Missing)")).toBeTruthy();
   });
 });

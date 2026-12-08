@@ -276,6 +276,8 @@ export const poolStatusMemberSchema = z.strictObject({
   checksumErrors: z.number().int().nonnegative(),
   /** ISO UTC; the stored member's `missingSince`, null when none matches or it isn't missing. */
   missingSince: z.iso.datetime().nullable(),
+  /** While a replace resilvers: `old` for the side that leaves once it ends, `new` for the disk taking its place. */
+  replacing: z.enum(["old", "new"]).nullable(),
 });
 
 export type PoolStatusMember = z.infer<typeof poolStatusMemberSchema>;

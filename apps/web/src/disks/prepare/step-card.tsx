@@ -13,8 +13,17 @@ export interface BackOut {
   readonly busy?: boolean;
 }
 
+/** Where a step stands in a flow other than Prepare's own, such as Add a mirror disk: its name and number. */
+export interface StepPlace {
+  readonly title: string;
+  /** Counting from 1. */
+  readonly number: number;
+  readonly count: number;
+}
+
 export interface StepCardProps {
-  readonly step: PreparationStep;
+  /** One of Prepare's steps, or a step of another flow that shows Prepare's cards. */
+  readonly step: PreparationStep | StepPlace;
   readonly backOut: BackOut;
   /** The step's own buttons, at the right of the foot. */
   readonly actions?: React.ReactNode;
@@ -23,10 +32,11 @@ export interface StepCardProps {
 
 /** One step's card: its name and number, its content, and at its foot what Back out leaves behind, Cancel and its actions. */
 export function StepCard({ step, backOut, actions, children }: StepCardProps) {
+  const place = typeof step === "string" ? { title: stepLabels[step], number: steps.indexOf(step) + 1, count: steps.length } : step;
   return (
     <Card
-      title={stepLabels[step]}
-      subtitle={`Step ${steps.indexOf(step) + 1} of ${steps.length}`}
+      title={place.title}
+      subtitle={`Step ${place.number} of ${place.count}`}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="m-0 type-body-sm text-fg-3">{backOut.note}</p>

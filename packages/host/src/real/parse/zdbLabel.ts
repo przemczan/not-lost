@@ -142,17 +142,24 @@ function labelOf(tree: Node): ZfsLabel | null {
 
 const LEAF_TYPES = new Set(["disk", "file"]);
 
+const isLeaf = (vdev: LabelVdev) => LEAF_TYPES.has(vdev.type) && vdev.children.length === 0;
+
+/** A side of a mirror: a leaf, or a `replacing` vdev of two leaves or more while `zpool replace` resilvers onto one. */
+const isMirrorSide = (vdev: LabelVdev) =>
+  isLeaf(vdev) || (vdev.type === "replacing" && vdev.children.length >= 2 && vdev.children.every(isLeaf));
+
 /**
  * The layout a label shows (devices 0006). One top-level vdev that is a leaf: `single`. One top-level vdev that is a
- * mirror of exactly two leaves: `mirror`. Anything else, and a pool with log, cache or spare devices
- * (`hasAuxiliaryVdevs`, read from the pool's `config:` tree, since a data device's label doesn't name them): `other`.
- * Whether the two sides of a mirror are on two different disks is the caller's to check.
+ * mirror of exactly two sides, each a leaf or a `replacing` vdev of leaves (a side being replaced, platform 0015):
+ * `mirror`. Anything else, and a pool with log, cache or spare devices (`hasAuxiliaryVdevs`, read from the pool's
+ * `config:` tree, since a data device's label doesn't name them): `other`. Whether the sides of a mirror are on
+ * different disks is the caller's to check.
  */
 export function layoutFromLabel(label: ZfsLabel, { hasAuxiliaryVdevs }: { readonly hasAuxiliaryVdevs: boolean }): PoolLayout {
   const top = label.topLevel;
   if (hasAuxiliaryVdevs || label.vdevChildren !== 1 || top.isLog) return "other";
-  if (LEAF_TYPES.has(top.type) && top.children.length === 0) return "single";
-  if (top.type === "mirror" && top.children.length === 2 && top.children.every((child) => LEAF_TYPES.has(child.type))) return "mirror";
+  if (isLeaf(top)) return "single";
+  if (top.type === "mirror" && top.children.length === 2 && top.children.every(isMirrorSide)) return "mirror";
   return "other";
 }
 

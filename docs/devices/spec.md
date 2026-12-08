@@ -39,7 +39,7 @@ For a blank or foreign USB disk with no pool on it ([0006](decisions/0006-disks-
 - **Steps**: Pick, Wipe, Partitions, Pools, Add disk.
   - **Wipe** needs a typed confirmation and writes the audit entry "Wipe disk". A wipe removes signatures and partition tables, not the data blocks; it is not a secure erase.
   - **Partitions**: Whole disk, or 1 to 16 partitions sized in GB or TB, rounded down to whole MiB, the last one optionally **Rest of the disk**.
-  - **Pools**: one Single pool per partition, with ashift 12, lz4 compression and atime off. These aren't editable. Mirrors come later, through Add a mirror disk.
+  - **Pools**: one Single pool per partition, with ashift 12, lz4 compression and atime off. These aren't editable. Mirrors are made later, through [Add a mirror disk](#add-a-mirror-disk-and-replace-a-mirror-disk).
   - **Add disk** adds the disk with every pool on it. It then sleeps as its setting says.
 - **Back out**: destroys only the pools this preparation created, which have no Pool yet, after a typed confirmation, with the audit entry "Destroy pool". The partition is blank again. An added Pool is destroyed from Pool › Settings ([0011](decisions/0011-destroying-a-pool.md)).
 - **Resume**: `?busId=` opens the preparation at the first step not done. After a helper restart the helper has forgotten which disk is being prepared, so the page shows **Start again**, or **Go on to Add disk** once pools exist. An unplugged disk shows **Disk gone**.
@@ -61,3 +61,15 @@ For a blank or foreign USB disk with no pool on it ([0006](decisions/0006-disks-
 - **Degraded**: a mirror pool working from one disk while the other is missing.
 - **Health**: the disk's overall status from its last SMART read, with the plain reasons behind it.
 - **Lease**: a hold on a pool by a run, a browse session, a wake by hand, a restart, a scrub or a resilver, which keeps the pool imported and its disks awake.
+
+## Add a mirror disk and Replace a mirror disk
+
+For a Single Pool that gets a second disk, and a Mirror with a missing or failing side ([0006](decisions/0006-disks-pools-and-partitions.md), [0007](decisions/0007-waking-leases-and-degraded-pools.md)). The new disk is always used whole.
+
+- **Add a mirror disk**: from a Single Pool's Status card. Steps: Pick, Wipe, Attach, Add disk. Pick is Prepare's, and a disk smaller than the side that stays is disabled with "Smaller than the pool (2 TB)". Attach runs `pool.attachMirrorDisk`; the Pool becomes a Mirror and resilvers.
+- **Replace**: from a Mirror's member row, as its main action when the side is Missing or has errors, else in the row menu. Steps: Pick, Wipe, Replace, Add disk. Replace needs a typed confirmation of the Pool's name and runs `pool.replaceMirrorDisk`. It works for a missing and for a failing side; a failing side stays a source until the resilver ends and ZFS detaches it.
+- **Refused** while the Pool isn't imported ("Wake the pool first"), a run is active or a resilver runs; Add on a Mirror and Replace on a Single Pool are `wrong-layout`. A `hand` lease is held during the flow.
+- **After Attach or Replace**: the server stores a member with no Disk (vdev GUID, whole-disk flag) and Add disk links it to the new Disk. The Pool reads its status at once, so the `upkeep` lease holds it awake until the resilver ends. When a finished resilver no longer lists the old side's vdev GUID, that member row is deleted and its Disk is forgotten if it holds no other Pool, kept otherwise ([0011](decisions/0011-destroying-a-pool.md)); the done alert says which.
+- **Stopping before Add disk**: runs keep working while the Pool stays imported, and the next wake shows `pool-incomplete` with Add disk.
+- **Other disk is lost**: on a `pool-incomplete` Mirror whose other side was never added, the alert offers **Add a new mirror disk**, which asks to confirm "<pool>'s other disk is lost", warning that anything newer on that disk is gone. Confirming sets `missing_since` on the member with no Disk, turns `pool-incomplete` into `pool-degraded` and writes `mirror-disk-lost`; no host command runs. The Pool then wakes degraded and Replace fills the side ([0007](decisions/0007-waking-leases-and-degraded-pools.md)). Opening a stale disk read-only is a separate Task.
+- **Audit**: `mirror-disk-replace` is written whenever the host command ran, on success and on failure. It names the Pool, the Disk and vdev GUID that left, the new disk (fingerprint, model, size, bus id) and the confirmation id. Attach writes none of its own; its wipe is audited as `disk-wipe`. A refusal before any command writes none.

@@ -100,7 +100,7 @@ describe("poolTarget", () => {
     let missingVdev = "11";
     fakes.fileSystem.poolStatus = async (name) => {
       const read = await status(name);
-      const gone = { ...read.members[0], vdevGuid: missingVdev, device: null, state: "unavailable" as const };
+      const gone = { ...read.members[0], vdevGuid: missingVdev, device: null, state: "unavailable" as const, replacing: null };
       return { ...read, members: [...read.members, { readErrors: 0, writeErrors: 0, checksumErrors: 0, ...gone }] };
     };
     expect(await refusalOf(host.context.poolTargets.poolTarget("tank"))).toBe("none");

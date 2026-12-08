@@ -33,6 +33,7 @@ const lease = (overrides: Partial<DiskLease>): DiskLease => ({
   ...overrides,
 });
 const imported = { state: "imported" } as const;
+const statusMember = (overrides: Partial<PoolStatusView["members"][number]>) => ({ ...makePoolStatus().members[0]!, ...overrides });
 
 function serve(pool: PoolDetail, status: PoolStatusView | null = null, extra: Answers = {}) {
   return mockApi({
@@ -135,7 +136,9 @@ describe("Pool › Overview", () => {
 
     const status = within(await screen.findByRole("region", { name: "Status" }));
     const row = within(status.getByRole("row", { name: /Backup B/ }));
-    expect(row.getByText(`Missing since ${formatTime(missingSince)}`)).toBeTruthy();
+    // A short badge with since when below it, so the row fits its card.
+    expect(row.getByText("Missing")).toBeTruthy();
+    expect(row.getByText(`since ${formatTime(missingSince)}`)).toBeTruthy();
   });
 
   it("says it is reading the status of a pool imported before its first status read", async () => {
@@ -162,6 +165,7 @@ describe("Pool › Overview", () => {
           writeErrors: 0,
           checksumErrors: 3,
           missingSince: null,
+          replacing: null,
         },
         {
           vdevGuid: "2",
@@ -173,6 +177,7 @@ describe("Pool › Overview", () => {
           writeErrors: 0,
           checksumErrors: 0,
           missingSince: null,
+          replacing: null,
         },
       ],
       dataErrors: 2,
@@ -418,6 +423,7 @@ describe("Pool › Overview", () => {
           writeErrors: 0,
           checksumErrors: 0,
           missingSince,
+          replacing: null,
         },
       ],
     });
@@ -426,7 +432,9 @@ describe("Pool › Overview", () => {
 
     const card = within(await screen.findByRole("region", { name: "Status" }));
     const row = within(await card.findByRole("row", { name: /Backup B/ }));
-    expect(row.getByText(`Missing since ${formatTime(missingSince)}`)).toBeTruthy();
+    // A short badge with since when below it, so the row fits its card.
+    expect(row.getByText("Missing")).toBeTruthy();
+    expect(row.getByText(`since ${formatTime(missingSince)}`)).toBeTruthy();
     expect(button("Sleep pool")).toBeTruthy();
   });
 
@@ -463,5 +471,231 @@ describe("Pool › Overview", () => {
     expect(await screen.findByRole("button", { name: "Sleep pool" })).toBeTruthy();
     await waitFor(() => expect(calls.filter((call) => call.url === "/api/pools/p1/status").length).toBeGreaterThan(before));
     expect(await within(screen.getByRole("region", { name: "Status" })).findByText("No damaged files")).toBeTruthy();
+  });
+
+  describe("Add a mirror disk and Replace", () => {
+    const [first] = makePoolDetail().members;
+    const mirrorMembers = [
+      { ...first!, vdevGuid: "1" },
+      { ...first!, diskId: "d2", diskLabel: "Backup B", vdevGuid: "2" },
+    ];
+
+    it("offers Add a mirror disk on a Single pool, and goes to it", async () => {
+      serve(makePoolDetail(imported), makePoolStatus());
+      const router = renderApp("/pools/p1");
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      fireEvent.click(card.getByRole("button", { name: "Add a mirror disk" }));
+      await waitFor(() => expect(router.state.location.pathname).toBe("/pools/p1/mirror/add"));
+    });
+
+    it("disables Add a mirror disk while the pool isn't imported: Wake the pool first", async () => {
+      serve(makePoolDetail());
+      renderApp("/pools/p1");
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      expect(card.getByRole<HTMLButtonElement>("button", { name: "Add a mirror disk" }).disabled).toBe(true);
+      expect(card.getByText("Wake the pool first to add a mirror disk.")).toBeTruthy();
+    });
+
+    it("offers no Add a mirror disk on a Mirror; Replace is the main action of a missing disk's row, and in the menu of the others", async () => {
+      const status = makePoolStatus({
+        state: "degraded",
+        members: [
+          statusMember({ vdevGuid: "1" }),
+          statusMember({ vdevGuid: "2", diskId: "d2", diskLabel: "Backup B", device: null, state: "unavailable" }),
+        ],
+      });
+      serve(makePoolDetail({ state: "degraded", layout: "mirror", members: mirrorMembers }), status);
+      const router = renderApp("/pools/p1");
+
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      const rowA = within(await card.findByRole("row", { name: /Backup A/ }));
+      expect(card.queryByRole("button", { name: "Add a mirror disk" })).toBeNull();
+      expect(rowA.queryByRole("button", { name: "Replace Backup A" })).toBeNull();
+      fireEvent.click(rowA.getByRole("button", { name: "More actions for Backup A" }));
+      expect(await screen.findByRole("menuitem", { name: "Replace" })).toBeTruthy();
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+      fireEvent.click(within(card.getByRole("row", { name: /Backup B/ })).getByRole("button", { name: "Replace Backup B" }));
+      await waitFor(() => expect(router.state.location.pathname).toBe("/pools/p1/mirror/replace"));
+      expect(router.state.location.search).toBe("?member=2");
+    });
+
+    it("makes Replace the main action of a row with errors", async () => {
+      const status = makePoolStatus({
+        members: [statusMember({ vdevGuid: "1", checksumErrors: 4 }), statusMember({ vdevGuid: "2", diskId: "d2", diskLabel: "Backup B" })],
+      });
+      serve(makePoolDetail({ ...imported, layout: "mirror", members: mirrorMembers }), status);
+      renderApp("/pools/p1");
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      expect(await card.findByRole("button", { name: "Replace Backup A" })).toBeTruthy();
+      expect(card.queryByRole("button", { name: "Replace Backup B" })).toBeNull();
+    });
+
+    it("disables Replace while the pool isn't imported", async () => {
+      const members = [mirrorMembers[0]!, { ...mirrorMembers[1]!, missingSince: "2026-12-05T08:00:00.000Z" }];
+      serve(makePoolDetail({ layout: "mirror", members }));
+      renderApp("/pools/p1");
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      expect(card.getByRole<HTMLButtonElement>("button", { name: "Replace Backup B" }).disabled).toBe(true);
+      expect(card.getByText("Wake the pool first to replace one of its disks.")).toBeTruthy();
+    });
+
+    it("disables Replace while the pool resilvers, saying why", async () => {
+      const members = [mirrorMembers[0]!, { ...mirrorMembers[1]!, missingSince: "2026-12-05T08:00:00.000Z" }];
+      const status = makePoolStatus({
+        state: "degraded",
+        members: [
+          statusMember({ vdevGuid: "1" }),
+          statusMember({ vdevGuid: "2", diskId: "d2", diskLabel: "Backup B", device: null, state: "unavailable" }),
+        ],
+      });
+      serve(
+        makePoolDetail({
+          state: "degraded",
+          layout: "mirror",
+          members,
+          scan: { kind: "resilver", progress: 0.3, startedAt: "2026-12-07T09:00:00.000Z" },
+        }),
+        status,
+      );
+      renderApp("/pools/p1");
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      const replace = await card.findByRole<HTMLButtonElement>("button", { name: "Replace Backup B" });
+      expect(replace.disabled).toBe(true);
+      const reason = card.getByText("Wait for the resilver to end to replace one of its disks.");
+      expect(replace.getAttribute("aria-describedby")).toBe(reason.id);
+      expect(card.queryByRole("button", { name: "More actions for Backup A" })).toBeNull();
+    });
+
+    it("disables Replace and Add a mirror disk while a run uses the pool, saying why", async () => {
+      serve(makePoolDetail({ ...imported, leases: [lease({ kind: "run", holderId: "r1" })] }), makePoolStatus());
+      renderApp("/pools/p1");
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      expect(card.getByRole<HTMLButtonElement>("button", { name: "Add a mirror disk" }).disabled).toBe(true);
+      expect(card.getByText("Wait for the run to end to add a mirror disk.")).toBeTruthy();
+    });
+
+    it("leaves out the Missing column when no disk is missing", async () => {
+      serve(makePoolDetail({ layout: "mirror", members: mirrorMembers }));
+      renderApp("/pools/p1");
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      expect(card.getByRole("columnheader", { name: "Disk" })).toBeTruthy();
+      expect(card.queryByRole("columnheader", { name: "Missing" })).toBeNull();
+    });
+
+    it("on an incomplete Mirror points to Add a new mirror disk instead of Wake, with no menu on the disk not added", async () => {
+      const members = [mirrorMembers[0]!, { ...mirrorMembers[1]!, diskId: null, diskLabel: null, vdevGuid: "222" }];
+      serve(
+        makePoolDetail({
+          layout: "mirror",
+          members,
+          problem: { code: "pool-incomplete", message: "Add it.", at: "2026-12-07T10:00:00.000Z" },
+        }),
+      );
+      renderApp("/pools/p1");
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      expect(card.queryByText(/Wake the pool/)).toBeNull();
+      expect(card.getByText("If its other disk is lost, use Add a new mirror disk above to replace it.")).toBeTruthy();
+      expect(card.getByText("Its status is read once both its disks are in the pool.")).toBeTruthy();
+      expect(card.queryByRole("columnheader", { name: "Missing" })).toBeNull();
+      const notAdded = within(card.getByRole("row", { name: /A disk not added yet/ }));
+      expect(notAdded.queryByRole("button")).toBeNull();
+      expect(card.queryByRole("button", { name: /More actions/ })).toBeNull();
+    });
+
+    it("shows the side that leaves as Being replaced and the new one as Resilvering, with no Replace on them", async () => {
+      const status = makePoolStatus({
+        state: "degraded",
+        members: [
+          statusMember({ vdevGuid: "1" }),
+          statusMember({ vdevGuid: "2", diskId: "d2", diskLabel: "Backup B", device: null, state: "unavailable", replacing: "old" }),
+          statusMember({ vdevGuid: "3", diskId: null, diskLabel: null, device: "sdc", replacing: "new" }),
+        ],
+      });
+      serve(
+        makePoolDetail({
+          state: "degraded",
+          layout: "mirror",
+          members: mirrorMembers,
+          scan: { kind: "resilver", progress: 0.3, startedAt: "2026-12-07T09:00:00.000Z" },
+        }),
+        status,
+      );
+      renderApp("/pools/p1");
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      const rowB = within(await card.findByRole("row", { name: /Backup B/ }));
+      expect(rowB.getByText("Being replaced")).toBeTruthy();
+      expect(rowB.queryByRole("button", { name: /Replace/ })).toBeNull();
+      const rowNew = within(card.getByRole("row", { name: /sdc/ }));
+      expect(rowNew.getByText("New disk")).toBeTruthy();
+      expect(rowNew.getByText("Resilvering")).toBeTruthy();
+      // Replace waits for the resilver: Backup A's menu, whose only item it is, isn't shown.
+      expect(card.queryByRole("button", { name: "More actions for Backup A" })).toBeNull();
+      expect(card.getByText("Wait for the resilver to end to replace one of its disks.")).toBeTruthy();
+      expect(
+        within(screen.getByRole("region", { name: "Resilvering" })).getByRole("progressbar", { name: "Resilver progress" }),
+      ).toBeTruthy();
+    });
+
+    it("shows what a Replace did, from its page's Done", async () => {
+      serve(makePoolDetail({ ...imported, layout: "mirror", members: mirrorMembers }), makePoolStatus());
+      const router = renderApp("/pools/p1");
+      await header();
+      act(() => {
+        void router.navigate("/pools/p1", {
+          state: { mirrorDiskDone: { mode: "replace", added: "Backup C", leaving: { label: "Backup B", fate: "kept" } } },
+        });
+      });
+      expect(await screen.findByText("Backup C replaced Backup B")).toBeTruthy();
+      expect(screen.getByText(/Backup B leaves the pool once the copy ends\. It holds another pool, so NotLost keeps it\./)).toBeTruthy();
+    });
+
+    it("offers Add a new mirror disk on an incomplete Mirror, after a confirm, and goes on to Replace the lost side", async () => {
+      const members = [mirrorMembers[0]!, { ...mirrorMembers[1]!, diskId: null, diskLabel: null, vdevGuid: "222" }];
+      const calls = serve(
+        makePoolDetail({
+          layout: "mirror",
+          members,
+          problem: { code: "pool-incomplete", message: "Add it.", at: "2026-12-07T10:00:00.000Z" },
+        }),
+        null,
+        { "POST /api/pools/p1/members/222/lost": noContent, "POST /api/pools/p1/wake": accepted },
+      );
+      const router = renderApp("/pools/p1");
+      await header();
+      fireEvent.click(button("Add a new mirror disk"));
+      const dialog = within(await screen.findByRole("dialog", { name: "tank's other disk is lost" }));
+      expect(dialog.getByText(/NotLost will treat that disk as missing: wake the pool, then replace it\./)).toBeTruthy();
+      fireEvent.click(dialog.getByRole("button", { name: "Treat it as lost" }));
+
+      await waitFor(() => expect(router.state.location.pathname).toBe("/pools/p1/mirror/replace"));
+      expect(router.state.location.search).toBe("?member=222");
+      expect(sentTo(calls, "/api/pools/p1/members/222/lost")).toHaveLength(1);
+      expect(sentTo(calls, "/api/pools/p1/wake")).toHaveLength(1);
+    });
+
+    it.each([
+      ["not-incomplete", /The pool is no longer waiting for its other disk/],
+      ["not-found", /The pool or its other disk is no longer there\./],
+      ["helper-unavailable", /Refused: helper-unavailable\./],
+    ])("shows a mark-lost refused with %s in its dialog, in words of its own", async (code, text) => {
+      const members = [mirrorMembers[0]!, { ...mirrorMembers[1]!, diskId: null, diskLabel: null, vdevGuid: "222" }];
+      serve(
+        makePoolDetail({
+          layout: "mirror",
+          members,
+          problem: { code: "pool-incomplete", message: "Add it.", at: "2026-12-07T10:00:00.000Z" },
+        }),
+        null,
+        { "POST /api/pools/p1/members/222/lost": refuse(code) },
+      );
+      const router = renderApp("/pools/p1");
+      await header();
+      fireEvent.click(button("Add a new mirror disk"));
+      const dialog = within(await screen.findByRole("dialog", { name: "tank's other disk is lost" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Treat it as lost" }));
+      expect(await dialog.findByText(text)).toBeTruthy();
+      expect(router.state.location.pathname).toBe("/pools/p1");
+    });
   });
 });

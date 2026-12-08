@@ -73,6 +73,9 @@ export const INVALID_NEW_POOL_NAMES = [
   "x".repeat(129),
 ];
 
+/** Members `attachMirrorDevice` and `replaceMirrorDevice` refuse before running anything: anything but a vdev GUID. */
+export const INVALID_MEMBER_REFS = ["", "0", "012", "sdb1", "/dev/sdb1", "-f", "12a", "1".repeat(21)];
+
 /** Names `destroyPool` refuses before running anything: no pool can have them. */
 export const INVALID_EXISTING_POOL_NAMES = ["", "-f", "a/b", "a@b", "a#b", "1pool"];
 
@@ -99,6 +102,17 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       return pool.name;
     }
 
+    /** The pool's status member with this vdev GUID. */
+    const memberOf = async (pool: string, vdevGuid: string) =>
+      (await port.poolStatus(pool)).members.find((member) => member.vdevGuid === vdevGuid);
+    /** A Single pool made on a blank device, and its one leaf's vdev GUID. */
+    async function singlePool(blankDevice: NonNullable<FileSystemHarness["blankDevice"]>) {
+      const { device, poolName } = await blankDevice();
+      await port.createPool({ name: poolName, layout: "single", devices: [device] });
+      const [leaf] = (await port.poolStatus(poolName)).members;
+      if (leaf === undefined) throw new Error(`Pool ${poolName} has no leaf.`);
+      return { poolName, leafGuid: leaf.vdevGuid };
+    }
     const byName = async (pool: string) => new Map((await port.listDatasets(pool)).map((dataset) => [dataset.name, dataset]));
     const names = async (pool: string) => [...(await byName(pool)).keys()].toSorted();
 
@@ -624,6 +638,7 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
           readErrors: 0,
           writeErrors: 0,
           checksumErrors: 0,
+          replacing: null,
         },
       ]);
       // The listing's members, from the labels, have the same vdev GUIDs; file-backed pools list none.
@@ -720,6 +735,92 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
         const pool = await harness.createExportedPool();
         await expect(port.destroyPool(pool.name)).rejects.toMatchObject({ name: "ZfsOperationFailed", reason: "not-found" });
         expect((await port.listImportablePools()).map((importable) => importable.guid)).toContain(pool.guid);
+      });
+    });
+
+    describe("attach and replace a mirror device", () => {
+      it("attaches a second device to a Single pool, making a two-way mirror that resilvers onto it", async ({ skip }) => {
+        const blankDevice = harness.blankDevice?.bind(harness);
+        skip(blankDevice === undefined);
+        const { poolName, leafGuid } = await singlePool(blankDevice!);
+        const { device } = await blankDevice!();
+        const { vdevGuid } = await port.attachMirrorDevice(poolName, leafGuid, device);
+        expect(vdevGuid).toMatch(/^\d+$/);
+        expect(vdevGuid).not.toBe(leafGuid);
+        const status = await port.poolStatus(poolName);
+        expect(status.members.map((member) => member.vdevGuid).toSorted()).toEqual([leafGuid, vdevGuid].toSorted());
+        expect(status.members.every((member) => member.replacing === null && member.device !== null)).toBe(true);
+        // A tiny pool may resilver at once.
+        expect(status.scan).toMatchObject({ kind: "resilver", state: expect.stringMatching(/^(running|finished)$/) });
+        const imported = (await port.listImportedPools()).find((pool) => pool.name === poolName);
+        expect(imported).toMatchObject({ layout: "mirror", absentMembers: [] });
+        await port.destroyPool(poolName);
+      });
+
+      it("replaces a present side: the new leaf joins it, which leaves once the resilver ends", async ({ skip }) => {
+        const blankDevice = harness.blankDevice?.bind(harness);
+        skip(blankDevice === undefined);
+        const { poolName, leafGuid } = await singlePool(blankDevice!);
+        const side = await port.attachMirrorDevice(poolName, leafGuid, (await blankDevice!()).device);
+        const { vdevGuid } = await port.replaceMirrorDevice(poolName, side.vdevGuid, (await blankDevice!()).device);
+        expect(vdevGuid).toMatch(/^\d+$/);
+        expect([leafGuid, side.vdevGuid]).not.toContain(vdevGuid);
+        const added = await memberOf(poolName, vdevGuid);
+        expect(added).toMatchObject({ device: expect.any(String) });
+        // Running, the old and new leaf are marked; finished, the old one is gone.
+        const old = await memberOf(poolName, side.vdevGuid);
+        expect(old === undefined ? added?.replacing === null : old.replacing === "old" && added?.replacing === "new").toBe(true);
+        expect(await memberOf(poolName, leafGuid)).toMatchObject({ replacing: null });
+        expect((await port.listImportedPools()).find((pool) => pool.name === poolName)?.layout).toBe("mirror");
+        await port.destroyPool(poolName);
+      });
+
+      it("replaces a missing side, named by the vdev GUID it had", async ({ skip }) => {
+        const blankDevice = harness.blankDevice?.bind(harness);
+        const createMissingSide = harness.createExportedMirrorPoolMissingSide?.bind(harness);
+        skip(blankDevice === undefined || createMissingSide === undefined);
+        const pool = await createMissingSide!();
+        await port.importPool(pool.guid);
+        const { vdevGuid } = await port.replaceMirrorDevice(pool.name, pool.absentVdevGuid, (await blankDevice!()).device);
+        expect(vdevGuid).not.toBe(pool.absentVdevGuid);
+        expect(await memberOf(pool.name, vdevGuid)).toMatchObject({ device: expect.any(String), state: "online" });
+        const old = await memberOf(pool.name, pool.absentVdevGuid);
+        // Running, the old leaf is shown with no device; finished, it is gone.
+        expect(old === undefined || (old.device === null && old.replacing === "old")).toBe(true);
+        const imported = (await port.listImportedPools()).find((candidate) => candidate.name === pool.name);
+        expect(imported).toMatchObject({ layout: "mirror", absentMembers: [] });
+        await port.destroyPool(pool.name);
+      });
+
+      it("fails on a pool that isn't imported, and on a leaf the pool doesn't have", async ({ skip }) => {
+        const blankDevice = harness.blankDevice?.bind(harness);
+        skip(blankDevice === undefined);
+        const exported = await harness.createExportedPool();
+        const { device } = await blankDevice!();
+        await expect(port.attachMirrorDevice(exported.name, "1234", device)).rejects.toMatchObject({ reason: "not-found" });
+        await expect(port.replaceMirrorDevice(exported.name, "1234", device)).rejects.toMatchObject({ reason: "not-found" });
+        const { poolName } = await singlePool(blankDevice!);
+        await expect(port.attachMirrorDevice(poolName, "1234", device)).rejects.toBeInstanceOf(ZfsOperationFailed);
+        await expect(port.replaceMirrorDevice(poolName, "1234", device)).rejects.toBeInstanceOf(ZfsOperationFailed);
+        expect((await port.poolStatus(poolName)).members).toHaveLength(1);
+        await port.destroyPool(poolName);
+      });
+
+      const ref = "/dev/disk/by-partuuid/3f2a5c1e-9b7d-4e0a-8c6f-1d2e3f4a5b6c";
+
+      it.each(INVALID_MEMBER_REFS)("refuses to attach to or replace the member %j before running anything", async (member) => {
+        await expect(port.attachMirrorDevice("vault", member, ref)).rejects.toBeInstanceOf(InvalidBlockDevice);
+        await expect(port.replaceMirrorDevice("vault", member, ref)).rejects.toBeInstanceOf(InvalidBlockDevice);
+      });
+
+      it.each(INVALID_DEVICE_REFS)("refuses to attach or replace with %j before running anything", async (device) => {
+        await expect(port.attachMirrorDevice("vault", "1234", device)).rejects.toBeInstanceOf(InvalidBlockDevice);
+        await expect(port.replaceMirrorDevice("vault", "1234", device)).rejects.toBeInstanceOf(InvalidBlockDevice);
+      });
+
+      it.each(INVALID_EXISTING_POOL_NAMES)("refuses to attach to or replace in a pool named %j before running anything", async (pool) => {
+        await expect(port.attachMirrorDevice(pool, "1234", ref)).rejects.toBeInstanceOf(InvalidPoolName);
+        await expect(port.replaceMirrorDevice(pool, "1234", ref)).rejects.toBeInstanceOf(InvalidPoolName);
       });
     });
 

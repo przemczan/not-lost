@@ -251,7 +251,15 @@ describe("FakeZfsHost", () => {
     expect(await fileSystem.poolStatus("tank")).toEqual({
       state: "online",
       members: [
-        { vdevGuid: expect.stringMatching(/^\d+$/), device: "sdb", state: "online", readErrors: 0, writeErrors: 0, checksumErrors: 0 },
+        {
+          vdevGuid: expect.stringMatching(/^\d+$/),
+          device: "sdb",
+          state: "online",
+          readErrors: 0,
+          writeErrors: 0,
+          checksumErrors: 0,
+          replacing: null,
+        },
       ],
       scan: {
         kind: "scrub",
@@ -526,6 +534,125 @@ describe("FakeFileSystem pools on FakeDiskPreparation disks", () => {
     expect((await devices.readLayout("sdb")).partitions[0]).toMatchObject({ fileSystem: "zfs_member", label: "vault" });
     await expect(new FakeZfsHost().fileSystem.createPool({ name: "vault", layout: "single", devices: [ref] })).rejects.toMatchObject({
       reason: "not-found",
+    });
+  });
+});
+
+/** A host with an imported Single pool `vault` on `sdb`'s Partition, and blank disks `sdc` and `sdd`, by their refs. */
+async function singleOnDisks() {
+  const devices = new FakeDiskPreparation();
+  for (const name of ["sdb", "sdc", "sdd"]) devices.addDisk({ name, partitions: [{ sizeBytes: 1 << 30 }] });
+  const host = new FakeZfsHost({ devices });
+  const refOf = async (disk: string) => `/dev/disk/by-partuuid/${(await devices.readLayout(disk)).partitions[0]?.uuid}`;
+  const pool = await host.fileSystem.createPool({ name: "vault", layout: "single", devices: [await refOf("sdb")] });
+  const leaf = pool.members[0]?.vdevGuid ?? "";
+  return { host, devices, fileSystem: host.fileSystem, leaf, sdc: await refOf("sdc"), sdd: await refOf("sdd") };
+}
+const sides = async (fileSystem: FakeZfsHost["fileSystem"]) =>
+  (await fileSystem.poolStatus("vault")).members.map(({ vdevGuid, device, state, replacing }) => ({
+    vdevGuid,
+    device,
+    state,
+    replacing,
+  }));
+
+describe("FakeFileSystem attach and replace", () => {
+  it("attaches a device to a Single pool, making a mirror that resilvers until finishResilver", async () => {
+    const { host, devices, fileSystem, leaf, sdc } = await singleOnDisks();
+    const { vdevGuid } = await fileSystem.attachMirrorDevice("vault", leaf, sdc);
+    expect(vdevGuid).not.toBe(leaf);
+    expect(await sides(fileSystem)).toEqual([
+      { vdevGuid: leaf, device: "sdb", state: "online", replacing: null },
+      { vdevGuid, device: "sdc", state: "online", replacing: null },
+    ]);
+    expect((await devices.readLayout("sdc")).partitions[0]).toMatchObject({ fileSystem: "zfs_member", label: "vault" });
+    const [pool] = await fileSystem.listImportedPools();
+    expect(pool).toMatchObject({ layout: "mirror", devices: ["sdb", "sdc"], absentMembers: [] });
+    expect(pool?.members.map((member) => member.vdevGuid)).toEqual([leaf, vdevGuid]);
+    expect((await fileSystem.poolStatus("vault")).scan).toMatchObject({ kind: "resilver", state: "running", progress: 0 });
+    await expect(fileSystem.startScrub("vault")).rejects.toMatchObject({ reason: "busy" });
+    host.finishResilver("vault");
+    expect((await fileSystem.poolStatus("vault")).scan).toMatchObject({ kind: "resilver", state: "finished", progress: 1 });
+    expect((await fileSystem.poolStatus("vault")).members).toHaveLength(2);
+    expect(() => host.finishResilver("vault")).toThrow(/No resilver runs/);
+  });
+
+  it("replaces a present side: old and new marked until the resilver ends, then the old one detached", async () => {
+    const { host, fileSystem, leaf, sdc, sdd } = await singleOnDisks();
+    const side = await fileSystem.attachMirrorDevice("vault", leaf, sdc);
+    host.finishResilver("vault");
+    const { vdevGuid } = await fileSystem.replaceMirrorDevice("vault", side.vdevGuid, sdd);
+    expect(await sides(fileSystem)).toEqual([
+      { vdevGuid: leaf, device: "sdb", state: "online", replacing: null },
+      { vdevGuid: side.vdevGuid, device: "sdc", state: "online", replacing: "old" },
+      { vdevGuid, device: "sdd", state: "online", replacing: "new" },
+    ]);
+    expect((await fileSystem.listImportedPools())[0]).toMatchObject({ layout: "mirror", devices: ["sdb", "sdc", "sdd"], health: "ONLINE" });
+    await expect(fileSystem.replaceMirrorDevice("vault", side.vdevGuid, sdd)).rejects.toMatchObject({ name: "ZfsOperationFailed" });
+    host.advanceScan("vault", { progress: 0.5 });
+    expect((await fileSystem.poolStatus("vault")).members).toHaveLength(3);
+    host.advanceScan("vault", { finish: true });
+    expect(await sides(fileSystem)).toEqual([
+      { vdevGuid: leaf, device: "sdb", state: "online", replacing: null },
+      { vdevGuid, device: "sdd", state: "online", replacing: null },
+    ]);
+    const [pool] = await fileSystem.listImportedPools();
+    expect(pool).toMatchObject({ layout: "mirror", devices: ["sdb", "sdd"], absentMembers: [] });
+    expect(pool?.members.map((member) => member.vdevGuid)).toEqual([leaf, vdevGuid]);
+  });
+
+  it("replaces a missing side: degraded, its old leaf unavailable until the resilver ends, and no longer absent", async () => {
+    const devices = new FakeDiskPreparation();
+    devices.addDisk({ name: "sdd", partitions: [{ sizeBytes: 1 << 30 }] });
+    const host = new FakeZfsHost({ devices });
+    const present = { vdevGuid: "8001", disk: "sdb", partitionUuid: null, partitionNumber: null, wholeDisk: true };
+    host.addPool({ name: "vault", imported: true, members: [present], absentMembers: ["8002"] });
+    const ref = `/dev/disk/by-partuuid/${(await devices.readLayout("sdd")).partitions[0]?.uuid}`;
+    const { vdevGuid } = await host.fileSystem.replaceMirrorDevice("vault", "8002", ref);
+    expect(await sides(host.fileSystem)).toEqual([
+      { vdevGuid: "8001", device: "sdb", state: "online", replacing: null },
+      { vdevGuid: "8002", device: null, state: "unavailable", replacing: "old" },
+      { vdevGuid, device: "sdd", state: "online", replacing: "new" },
+    ]);
+    expect((await host.fileSystem.poolStatus("vault")).state).toBe("degraded");
+    expect((await host.fileSystem.listImportedPools())[0]).toMatchObject({ layout: "mirror", absentMembers: [], health: "DEGRADED" });
+    host.finishResilver("vault");
+    expect(await sides(host.fileSystem)).toEqual([
+      { vdevGuid: "8001", device: "sdb", state: "online", replacing: null },
+      { vdevGuid, device: "sdd", state: "online", replacing: null },
+    ]);
+    expect((await host.fileSystem.poolStatus("vault")).state).toBe("online");
+    expect((await host.fileSystem.listImportedPools())[0]).toMatchObject({ layout: "mirror", absentMembers: [], health: "ONLINE" });
+  });
+
+  it("makes a wider mirror, other, of an attach onto a mirror, as ZFS allows", async () => {
+    const { host, fileSystem, leaf, sdc, sdd } = await singleOnDisks();
+    await fileSystem.attachMirrorDevice("vault", leaf, sdc);
+    host.finishResilver("vault");
+    await fileSystem.attachMirrorDevice("vault", leaf, sdd);
+    expect((await fileSystem.listImportedPools())[0]?.layout).toBe("other");
+  });
+
+  it("refuses an unknown pool or leaf, a missing leaf to attach to, and a device in use or not there, changing nothing", async () => {
+    const { fileSystem, leaf, sdc } = await singleOnDisks();
+    await expect(fileSystem.attachMirrorDevice("ghost", leaf, sdc)).rejects.toMatchObject({ reason: "not-found" });
+    await expect(fileSystem.attachMirrorDevice("vault", "4242", sdc)).rejects.toMatchObject({ name: "ZfsOperationFailed" });
+    await expect(fileSystem.replaceMirrorDevice("vault", "4242", sdc)).rejects.toMatchObject({ name: "ZfsOperationFailed" });
+    const missing = "/dev/disk/by-partuuid/3f2a5c1e-9b7d-4e0a-8c6f-1d2e3f4a5b6c";
+    await expect(fileSystem.attachMirrorDevice("vault", leaf, missing)).rejects.toMatchObject({ reason: "not-found" });
+    await fileSystem.attachMirrorDevice("vault", leaf, sdc);
+    // sdc is the pool's own now: a second use of it is refused, as without -f.
+    await expect(fileSystem.replaceMirrorDevice("vault", leaf, sdc)).rejects.toMatchObject({ name: "ZfsOperationFailed" });
+    expect((await fileSystem.poolStatus("vault")).members).toHaveLength(2);
+  });
+
+  it("refuses to attach to a missing leaf, which only a replace takes", async () => {
+    const host = new FakeZfsHost({ devices: new FakeDiskPreparation() });
+    const present = { vdevGuid: "8001", disk: "sdb", partitionUuid: null, partitionNumber: null, wholeDisk: true };
+    host.addPool({ name: "half", imported: true, members: [present], absentMembers: ["8002"] });
+    const ref = "/dev/disk/by-partuuid/3f2a5c1e-9b7d-4e0a-8c6f-1d2e3f4a5b6c";
+    await expect(host.fileSystem.attachMirrorDevice("half", "8002", ref)).rejects.toMatchObject({
+      message: expect.stringMatching(/unavailable/),
     });
   });
 });

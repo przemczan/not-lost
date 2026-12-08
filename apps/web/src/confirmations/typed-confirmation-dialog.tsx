@@ -5,7 +5,7 @@ import type * as React from "react";
 import { errorCode, errorMessage } from "../disks/index.ts";
 import { ApiError } from "../fetch-json.ts";
 import { formatClock } from "../ui/index.ts";
-import { renderConfirmationPreview } from "./confirmation-previews.tsx";
+import { previewHeading, renderConfirmationPreview } from "./confirmation-previews.tsx";
 import { useIssueConfirmation } from "./confirmation-queries.ts";
 
 /**
@@ -238,7 +238,7 @@ export function TypedConfirmationDialog({
           )}
           {issued !== null && phase.kind !== "failed" && phase.kind !== "expired" && (
             <div className="flex flex-col gap-3 rounded-card border border-solid border-border bg-surface-sunken p-3">
-              <h3 className="m-0 type-label text-fg-1">What goes</h3>
+              <h3 className="m-0 type-label text-fg-1">{previewHeading(issued.preview.operation)}</h3>
               {renderPreview(issued.preview)}
             </div>
           )}

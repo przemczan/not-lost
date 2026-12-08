@@ -103,16 +103,31 @@ export const FAKE_POOL_SIZE_BYTES = 1 << 30;
 export const FAKE_POOL_ALLOCATED_BYTES = 1 << 20;
 export const FAKE_POOL_FREE_BYTES = FAKE_POOL_SIZE_BYTES - FAKE_POOL_ALLOCATED_BYTES;
 
+/**
+ * A leaf being replaced (`zpool replace`) until the resilver ends: its old leaf, in `members` when present, else in
+ * neither listing, as a label shows a `replacing` vdev with a leaf present; and the new leaf, in `members`.
+ */
+export interface FakeReplacement {
+  readonly oldVdevGuid: string;
+  readonly newVdevGuid: string;
+  /** The old leaf has no device: the status shows it unavailable, and the pool degraded. */
+  readonly oldMissing: boolean;
+  /** The pool's layout once the old leaf is detached: a Single pool being replaced reads as `other` meanwhile. */
+  readonly layoutAfter: PoolLayout;
+}
+
 export interface FakePool {
   readonly name: string;
   readonly guid: string;
   imported: boolean;
   heldElsewhere: boolean;
-  readonly devices: readonly string[];
-  readonly layout: PoolLayout;
+  devices: readonly string[];
+  layout: PoolLayout;
   members: readonly PoolMember[];
   /** The vdev GUIDs of the sides with no disk present; listed by both listings, never in `members`. */
   absentMembers: readonly string[];
+  /** The leaves being replaced, each detached when the resilver finishes (`finishResilver`). */
+  replacements: FakeReplacement[];
   readonly datasets: Map<string, FakeDataset>;
   /** The last or running scrub or resilver; null when there was none. */
   scan: PoolScan | null;
@@ -302,6 +317,30 @@ export class FakeZfsState {
 
   nextGuid(): string {
     return String(++this.guidCounter);
+  }
+
+  /** A resilver starting now, as `zpool attach` and `zpool replace` start one; a running scrub gives way to it. */
+  startResilver(pool: FakePool): void {
+    pool.scan = { kind: "resilver", state: "running", progress: 0, startedAt: this.now(), finishedAt: null, bytesRepaired: 0, errors: 0 };
+  }
+
+  /**
+   * Ends a pool's running resilver, as ZFS does: the scan finished, and each old leaf being replaced detached, gone
+   * from `members` and the status, the pool's devices and layout as they are without it.
+   */
+  finishResilver(pool: FakePool): void {
+    if (pool.scan?.state !== "running" || pool.scan.kind !== "resilver") throw new Error(`No resilver runs on pool ${pool.name}.`);
+    pool.scan = { ...pool.scan, state: "finished", progress: 1, finishedAt: this.now() };
+    const [first] = pool.replacements;
+    if (first === undefined) return;
+    const old = new Set(pool.replacements.map((replacement) => replacement.oldVdevGuid));
+    const detached = pool.members.filter((member) => old.has(member.vdevGuid));
+    pool.members = pool.members.filter((member) => !old.has(member.vdevGuid));
+    pool.devices = pool.devices.filter(
+      (disk) => !detached.some((member) => member.disk === disk) || pool.members.some((member) => member.disk === disk),
+    );
+    pool.layout = first.layoutAfter;
+    pool.replacements = [];
   }
 
   requireImportedPool(name: string): FakePool {

@@ -12,6 +12,7 @@ import { HelperFailure, isRefusal, notAllowed, toHelperFailure } from "../failur
 import { poolLockKey } from "../locks.ts";
 import { poolOfDataset, type KnownDataset } from "../targets.ts";
 import type { Handlers, HelperLogger } from "../types.ts";
+import { mirrorReplaceSteps } from "./mirrorSteps.ts";
 import { diskWipeSteps, poolDestroySteps } from "./preparationSteps.ts";
 
 /** The request `confirmation.issue` takes for each operation, keyed by operation. */
@@ -184,6 +185,7 @@ export const confirmedOperations: { readonly [Operation in ConfirmationOperation
     "zvol.resize": confirmed(zvolResizeSteps),
     "disk.wipe": confirmed(diskWipeSteps),
     "pool.destroy": confirmed(poolDestroySteps),
+    "pool.replaceMirrorDisk": confirmed(mirrorReplaceSteps),
   };
 
 function prepareConfirmation<Operation extends ConfirmationOperation>(
@@ -267,18 +269,33 @@ export interface ConfirmedJournalLine {
   readonly confirmationId: string | undefined;
 }
 
+/** `pool.replaceMirrorDisk`'s line: its target is the pool, the leaf and the new disk together. */
+export type MirrorJournalLine = ConfirmedJournalLine & { readonly member: string; readonly busId: string };
+
+/** `pool.attachMirrorDisk`'s line, which has no confirmation. */
+export interface AttachJournalLine {
+  readonly operation: "pool.attachMirrorDisk";
+  readonly pool: string;
+  /** The pool's GUID, once the checks found it. */
+  readonly guid: string | undefined;
+  readonly member: string;
+  readonly busId: string;
+}
+
+type JournalLine = ConfirmedJournalLine | MirrorJournalLine | AttachJournalLine;
+
 /**
  * The journal line of a confirmed request or an issue (platform 0016): the operation, the target and its identity,
  * the confirmation id and the outcome. Never the typed text. The server's per-request line carries no arguments, so
  * this is the record the web process can't write to. `failed`: the host command ran and failed.
  */
-export function journalConfirmed(logger: HelperLogger, line: ConfirmedJournalLine, outcome: "ok" | "failed"): void {
+export function journalConfirmed(logger: HelperLogger, line: JournalLine, outcome: "ok" | "failed"): void {
   if (outcome === "ok") logger.info({ ...line, outcome }, "confirmed operation");
   else logger.warn({ ...line, outcome }, "confirmed operation failed");
 }
 
 /** The journal line of a confirmed request or an issue that threw: refused by a check, or failed. */
-export function journalConfirmedError(logger: HelperLogger, line: ConfirmedJournalLine, error: unknown): void {
+export function journalConfirmedError(logger: HelperLogger, line: JournalLine, error: unknown): void {
   const failure = toHelperFailure(error);
   const outcome = isRefusal(failure.code) ? "refused" : "failed";
   const fields = { ...line, outcome, code: failure.code, ...(failure.reason === undefined ? {} : { reason: failure.reason }) };
@@ -292,7 +309,14 @@ export function confirmationHandlers(context: HelperContext): Handlers<"confirma
     // Read-only, so no lock: the operation's own request checks everything again under its lock.
     "confirmation.issue": async (request) => {
       const { operation, target } = request;
-      const line = { operation: `confirmation.issue:${operation}`, target, identity: undefined, confirmationId: undefined };
+      const line = {
+        operation: `confirmation.issue:${operation}`,
+        target,
+        identity: undefined,
+        // A mirror disk replace's target is the pool, the leaf and the new disk together.
+        ...(request.operation === "pool.replaceMirrorDisk" ? { member: request.member, busId: request.busId } : {}),
+        confirmationId: undefined,
+      };
       try {
         const prepared = await prepareConfirmation(context, request.operation, request);
         const issued = confirmations.issue({ operation, target, ...prepared });

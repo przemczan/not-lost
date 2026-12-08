@@ -4,6 +4,7 @@ import { confirmationHandlers } from "./confirmation.ts";
 import { datasetHandlers } from "./dataset.ts";
 import { diskHandlers } from "./disk.ts";
 import { filesHandlers } from "./files.ts";
+import { mirrorHandlers } from "./mirror.ts";
 import { preparationHandlers } from "./preparation.ts";
 import { rsyncHandlers } from "./rsync.ts";
 import { secretsHandlers } from "./secrets.ts";
@@ -20,6 +21,7 @@ export function createHandlers(context: HelperContext): HandlerMap {
     ...usbHandlers(context),
     ...diskHandlers(context),
     ...preparationHandlers(context),
+    ...mirrorHandlers(context),
     ...zfsHandlers(context),
     ...datasetHandlers(context),
     ...zvolHandlers(context),
