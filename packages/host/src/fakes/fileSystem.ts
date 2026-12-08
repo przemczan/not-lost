@@ -2,7 +2,11 @@ import { PoolInUseElsewhere } from "../errors.ts";
 import {
   assertDestroyTarget,
   assertDeviceRef,
+  assertPropertiesApply,
+  assertPropertyValues,
   type Dataset,
+  type DatasetProperties,
+  type DatasetPropertyChanges,
   type DestroyCandidate,
   type DestroyOutcome,
   type DeviceRef,
@@ -11,7 +15,7 @@ import {
   type ImportedPool,
   type PoolStatus,
 } from "../ports/fileSystem.ts";
-import { ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
+import { ZFS_COMPRESSION_ALGORITHMS, ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
 import { FailureInjector } from "./failure.ts";
 import {
   FAKE_POOL_ALLOCATED_BYTES,
@@ -19,12 +23,15 @@ import {
   FAKE_POOL_SIZE_BYTES,
   failure,
   fullName,
-  inheritedMountpoint,
   invalidDatasetName,
   isInTree,
+  mountpointOf,
   mountsOnImport,
   parentOf,
   poolOf,
+  propertiesOf,
+  propertyOf,
+  withChanges,
   type FakeDataset,
   type FakePool,
   type FakeZfsState,
@@ -83,7 +90,7 @@ export class FakeFileSystem implements FileSystemPort {
     }
     pool.heldElsewhere = false;
     pool.imported = true;
-    for (const dataset of pool.datasets.values()) dataset.mounted = mountsOnImport(dataset);
+    for (const [name, dataset] of pool.datasets) dataset.mounted = mountsOnImport(pool.datasets, name);
   }
   async exportPool(name: string): Promise<void> {
     this.failures.check("exportPool");
@@ -143,11 +150,14 @@ export class FakeFileSystem implements FileSystemPort {
         name: datasetName,
         type: dataset.type,
         mounted: dataset.mounted,
-        mountpoint: dataset.mountpoint,
+        mountpoint: mountpointOf(pool.datasets, datasetName),
         canMount: dataset.canMount,
         encrypted: dataset.encrypted,
         usedBytes: this.usedBytesOf(pool, datasetName),
         availableBytes: FAKE_POOL_FREE_BYTES,
+        compression: propertyOf(pool.datasets, datasetName, "compression"),
+        quotaBytes: dataset.type === "zvol" ? null : propertyOf(pool.datasets, datasetName, "quotaBytes"),
+        readOnly: propertyOf(pool.datasets, datasetName, "readOnly"),
       }));
   }
 
@@ -159,8 +169,12 @@ export class FakeFileSystem implements FileSystemPort {
     return used;
   }
 
-  /** A filesystem inheriting everything from its parent, which must exist; mounted when its mountpoint lets it. */
-  async createDataset(name: string): Promise<void> {
+  /**
+   * A filesystem with the given properties set and every other inherited from its parent, which must exist; mounted
+   * when its mountpoint lets it.
+   */
+  async createDataset(name: string, properties: DatasetPropertyChanges = {}): Promise<void> {
+    assertPropertyValues(name, properties);
     this.failures.check("createDataset");
     const invalid = invalidDatasetName(name);
     if (invalid !== null) throw failure("unknown", `cannot create '${name}': ${invalid}`);
@@ -172,16 +186,52 @@ export class FakeFileSystem implements FileSystemPort {
     const parent = pool.datasets.get(parentName);
     if (parent === undefined) throw failure("not-found", `cannot create '${name}': parent does not exist`);
     if (parent.type !== "filesystem") throw failure("unknown", `cannot create '${name}': parent is not a filesystem`);
-    const mountpoint = inheritedMountpoint(parent.mountpoint, name);
-    pool.datasets.set(name, {
+    const created: FakeDataset = {
       type: "filesystem",
-      mounted: mountpoint !== null,
-      mountpoint,
-      mountpointInherited: true,
+      mounted: false,
+      local: withChanges({}, properties),
       canMount: "on",
       encrypted: parent.encrypted,
       usedBytes: 0,
-    });
+    };
+    pool.datasets.set(name, created);
+    created.mounted = mountsOnImport(pool.datasets, name);
+  }
+
+  async getProperties(name: string): Promise<DatasetProperties> {
+    this.failures.check("getProperties");
+    const pool = this.state.pools.get(poolOf(name));
+    if (pool === undefined || this.state.findDataset(name) === undefined) {
+      throw failure("not-found", `cannot open '${name}': dataset does not exist`);
+    }
+    return propertiesOf(pool.datasets, name);
+  }
+
+  /**
+   * Checks every change before changing anything, then sets the dataset's own values. A mountpoint change moves the
+   * filesystems that inherit it, as ZFS remounts them: each whose mountpoint changed is mounted again at the new one
+   * when it was mounted or mounts by itself, and unmounted when it has none.
+   */
+  async setProperties(name: string, changes: DatasetPropertyChanges): Promise<void> {
+    assertPropertyValues(name, changes);
+    this.failures.check("setProperties");
+    const pool = this.state.pools.get(poolOf(name));
+    const dataset = this.state.findDataset(name);
+    if (pool === undefined || dataset === undefined) throw failure("not-found", `cannot open '${name}': dataset does not exist`);
+    assertPropertiesApply(name, dataset.type, changes);
+    const tree = [...pool.datasets.keys()].filter((candidate) => isInTree(candidate, name));
+    const before = new Map(tree.map((candidate) => [candidate, mountpointOf(pool.datasets, candidate)]));
+    dataset.local = withChanges(dataset.local, changes);
+    for (const candidate of tree) {
+      const moved = pool.datasets.get(candidate);
+      const mountpoint = mountpointOf(pool.datasets, candidate);
+      if (moved === undefined || mountpoint === before.get(candidate)) continue;
+      moved.mounted = mountpoint !== null && (moved.mounted || moved.canMount === "on");
+    }
+  }
+
+  compressionAlgorithms(): readonly string[] {
+    return ZFS_COMPRESSION_ALGORITHMS;
   }
 
   /**
@@ -209,19 +259,11 @@ export class FakeFileSystem implements FileSystemPort {
     if (newParent.type !== "filesystem") throw failure("unknown", `cannot rename to '${newName}': parent is not a filesystem`);
 
     const renamed = (dataset: string) => (isInTree(dataset, name) ? `${newName}${dataset.slice(name.length)}` : dataset);
-    // Parents first, so a child's inherited mountpoint is taken from its parent's new one.
-    const moving = [...pool.datasets]
-      .filter(([candidate]) => isInTree(candidate, name))
-      .toSorted(([a], [b]) => a.split("/").length - b.split("/").length);
+    const moving = [...pool.datasets].filter(([candidate]) => isInTree(candidate, name));
     for (const [oldName] of moving) pool.datasets.delete(oldName);
-    for (const [oldName, dataset] of moving) {
-      const movedName = renamed(oldName);
-      if (dataset.type === "filesystem" && dataset.mountpointInherited) {
-        dataset.mountpoint = inheritedMountpoint(pool.datasets.get(parentOf(movedName) ?? "")?.mountpoint ?? null, movedName);
-        if (dataset.mountpoint === null) dataset.mounted = false;
-      }
-      pool.datasets.set(movedName, dataset);
-    }
+    for (const [oldName, dataset] of moving) pool.datasets.set(renamed(oldName), dataset);
+    // An inherited mountpoint follows the new name; one that is now none unmounts.
+    for (const [oldName, dataset] of moving) if (mountpointOf(pool.datasets, renamed(oldName)) === null) dataset.mounted = false;
     for (const [index, snapshot] of this.state.snapshots.entries()) {
       if (isInTree(snapshot.dataset, name)) this.state.snapshots[index] = { ...snapshot, dataset: renamed(snapshot.dataset) };
     }

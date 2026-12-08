@@ -1,5 +1,15 @@
 import { ZfsOperationFailed, type ZfsFailureReason } from "../errors.ts";
-import type { CanMount, DatasetType, PoolLayout, PoolMember, PoolScan } from "../ports/fileSystem.ts";
+import {
+  inheritedMountpoint,
+  type CanMount,
+  type DatasetProperties,
+  type DatasetPropertyChanges,
+  type DatasetType,
+  type PoolLayout,
+  type PoolMember,
+  type PoolScan,
+  type PropertyReading,
+} from "../ports/fileSystem.ts";
 import type { ZfsVersion } from "../ports/zfs.ts";
 
 export interface FakeDatasetSeed {
@@ -9,7 +19,10 @@ export interface FakeDatasetSeed {
   readonly type?: DatasetType;
   /** A filesystem's; default `on`. Ignored for a zvol. */
   readonly canMount?: CanMount;
-  /** A filesystem's; default `/<full name>`, null for `none` or `legacy`. Ignored for a zvol. */
+  /**
+   * A filesystem's own mountpoint, null for `none` or `legacy`. Default: inherited, the parent's followed by its name
+   * (`/<full name>` when no ancestor sets one). Ignored for a zvol.
+   */
   readonly mountpoint?: string | null;
   readonly encrypted?: boolean;
   /** The bytes its own data takes, without its children and snapshots; default 0. */
@@ -47,12 +60,22 @@ export interface FakeSnapshotSeed {
   readonly holds?: readonly string[];
 }
 
+/** A dataset's own property values, those `zfs get` gives the source `local`; any other is inherited or default. */
+export interface FakePropertyValues {
+  readonly compression?: string | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly quotaBytes?: number | null | undefined;
+  readonly reservationBytes?: number | null | undefined;
+  /** `null` for `none`, and for `legacy`, which a seed may give. */
+  readonly mountpoint?: string | null | undefined;
+  readonly accessTime?: boolean | undefined;
+}
+
 export interface FakeDataset {
   readonly type: DatasetType;
   mounted: boolean;
-  mountpoint: string | null;
-  /** Whether `mountpoint` is inherited, so a rename moves it with the dataset's new name. */
-  readonly mountpointInherited: boolean;
+  /** Its own values; the others come from its ancestors or the defaults (`propertyOf`). */
+  local: FakePropertyValues;
   readonly canMount: CanMount | null;
   readonly encrypted: boolean;
   /** Its own data, without its children and snapshots. */
@@ -91,12 +114,6 @@ export const poolOf = (dataset: string) => dataset.split("/", 1)[0] ?? dataset;
 export const parentOf = (dataset: string): string | null => (dataset.includes("/") ? dataset.slice(0, dataset.lastIndexOf("/")) : null);
 /** Whether `dataset` is `root` or below it. */
 export const isInTree = (dataset: string, root: string) => dataset === root || dataset.startsWith(`${root}/`);
-/** The mountpoint a dataset inherits from its parent's: the parent's with its own last name added; none for none. */
-export function inheritedMountpoint(parentMountpoint: string | null, dataset: string): string | null {
-  if (parentMountpoint === null) return null;
-  const leaf = dataset.slice(dataset.lastIndexOf("/") + 1);
-  return parentMountpoint.endsWith("/") ? `${parentMountpoint}${leaf}` : `${parentMountpoint}/${leaf}`;
-}
 /** ZFS's own refusal of a name that is not a dataset's, such as a snapshot's or one with an empty part. */
 export function invalidDatasetName(name: string): string | null {
   if (name.includes("@")) return "snapshot delimiter '@' is not expected here";
@@ -105,9 +122,127 @@ export function invalidDatasetName(name: string): string | null {
   return null;
 }
 export const fullName = (snapshot: { readonly dataset: string; readonly name: string }) => `${snapshot.dataset}@${snapshot.name}`;
+
+type PropertyName = keyof FakePropertyValues;
+type PropertyValue<Name extends PropertyName> = Exclude<FakePropertyValues[Name], undefined>;
+type Resolved<Name extends PropertyName> = Omit<PropertyReading<PropertyValue<Name>>, "valueIfInherited">;
+
+/** OpenZFS's defaults; a mountpoint's is the dataset's own name below `/` (`defaultOf`). */
+const DEFAULTS = { compression: "off", readOnly: false, quotaBytes: null, reservationBytes: null, accessTime: true } as const;
+
+function defaultOf<Name extends PropertyName>(property: Name, dataset: string): PropertyValue<Name>;
+function defaultOf(property: PropertyName, dataset: string): PropertyValue<PropertyName> {
+  return property === "mountpoint" ? `/${dataset}` : DEFAULTS[property];
+}
+
+/** A dataset's own value of a property, if it has one. */
+function localOf<Name extends PropertyName>(
+  datasets: ReadonlyMap<string, FakeDataset>,
+  dataset: string,
+  property: Name,
+): PropertyValue<Name> | undefined;
+function localOf(
+  datasets: ReadonlyMap<string, FakeDataset>,
+  dataset: string,
+  property: PropertyName,
+): PropertyValue<PropertyName> | undefined {
+  return datasets.get(dataset)?.local[property];
+}
+
+/**
+ * A property's value and source, as ZFS resolves it: the dataset's own value, else the nearest ancestor's (a
+ * mountpoint followed down to the dataset), else the default. Quota and reservation are never inherited.
+ */
+function resolve<Name extends PropertyName>(datasets: ReadonlyMap<string, FakeDataset>, dataset: string, property: Name): Resolved<Name> {
+  const own = localOf(datasets, dataset, property);
+  if (own !== undefined) return { value: own, source: "local", inheritedFrom: null };
+  if (property !== "quotaBytes" && property !== "reservationBytes") {
+    for (let ancestor = parentOf(dataset); ancestor !== null; ancestor = parentOf(ancestor)) {
+      const value = localOf(datasets, ancestor, property);
+      if (value === undefined) continue;
+      return { value: followDown(property, value, ancestor, dataset), source: "inherited", inheritedFrom: ancestor };
+    }
+  }
+  return { value: defaultOf(property, dataset), source: "default", inheritedFrom: null };
+}
+
+/** An ancestor's value as `dataset` inherits it: the same, but a mountpoint is followed down. */
+function followDown<Name extends PropertyName>(
+  property: Name,
+  value: PropertyValue<Name>,
+  ancestor: string,
+  dataset: string,
+): PropertyValue<Name>;
+function followDown(
+  property: PropertyName,
+  value: PropertyValue<PropertyName>,
+  ancestor: string,
+  dataset: string,
+): PropertyValue<PropertyName> {
+  return property === "mountpoint" && typeof value !== "boolean" && typeof value !== "number"
+    ? inheritedMountpoint(value, ancestor, dataset)
+    : value;
+}
+
+/** A property's resolved value (`resolve`). */
+export function propertyOf<Name extends PropertyName>(
+  datasets: ReadonlyMap<string, FakeDataset>,
+  dataset: string,
+  property: Name,
+): PropertyValue<Name> {
+  return resolve(datasets, dataset, property).value;
+}
+
+/** A filesystem's mountpoint, null for none; a zvol has none. */
+export function mountpointOf(datasets: ReadonlyMap<string, FakeDataset>, dataset: string): string | null {
+  return datasets.get(dataset)?.type === "filesystem" ? propertyOf(datasets, dataset, "mountpoint") : null;
+}
+
+/** `getProperties`: a Zvol answers only compression and readOnly; a root's value if inherited is the default. */
+export function propertiesOf(datasets: ReadonlyMap<string, FakeDataset>, dataset: string): DatasetProperties {
+  const parent = parentOf(dataset);
+  const reading = <Name extends PropertyName>(property: Name): PropertyReading<PropertyValue<Name>> => {
+    const inheritable = property !== "quotaBytes" && property !== "reservationBytes";
+    const valueIfInherited =
+      parent === null || !inheritable
+        ? defaultOf(property, dataset)
+        : followDown(property, propertyOf(datasets, parent, property), parent, dataset);
+    return { ...resolve(datasets, dataset, property), valueIfInherited };
+  };
+  const compression = reading("compression");
+  const readOnly = reading("readOnly");
+  if (datasets.get(dataset)?.type === "zvol") return { compression, readOnly };
+  return {
+    compression,
+    readOnly,
+    quotaBytes: reading("quotaBytes"),
+    reservationBytes: reading("reservationBytes"),
+    mountpoint: reading("mountpoint"),
+    accessTime: reading("accessTime"),
+  };
+}
+
+/** An own value after a change: the same when left out, none when inherited. */
+const next = <Value>(current: Value | undefined, change: Value | "inherit" | undefined): Value | undefined =>
+  change === undefined ? current : change === "inherit" ? undefined : change;
+
+const size = (change: number | null | "inherit" | undefined) => (change === 0 ? null : change);
+
+/** A dataset's own values with the changes made: a value set, an `"inherit"` dropped. A size of 0 is none, as in ZFS. */
+export function withChanges(local: FakePropertyValues, changes: DatasetPropertyChanges): FakePropertyValues {
+  return {
+    compression: next(local.compression, changes.compression),
+    readOnly: next(local.readOnly, changes.readOnly),
+    quotaBytes: next(local.quotaBytes, size(changes.quotaBytes)),
+    reservationBytes: next(local.reservationBytes, size(changes.reservationBytes)),
+    mountpoint: next(local.mountpoint, changes.mountpoint),
+    accessTime: next(local.accessTime, changes.accessTime),
+  };
+}
+
 /** Whether a filesystem mounts by itself on import. */
-export const mountsOnImport = (dataset: FakeDataset) =>
-  dataset.type === "filesystem" && dataset.canMount === "on" && dataset.mountpoint !== null;
+export const mountsOnImport = (datasets: ReadonlyMap<string, FakeDataset>, dataset: string) =>
+  datasets.get(dataset)?.canMount === "on" && mountpointOf(datasets, dataset) !== null;
 
 export function failure(reason: ZfsFailureReason, message: string): ZfsOperationFailed {
   return new ZfsOperationFailed(reason, message);

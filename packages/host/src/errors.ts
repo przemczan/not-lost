@@ -86,6 +86,22 @@ export class InvalidDatasetTarget extends HostError {
   }
 }
 
+/**
+ * A property change the port never makes: a property that doesn't apply to the target's type (a quota on a Zvol), or
+ * a value it never sends (`legacy`, a relative mountpoint). Thrown before anything is run.
+ */
+export class InvalidDatasetProperty extends HostError {
+  override name = "InvalidDatasetProperty";
+  readonly dataset: string;
+  readonly property: string;
+
+  constructor(dataset: string, property: string, reason: string) {
+    super(`${property} on ${JSON.stringify(dataset)} ${reason}`);
+    this.dataset = dataset;
+    this.property = property;
+  }
+}
+
 /** A bind or unbind was written but the device did not reach the state asked for. */
 export class UsbStateNotReached extends HostError {
   override name = "UsbStateNotReached";

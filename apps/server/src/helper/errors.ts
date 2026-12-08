@@ -1,4 +1,4 @@
-import type { HelperErrorCode, HelperErrorReason } from "@notlost/contracts";
+import type { DatasetPropertyName, HelperErrorCode, HelperErrorReason } from "@notlost/contracts";
 
 /** The helper answered with an `error` line, or its reply broke the protocol (`Internal`). */
 export class HelperError extends Error {
@@ -6,11 +6,18 @@ export class HelperError extends Error {
   readonly code: HelperErrorCode;
   /** A finer reason the helper gave for a refusal, such as `source-empty`. */
   readonly reason: HelperErrorReason | undefined;
+  /** The property a property operation refused, so the UI can show the refusal on its field. */
+  readonly property: DatasetPropertyName | undefined;
 
-  constructor(code: HelperErrorCode, message: string, options?: ErrorOptions & { reason?: HelperErrorReason }) {
+  constructor(
+    code: HelperErrorCode,
+    message: string,
+    options?: ErrorOptions & { reason?: HelperErrorReason; property?: DatasetPropertyName },
+  ) {
     super(message, options);
     this.code = code;
     this.reason = options?.reason;
+    this.property = options?.property;
   }
 }
 

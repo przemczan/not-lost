@@ -101,6 +101,7 @@ A neutral, typed property set rather than ZFS's names and strings, so callers an
 
 - `getProperties` answers each one as `{ value, source: "local" | "inherited" | "default" }`, so the UI can show where a value comes from.
 - `DatasetPropertyChanges` sets a value, or `"inherit"` to drop the local value (`zfs inherit`). A property that doesn't apply (a quota on a Zvol) is refused before anything runs.
+- **Added with "Change dataset properties".** `PropertyReading` carries `inheritedFrom` and `valueIfInherited`. `compressionAlgorithms()` answers `lz4`, `zstd`, `gzip`, `zle` and `lzjb`. The `listDatasets` rows gain `compression`, `quotaBytes` and `readOnly`. ZFS can't inherit quota or reservation, so inherit sets `none`. `getProperties` is one `zfs get` of the dataset and its parent.
 - The Initiative's "and the like" grows this table, one row per property, when a Task needs it. A property with no meaning outside ZFS (`recordsize`, `volblocksize`, `copies`, `dedup`, `sync`, `snapdir`, `xattr`, `acltype`, encryption) goes on `ZfsPort` instead.
 
 ### What stays ZFS-specific

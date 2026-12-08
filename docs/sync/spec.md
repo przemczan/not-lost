@@ -14,7 +14,7 @@ What NotLost v1 does with sync jobs. Read it for the agreed scope and behaviour;
 ## Behaviour
 
 - **Queue**: each pool runs one job at a time in the order queued; different pools, on one disk too, run at the same time ([0008](decisions/0008-jobs-on-a-pool.md)). A job that is running or queued is not started again: a scheduled start is recorded as skipped, a manual one is refused ([0003](decisions/0003-runs-queue-and-overlap.md)).
-- **Renamed or destroyed datasets**: a job is never rewritten. Renaming or destroying a dataset warns about each job whose folder is under it; the job keeps its folder, so its next run copies into a new folder at the old path ([devices 0008](../devices/decisions/0008-datasets-create-rename-destroy.md)).
+- **Renamed or destroyed datasets**: a job is never rewritten. Renaming or destroying a dataset warns about each job whose folder is under it; the job keeps its folder, so its next run copies into a new folder at the old path ([devices 0008](../devices/decisions/0008-datasets-create-rename-destroy.md)). A dataset's mountpoint or read-only change never rewrites a job either: it keeps its folder, and read-only makes its runs fail ([devices 0009](../devices/decisions/0009-dataset-properties.md)).
 - **Browsing**: a run goes ahead while the pool is browsed.
 - **Snapshot**: after a successful run the app takes a snapshot of the dataset holding the destination and those below it ([snapshots 0005](../snapshots/decisions/0005-snapshots-per-dataset.md)); a failed snapshot warns on the run without failing it.
 - **rsync**: fixed archive, stats and partial options. A job sets only mirror (delete files gone from the share; on by default) and exclude patterns. With mirror, the run fails if the share did not mount or is empty.

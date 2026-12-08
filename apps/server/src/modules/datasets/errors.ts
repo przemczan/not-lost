@@ -4,11 +4,14 @@ import { DiskError } from "../disks/index.ts";
 import { isPoolGone } from "../snapshots/errors.ts";
 import { DatasetError } from "./types.ts";
 
-/** The helper's refusal reasons that are dataset codes as they are (devices 0008, platform 0016). */
+/** The helper's refusal reasons that are dataset codes as they are (devices 0008, 0009, platform 0016). */
 const reasonCodes: ReadonlySet<string> = new Set<HelperErrorReason & DatasetErrorCode>([
   "root-dataset",
   "name-taken",
   "folder-not-empty",
+  "root-mountpoint",
+  "mountpoint-not-allowed",
+  "property-not-applicable",
   "target-in-use",
   "target-system",
   "confirmation-required",
@@ -47,8 +50,9 @@ export function toDatasetError(error: unknown, pool: string | null): unknown {
 }
 
 function fromHelper(error: HelperError, pool: string | null): DatasetError {
-  const options = { cause: error };
-  if (pool !== null && isPoolGone(error, pool)) return new DatasetError("asleep", "The pool is not imported.", options);
+  if (pool !== null && isPoolGone(error, pool)) return new DatasetError("asleep", "The pool is not imported.", { cause: error });
+  // Whatever the code, a refusal or failure about one property names it, so the drawer shows it on its field.
+  const options = { cause: error, property: error.property };
   switch (error.code) {
     case "NotAllowed":
       // Without a reason: a Pool the helper doesn't take as a known disk's, or a system pool.

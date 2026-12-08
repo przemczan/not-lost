@@ -119,6 +119,11 @@ export const datasetSummarySchema = z.strictObject({
   availableBytes: z.number().nonnegative(),
   /** The sync jobs whose folder falls in it or below it, as `resolveJobTarget` resolves them (devices 0008). */
   jobsCopyingInto: z.array(z.strictObject({ id: z.string(), name: z.string() })),
+  /** `off` or an algorithm, as the host names it. */
+  compression: z.string(),
+  /** Null for none, and for a zvol. */
+  quotaBytes: z.number().int().nonnegative().nullable(),
+  readOnly: z.boolean(),
 });
 export type DatasetSummary = z.infer<typeof datasetSummarySchema>;
 

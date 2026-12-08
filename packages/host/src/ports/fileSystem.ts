@@ -1,4 +1,4 @@
-import { InvalidBlockDevice, InvalidDatasetTarget } from "../errors.ts";
+import { InvalidBlockDevice, InvalidDatasetProperty, InvalidDatasetTarget } from "../errors.ts";
 
 /**
  * The file-system-neutral port for Pools, Datasets and mounting (platform 0015). ZFS is its only implementation.
@@ -119,6 +119,126 @@ export interface Dataset {
   readonly usedBytes: number;
   /** `available`: what it may still write, after quotas and the pool's free space. */
   readonly availableBytes: number;
+  /** `"off"` or an algorithm, as the host names it (`lz4`, `zstd`, and others read as they are, such as `gzip-9`). */
+  readonly compression: string;
+  /** `null` for none, and for a zvol. */
+  readonly quotaBytes: number | null;
+  readonly readOnly: boolean;
+}
+
+/** Where a property's value comes from (platform 0015 › Properties). */
+export type PropertySource = "local" | "inherited" | "default";
+
+/** One property of a Dataset or Zvol, as `getProperties` reads it. */
+export interface PropertyReading<Value> {
+  readonly value: Value;
+  readonly source: PropertySource;
+  /** The full name of the dataset the value is inherited from; `null` unless `source` is `inherited`. */
+  readonly inheritedFrom: string | null;
+  /**
+   * What the value would be if it were inherited: the parent's value (with the mountpoint followed down to this
+   * dataset), or the file system's default on a pool's root dataset.
+   */
+  readonly valueIfInherited: Value;
+}
+
+/**
+ * A Dataset's or a Zvol's neutral properties (platform 0015 › Properties). A Zvol answers only `compression` and
+ * `readOnly`; the Dataset-only ones are absent.
+ */
+export interface DatasetProperties {
+  /** `"off"` or an algorithm, as the host names it; a value outside `compressionAlgorithms()` is read as it is. */
+  readonly compression: PropertyReading<string>;
+  readonly readOnly: PropertyReading<boolean>;
+  /** `null` for none. Datasets only. */
+  readonly quotaBytes?: PropertyReading<number | null>;
+  /** `null` for none. Datasets only. */
+  readonly reservationBytes?: PropertyReading<number | null>;
+  /** An absolute path, or `null` for `none` (and `legacy`, which is never set). Datasets only. */
+  readonly mountpoint?: PropertyReading<string | null>;
+  /** Datasets only. */
+  readonly accessTime?: PropertyReading<boolean>;
+}
+
+/** `"inherit"` drops the dataset's own value (`zfs inherit`). */
+export type PropertyChange<Value> = Value | "inherit";
+
+/** The properties to change, each a new value or `"inherit"`; one left out stays as it is. */
+export interface DatasetPropertyChanges {
+  readonly compression?: PropertyChange<string>;
+  readonly readOnly?: PropertyChange<boolean>;
+  readonly quotaBytes?: PropertyChange<number | null>;
+  readonly reservationBytes?: PropertyChange<number | null>;
+  readonly mountpoint?: PropertyChange<string | null>;
+  readonly accessTime?: PropertyChange<boolean>;
+}
+
+export type DatasetPropertyName = keyof DatasetPropertyChanges;
+
+/** The properties a Zvol has; the others apply to filesystem Datasets only. */
+export const ZVOL_PROPERTIES: readonly DatasetPropertyName[] = ["compression", "readOnly"];
+
+export function propertyAppliesTo(property: DatasetPropertyName, type: DatasetType): boolean {
+  return type === "filesystem" || ZVOL_PROPERTIES.includes(property);
+}
+
+/** One property of a `DatasetPropertyChanges` with its new value or `"inherit"`. */
+export type PropertyChangeEntry = {
+  readonly [Name in DatasetPropertyName]: readonly [Name, Exclude<DatasetPropertyChanges[Name], undefined>];
+}[DatasetPropertyName];
+
+/** The properties a `DatasetPropertyChanges` changes, in a fixed order. */
+export function propertyChangeEntries(changes: DatasetPropertyChanges): PropertyChangeEntry[] {
+  const { compression, readOnly, quotaBytes, reservationBytes, mountpoint, accessTime } = changes;
+  const entries: PropertyChangeEntry[] = [];
+  if (compression !== undefined) entries.push(["compression", compression]);
+  if (readOnly !== undefined) entries.push(["readOnly", readOnly]);
+  if (quotaBytes !== undefined) entries.push(["quotaBytes", quotaBytes]);
+  if (reservationBytes !== undefined) entries.push(["reservationBytes", reservationBytes]);
+  if (mountpoint !== undefined) entries.push(["mountpoint", mountpoint]);
+  if (accessTime !== undefined) entries.push(["accessTime", accessTime]);
+  return entries;
+}
+
+/** A compression value is one word (`lz4`, `gzip-9`), so it can never carry a second assignment or an option. */
+const COMPRESSION_VALUE = /^[a-z0-9][a-z0-9-]*$/;
+
+/**
+ * Throws `InvalidDatasetProperty` for a value the port never sends, whatever the target: `legacy` or any mountpoint
+ * that isn't an absolute path or `null`, a size that isn't a whole number of bytes, a compression that isn't one word.
+ * Adapters call it before running anything.
+ */
+export function assertPropertyValues(dataset: string, changes: DatasetPropertyChanges): void {
+  for (const [property, value] of propertyChangeEntries(changes)) {
+    if (value === "inherit") continue;
+    if (property === "mountpoint" && value === "legacy") throw new InvalidDatasetProperty(dataset, property, "is never set to legacy");
+    if (property === "mountpoint" && value !== null && !value.startsWith("/")) {
+      throw new InvalidDatasetProperty(dataset, property, "must be an absolute path or none");
+    }
+    if ((property === "quotaBytes" || property === "reservationBytes") && value !== null && !(Number.isSafeInteger(value) && value >= 0)) {
+      throw new InvalidDatasetProperty(dataset, property, "must be a whole number of bytes");
+    }
+    if (property === "compression" && !COMPRESSION_VALUE.test(value)) {
+      throw new InvalidDatasetProperty(dataset, property, "is not a compression algorithm's name");
+    }
+  }
+}
+
+/** Throws `InvalidDatasetProperty` for a property that doesn't apply to the target's type, such as a Zvol's quota. */
+export function assertPropertiesApply(dataset: string, type: DatasetType, changes: DatasetPropertyChanges): void {
+  for (const [property] of propertyChangeEntries(changes)) {
+    if (!propertyAppliesTo(property, type)) throw new InvalidDatasetProperty(dataset, property, `doesn't apply to a ${type}`);
+  }
+}
+
+/**
+ * The mountpoint `dataset` inherits from `ancestor`'s, followed down by the names between them (`/tank/data` gives
+ * `pool/data/child` `/tank/data/child`); none for none.
+ */
+export function inheritedMountpoint(ancestorMountpoint: string | null, ancestor: string, dataset: string): string | null {
+  if (ancestorMountpoint === null) return null;
+  const below = dataset.slice(ancestor.length + 1);
+  return ancestorMountpoint.endsWith("/") ? `${ancestorMountpoint}${below}` : `${ancestorMountpoint}/${below}`;
 }
 
 export type DestroyCandidateType = "filesystem" | "zvol" | "snapshot";
@@ -192,10 +312,20 @@ export interface FileSystemPort {
   mountDataset(name: string): Promise<void>;
   unmountDataset(name: string): Promise<void>;
   /**
-   * Creates a filesystem dataset whose properties are all inherited. The parent must exist: never `-p`. Throws
-   * `ZfsOperationFailed` (`exists`, `not-found`) as ZFS answers.
+   * Creates a filesystem dataset, with the given properties set on it and every other one inherited. The parent must
+   * exist: never `-p`. `"inherit"` leaves a property inherited. Throws `ZfsOperationFailed` (`exists`, `not-found`) as
+   * ZFS answers.
    */
-  createDataset(name: string): Promise<void>;
+  createDataset(name: string, properties?: DatasetPropertyChanges): Promise<void>;
+  /** A Dataset's or a Zvol's properties, each with its source and the value it would take if inherited. */
+  getProperties(name: string): Promise<DatasetProperties>;
+  /**
+   * Sets each value and drops each `"inherit"`. Throws `InvalidDatasetProperty` for a property that doesn't apply to
+   * the target's type, before running anything. `legacy` is never sent: a mountpoint is a path or `null` (`none`).
+   */
+  setProperties(name: string, changes: DatasetPropertyChanges): Promise<void>;
+  /** The compression algorithms offered besides `"off"`, in the order the UI lists them. */
+  compressionAlgorithms(): readonly string[];
   /**
    * Renames a dataset inside its pool; its children and snapshots move with it. Never `-f`, `-r` or `-p`, so a busy
    * mount or a missing parent fails instead of being forced or made.

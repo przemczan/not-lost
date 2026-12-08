@@ -24,6 +24,9 @@ const dataset = (name: string, mountpoint: string, mounted = true): Dataset & { 
   encrypted: false,
   usedBytes: 0,
   availableBytes: 0,
+  compression: "off",
+  quotaBytes: null,
+  readOnly: false,
 });
 
 describe("escapedName", () => {
@@ -155,6 +158,9 @@ describe("placing datasets", () => {
         encrypted: false,
         usedBytes: 0,
         availableBytes: 0,
+        compression: "off",
+        quotaBytes: null,
+        readOnly: false,
       }),
     ).toBe(false);
   });

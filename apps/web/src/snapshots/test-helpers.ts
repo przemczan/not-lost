@@ -32,6 +32,9 @@ export function makeDataset(name: string, overrides: Partial<DatasetSummary> = {
     usedBytes: 0,
     availableBytes: 0,
     jobsCopyingInto: [],
+    compression: "lz4",
+    quotaBytes: null,
+    readOnly: false,
     ...overrides,
   };
 }

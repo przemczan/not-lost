@@ -49,6 +49,27 @@ export const relativePathSchema = z
     message: "Must be a relative path without empty, . or .. parts and without NUL",
   });
 
+/**
+ * A mountpoint as a request gives it: an absolute path without empty, `.` or `..` parts and without NUL. Where it may
+ * be (below the pool, `/mnt`, `/media` or `/srv`) is the helper's Mountpoints rule, checked there.
+ */
+export const mountpointSchema = z
+  .string()
+  .max(4096)
+  .refine(
+    (path) =>
+      path.startsWith("/") &&
+      path.length > 1 &&
+      path
+        .slice(1)
+        .split("/")
+        .every((part) => part !== "" && part !== "." && part !== ".." && !part.includes("\0")),
+    { message: "Must be an absolute path without empty, . or .. parts and without NUL" },
+  );
+
+/** A size in whole bytes, from 1 to 2^53−1. */
+export const sizeBytesSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+
 /** What a read-only file operation looks at: the live dataset tree, or one snapshot of the scope's datasets. */
 export const fileViewSchema = z.union([z.literal("live"), z.strictObject({ snapshot: snapshotNameSchema })]);
 

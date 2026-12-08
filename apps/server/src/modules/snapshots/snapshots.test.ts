@@ -294,6 +294,25 @@ describe("the dataset list's space and the jobs copying into each dataset", () =
   });
 });
 
+describe("the dataset list's property columns", () => {
+  it("gives each dataset's compression, quota and read-only as the host reads them", async () => {
+    const disk = await s.awakeDisk({ datasets: [{ name: "data" }, { name: "data/child" }, { name: "vol", type: "zvol" }] });
+    const pool = disk.poolName;
+    await s.h.zfsHost.fileSystem.setProperties(`${pool}/data`, { compression: "lz4", quotaBytes: 4096 });
+    await s.h.zfsHost.fileSystem.setProperties(`${pool}/vol`, { readOnly: true });
+
+    const datasets = await s.snapshots.listDatasets(disk.poolId);
+
+    expect(datasets.map((dataset) => [dataset.path, dataset.compression, dataset.quotaBytes, dataset.readOnly])).toEqual([
+      ["", "off", null, false],
+      ["data", "lz4", 4096, false],
+      // Compression is inherited; a quota is the dataset's own.
+      ["data/child", "lz4", null, false],
+      ["vol", "off", null, true],
+    ]);
+  });
+});
+
 describe("a manual snapshot", () => {
   it("is taken on the chosen dataset and those below it, named by the UTC time, and comes back in that dataset's scope", async () => {
     const disk = await nestedDisk();

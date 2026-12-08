@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { InvalidBlockDevice, InvalidDatasetTarget, PoolInUseElsewhere, ZfsOperationFailed } from "../errors.ts";
-import type { Dataset, DeviceRef, FileSystemPort } from "../ports/fileSystem.ts";
+import { InvalidBlockDevice, InvalidDatasetProperty, InvalidDatasetTarget, PoolInUseElsewhere, ZfsOperationFailed } from "../errors.ts";
+import type { Dataset, DatasetPropertyChanges, DeviceRef, FileSystemPort } from "../ports/fileSystem.ts";
 
 export interface FileSystemHarness {
   readonly port: FileSystemPort;
@@ -159,6 +159,9 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
         encrypted: false,
         usedBytes: expect.any(Number),
         availableBytes: expect.any(Number),
+        compression: expect.any(String),
+        quotaBytes: null,
+        readOnly: false,
       });
 
       await port.unmountDataset(`${pool}/data/child`);
@@ -295,6 +298,176 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
           expect(outcome.message).toMatch(/dependent clones/);
         }
         expect(await names(pool)).toEqual(before);
+      });
+    });
+
+    describe("dataset properties", () => {
+      const MIB = 1024 * 1024;
+
+      it("reads a dataset's properties, each with its source and the value it would inherit", async () => {
+        const pool = await importedPool();
+        const datasets = await byName(pool);
+        const data = datasets.get(`${pool}/data`);
+        const properties = await port.getProperties(`${pool}/data`);
+        expect(properties).toEqual({
+          compression: { value: "off", source: "default", inheritedFrom: null, valueIfInherited: "off" },
+          readOnly: { value: false, source: "default", inheritedFrom: null, valueIfInherited: false },
+          quotaBytes: { value: null, source: "default", inheritedFrom: null, valueIfInherited: null },
+          reservationBytes: { value: null, source: "default", inheritedFrom: null, valueIfInherited: null },
+          mountpoint: expect.objectContaining({ value: data?.mountpoint, valueIfInherited: childMountpoint(datasets.get(pool), "data") }),
+          accessTime: { value: true, source: "default", inheritedFrom: null, valueIfInherited: true },
+        });
+        expect(properties.mountpoint?.source).not.toBe("local");
+      });
+
+      it("answers only compression and readOnly of a zvol", async () => {
+        const pool = await importedPool();
+        const properties = await port.getProperties(`${pool}/vol`);
+        expect(Object.keys(properties).toSorted()).toEqual(["compression", "readOnly"]);
+        expect(properties.readOnly).toEqual({ value: false, source: "default", inheritedFrom: null, valueIfInherited: false });
+      });
+
+      it("gives a pool's root dataset the file system's defaults as its values if inherited", async () => {
+        const pool = await importedPool();
+        const properties = await port.getProperties(pool);
+        expect(properties).toMatchObject({
+          compression: { valueIfInherited: "off", inheritedFrom: null },
+          readOnly: { valueIfInherited: false, inheritedFrom: null },
+          quotaBytes: { valueIfInherited: null },
+          mountpoint: { valueIfInherited: `/${pool}`, inheritedFrom: null },
+          accessTime: { valueIfInherited: true, inheritedFrom: null },
+        });
+        expect(Object.values(properties).every((reading) => reading.source !== "inherited")).toBe(true);
+      });
+
+      it("sets each property on a dataset, which its child inherits where ZFS inherits, and inherits it again", async () => {
+        const pool = await importedPool();
+        const data = `${pool}/data`;
+        await port.setProperties(data, {
+          compression: "lz4",
+          readOnly: true,
+          quotaBytes: 64 * MIB,
+          reservationBytes: 16 * MIB,
+          accessTime: false,
+        });
+        const set = await port.getProperties(data);
+        expect(set).toMatchObject({
+          compression: { value: "lz4", source: "local", valueIfInherited: "off" },
+          readOnly: { value: true, source: "local" },
+          quotaBytes: { value: 64 * MIB, source: "local" },
+          reservationBytes: { value: 16 * MIB, source: "local" },
+          accessTime: { value: false, source: "local" },
+        });
+        expect(await port.getProperties(`${data}/child`)).toMatchObject({
+          compression: { value: "lz4", source: "inherited", inheritedFrom: data, valueIfInherited: "lz4" },
+          readOnly: { value: true, source: "inherited", inheritedFrom: data },
+          quotaBytes: { value: null, valueIfInherited: null },
+          accessTime: { value: false, source: "inherited", inheritedFrom: data },
+        });
+        expect((await byName(pool)).get(data)).toMatchObject({ compression: "lz4", quotaBytes: 64 * MIB, readOnly: true });
+
+        await port.setProperties(data, { quotaBytes: null, reservationBytes: null });
+        expect(await port.getProperties(data)).toMatchObject({ quotaBytes: { value: null }, reservationBytes: { value: null } });
+        const inheritAll: DatasetPropertyChanges = {
+          compression: "inherit",
+          readOnly: "inherit",
+          quotaBytes: "inherit",
+          reservationBytes: "inherit",
+          accessTime: "inherit",
+        };
+        await port.setProperties(data, { quotaBytes: 32 * MIB });
+        await port.setProperties(data, inheritAll);
+        expect(await port.getProperties(data)).toMatchObject({
+          compression: { value: "off", source: "default" },
+          readOnly: { value: false, source: "default" },
+          quotaBytes: { value: null },
+          reservationBytes: { value: null },
+          accessTime: { value: true, source: "default" },
+        });
+      });
+
+      it("moves a dataset's mountpoint with the children that inherit it, sets it to none, and inherits it again", async () => {
+        const pool = await importedPool();
+        const data = `${pool}/data`;
+        const elsewhere = childMountpoint((await byName(pool)).get(pool), "elsewhere");
+        await port.setProperties(data, { mountpoint: elsewhere });
+        let datasets = await byName(pool);
+        expect(datasets.get(data)).toMatchObject({ mountpoint: elsewhere, mounted: true });
+        expect(datasets.get(`${data}/child`)).toMatchObject({ mountpoint: `${elsewhere}/child`, mounted: true });
+        expect(await port.getProperties(`${data}/child`)).toMatchObject({
+          mountpoint: { value: `${elsewhere}/child`, source: "inherited", inheritedFrom: data, valueIfInherited: `${elsewhere}/child` },
+        });
+
+        await port.setProperties(data, { mountpoint: null });
+        datasets = await byName(pool);
+        expect(datasets.get(data)).toMatchObject({ mountpoint: null, mounted: false });
+        expect(datasets.get(`${data}/child`)).toMatchObject({ mountpoint: null, mounted: false });
+        expect((await port.getProperties(data)).mountpoint).toMatchObject({ value: null, source: "local" });
+
+        await port.setProperties(data, { mountpoint: "inherit" });
+        datasets = await byName(pool);
+        expect(datasets.get(data)).toMatchObject({ mountpoint: childMountpoint(datasets.get(pool), "data"), mounted: true });
+        expect(datasets.get(`${data}/child`)?.mountpoint).toBe(childMountpoint(datasets.get(data), "child"));
+      });
+
+      it("sets and inherits a zvol's compression and readOnly", async () => {
+        const pool = await importedPool();
+        await port.setProperties(`${pool}/vol`, { compression: "zstd", readOnly: true });
+        expect(await port.getProperties(`${pool}/vol`)).toMatchObject({
+          compression: { value: "zstd", source: "local" },
+          readOnly: { value: true, source: "local" },
+        });
+        await port.setProperties(`${pool}/vol`, { compression: "inherit", readOnly: "inherit" });
+        expect(await port.getProperties(`${pool}/vol`)).toMatchObject({
+          compression: { source: "default" },
+          readOnly: { source: "default" },
+        });
+      });
+
+      it("refuses a zvol's Dataset-only properties, legacy and a relative mountpoint, changing nothing", async () => {
+        const pool = await importedPool();
+        const before = await port.getProperties(`${pool}/vol`);
+        for (const changes of [
+          { quotaBytes: 8 * MIB, compression: "lz4" },
+          { mountpoint: "/srv/vol" },
+          { reservationBytes: null },
+          { accessTime: false },
+        ]) {
+          await expect(port.setProperties(`${pool}/vol`, changes)).rejects.toBeInstanceOf(InvalidDatasetProperty);
+        }
+        expect(await port.getProperties(`${pool}/vol`)).toEqual(before);
+        const data = await port.getProperties(`${pool}/data`);
+        await expect(port.setProperties(`${pool}/data`, { mountpoint: "legacy" })).rejects.toBeInstanceOf(InvalidDatasetProperty);
+        await expect(port.setProperties(`${pool}/data`, { mountpoint: "relative/path" })).rejects.toBeInstanceOf(InvalidDatasetProperty);
+        expect(await port.getProperties(`${pool}/data`)).toEqual(data);
+      });
+
+      it("creates a dataset with properties set, an inherited one left inherited", async () => {
+        const pool = await importedPool();
+        const created = `${pool}/data/new`;
+        await port.createDataset(created, { compression: "zstd", quotaBytes: 32 * MIB, accessTime: false, mountpoint: "inherit" });
+        const datasets = await byName(pool);
+        expect(datasets.get(created)).toMatchObject({ mounted: true, mountpoint: childMountpoint(datasets.get(`${pool}/data`), "new") });
+        expect(await port.getProperties(created)).toMatchObject({
+          compression: { value: "zstd", source: "local" },
+          quotaBytes: { value: 32 * MIB, source: "local" },
+          accessTime: { value: false, source: "local" },
+          readOnly: { value: false, source: "default" },
+        });
+        expect((await port.getProperties(created)).mountpoint?.source).not.toBe("local");
+        await expect(port.createDataset(`${pool}/data/other`, { mountpoint: "legacy" })).rejects.toBeInstanceOf(InvalidDatasetProperty);
+        expect(await names(pool)).not.toContain(`${pool}/data/other`);
+      });
+
+      it("fails to read or set the properties of a dataset that does not exist", async () => {
+        const pool = await importedPool();
+        await expect(port.getProperties(`${pool}/missing`)).rejects.toMatchObject({ reason: "not-found" });
+        await expect(port.setProperties(`${pool}/missing`, { readOnly: true })).rejects.toMatchObject({ reason: "not-found" });
+      });
+
+      it("offers compression algorithms besides off", () => {
+        expect(port.compressionAlgorithms().length).toBeGreaterThan(0);
+        expect(port.compressionAlgorithms()).not.toContain("off");
       });
     });
 

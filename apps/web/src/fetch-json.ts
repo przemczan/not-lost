@@ -15,7 +15,13 @@ export class ApiError extends Error {
     super(parsed.success ? parsed.data.message : `The server answered ${status}.`);
     this.status = status;
     this.payload = payload;
-    this.body = parsed.success ? { code: parsed.data.code, message: parsed.data.message } : undefined;
+    this.body = parsed.success
+      ? {
+          code: parsed.data.code,
+          message: parsed.data.message,
+          ...(parsed.data.property === undefined ? {} : { property: parsed.data.property }),
+        }
+      : undefined;
   }
 }
 

@@ -50,6 +50,14 @@ describe("call", () => {
     await expect(client.call("zfs.listSnapshots", { pool: "-bad" })).rejects.toMatchObject({ code: "InvalidArguments" });
   });
 
+  it("keeps the reason and the property of a refusal", async () => {
+    await expect(client.call("dataset.setProperties", { dataset: "tank", changes: { mountpoint: null } })).rejects.toMatchObject({
+      code: "NotAllowed",
+      reason: "root-mountpoint",
+      property: "mountpoint",
+    });
+  });
+
   it("encrypts a secret without decrypting it", async () => {
     const { ciphertext } = await client.call("secrets.encrypt", {
       shareId: SHARE_ID,

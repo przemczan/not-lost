@@ -17,6 +17,7 @@ USB disks, their partitions and the ZFS pools on them: identity, power, pool imp
 - [0006: Disks, pools and partitions](decisions/0006-disks-pools-and-partitions.md): disk and pool as separate records linked many-to-many; several pools per disk, a pool mirrored on two disks; the terms; recognition; migration of stored data.
 - [0007: Waking, leases and degraded pools](decisions/0007-waking-leases-and-degraded-pools.md): a pool is woken and leased, a disk powers down when no pool on it is leased; a mirror with a disk missing works degraded.
 - [0008: Creating, renaming and destroying datasets](decisions/0008-datasets-create-rename-destroy.md): create takes a name only; rename and destroy warn about sync jobs, which keep their folder, and move or delete retention; destroy needs a typed confirmation and is audit-logged.
+- [0009: Dataset properties](decisions/0009-dataset-properties.md): compression, quota, reservation, mountpoint, read-only and access time; no confirmation and no audit entry; mountpoint and read-only changes are refused during a run, a mountpoint change also while browsing; jobs keep their folder.
 
 Browse sessions follow [browse 0002](../browse/decisions/0002-waking-leases-and-open-streams.md): browsing never wakes a pool.
 

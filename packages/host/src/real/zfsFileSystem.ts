@@ -1,7 +1,13 @@
 import {
   assertDestroyTarget,
   assertDeviceRef,
+  assertPropertiesApply,
+  assertPropertyValues,
+  propertyAppliesTo,
+  propertyChangeEntries,
   type Dataset,
+  type DatasetProperties,
+  type DatasetPropertyChanges,
   type DestroyOutcome,
   type DeviceRef,
   type FileSystemPort,
@@ -13,7 +19,7 @@ import {
   type PoolStatusMember,
 } from "../ports/fileSystem.ts";
 import { CommandTimedOut, ZfsOperationFailed } from "../errors.ts";
-import { ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
+import { ZFS_COMPRESSION_ALGORITHMS, ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
 import path from "node:path";
 import {
   isPartition,
@@ -25,7 +31,18 @@ import {
   type BlockDeviceLocations,
 } from "./blockDevices.ts";
 import { layoutFromLabel, parseZdbLabel, type ZfsLabel } from "./parse/zdbLabel.ts";
-import { DATASET_COLUMNS, DATASET_TYPES, destroyCandidateTypesArgv, parseDatasetDestroyPlan, parseDatasets } from "./parse/zfs.ts";
+import {
+  DATASET_COLUMNS,
+  DATASET_TYPES,
+  datasetTypeArgv,
+  destroyCandidateTypesArgv,
+  getPropertiesArgv,
+  parseDatasetDestroyPlan,
+  parseDatasets,
+  parseDatasetTypeValue,
+  parseProperties,
+  zfsPropertyChanges,
+} from "./parse/zfs.ts";
 import { parsePoolStatus, type ParsedStatusLeaf } from "./parse/zpoolStatus.ts";
 import { ZPOOL_LIST_COLUMNS, parseImportablePools, parseImportedPools, parsePoolStatusVdevs, type ParsedPoolTree } from "./parse/zpool.ts";
 import type { CommandRunner } from "./runner.ts";
@@ -236,9 +253,39 @@ export class ZfsFileSystem implements FileSystemPort {
     await this.execute(["zfs", "unmount", name]);
   }
 
-  /** `zfs create <name>`: never `-p`, so a missing parent fails instead of being made. */
-  async createDataset(name: string): Promise<void> {
-    await this.execute(["zfs", "create", name]);
+  /**
+   * `zfs create [-o property=value …] <name>`: never `-p`, so a missing parent fails instead of being made. An
+   * `"inherit"` is left out, as a new dataset inherits whatever isn't set.
+   */
+  async createDataset(name: string, properties: DatasetPropertyChanges = {}): Promise<void> {
+    assertPropertyValues(name, properties);
+    const set = propertyChangeEntries(properties).filter(([, value]) => value !== "inherit");
+    const options = zfsPropertyChanges(set).assignments.flatMap((assignment) => ["-o", assignment]);
+    await this.execute(["zfs", "create", ...options, name]);
+  }
+
+  /** One `zfs get` of the dataset and its parent (`getPropertiesArgv`). */
+  async getProperties(name: string): Promise<DatasetProperties> {
+    return parseProperties(await this.execute(getPropertiesArgv(name)), name);
+  }
+
+  /**
+   * Checks every change first; a Dataset-only property makes it read the target's type, read-only, before anything is
+   * set. Then one `zfs set` of every value and one `zfs inherit` per inherited property, never `-r`.
+   */
+  async setProperties(name: string, changes: DatasetPropertyChanges): Promise<void> {
+    assertPropertyValues(name, changes);
+    const entries = propertyChangeEntries(changes);
+    if (entries.some(([property]) => !propertyAppliesTo(property, "zvol"))) {
+      assertPropertiesApply(name, parseDatasetTypeValue(await this.execute(datasetTypeArgv(name))), changes);
+    }
+    const { assignments, inherits } = zfsPropertyChanges(entries);
+    if (assignments.length > 0) await this.execute(["zfs", "set", ...assignments, name]);
+    for (const property of inherits) await this.execute(["zfs", "inherit", property, name]);
+  }
+
+  compressionAlgorithms(): readonly string[] {
+    return ZFS_COMPRESSION_ALGORITHMS;
   }
 
   /** `zfs rename <name> <newName>`: never `-f` (a busy mount fails), `-r` or `-p` (a missing parent fails). */

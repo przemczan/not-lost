@@ -15,6 +15,7 @@ import {
 import { smartReadingSchema } from "../smart.ts";
 import { confirmationArgument } from "./confirmation.ts";
 import { rsyncRunResultSchema, rsyncRunSummarySchema } from "./rsync.ts";
+import { datasetPropertiesSchema, newDatasetPropertiesSchema, someDatasetPropertyChangesSchema } from "./properties.ts";
 
 export const HELPER_PROTOCOL_VERSION = 2;
 export const MAX_RSYNC_EXCLUDES = 100;
@@ -156,6 +157,11 @@ const datasetSchema = z.strictObject({
   encrypted: z.boolean(),
   usedBytes: z.number().nonnegative(),
   availableBytes: z.number().nonnegative(),
+  /** `off` or an algorithm, as the host names it. */
+  compression: z.string(),
+  /** Null for none, and for a zvol. */
+  quotaBytes: z.number().int().nonnegative().nullable(),
+  readOnly: z.boolean(),
 });
 
 /** Every Dataset, Zvol and snapshot a destroy takes, grouped by kind, each by its full name, the target included. */
@@ -272,8 +278,27 @@ export const helperOperations = {
   "zfs.listHolds": operation("unary", false, datasetSnapshot, z.strictObject({ holds: z.array(snapshotHoldSchema) })),
   "dataset.mount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
   "dataset.unmount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
-  /** A filesystem with every property inherited; never `-p` (helper spec, dataset.create). */
-  "dataset.create": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
+  /** A filesystem with the given properties and every other one inherited; never `-p` (helper spec, dataset.create). */
+  "dataset.create": operation(
+    "unary",
+    true,
+    z.strictObject({ dataset: datasetNameSchema, properties: newDatasetPropertiesSchema.optional() }),
+    nothing,
+  ),
+  /** A known dataset or zvol; read-only (helper spec, dataset.getProperties). */
+  "dataset.getProperties": operation(
+    "unary",
+    false,
+    z.strictObject({ dataset: datasetNameSchema }),
+    z.strictObject({ properties: datasetPropertiesSchema, compressionAlgorithms: z.array(z.string()) }),
+  ),
+  /** Sets each value with `zfs set`, drops each `"inherit"` with `zfs inherit`; locked (helper spec, dataset.setProperties). */
+  "dataset.setProperties": operation(
+    "unary",
+    true,
+    z.strictObject({ dataset: datasetNameSchema, changes: someDatasetPropertyChangesSchema }),
+    nothing,
+  ),
   /** Inside its pool only; never `-f`, `-r` or `-p` (helper spec, dataset.rename). */
   "dataset.rename": operation("unary", true, z.strictObject({ dataset: datasetNameSchema, newName: datasetNameSchema }), nothing),
   /**

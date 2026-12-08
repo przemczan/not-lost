@@ -74,6 +74,9 @@ export const HOLD_TAG = "notlost";
 /** The GPT type `zpool create` gives its own partitions, and so ZFS's `FileSystemPort.partitionType` (platform 0015). */
 export const ZFS_PARTITION_TYPE = "6A898CC3-1DD2-11B2-99A6-080020736631";
 
+/** ZFS's `FileSystemPort.compressionAlgorithms()`: lz4 first, as the usual choice; `off` is not one. */
+export const ZFS_COMPRESSION_ALGORITHMS: readonly string[] = ["lz4", "zstd", "gzip", "zle", "lzjb"];
+
 /** What only ZFS has (platform 0015): pools, datasets and mounting are on `FileSystemPort`. */
 export interface ZfsPort {
   version(): Promise<ZfsVersion>;

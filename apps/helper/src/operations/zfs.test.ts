@@ -536,9 +536,9 @@ class ScriptedZfsHost implements CommandRunner {
     if (joined.startsWith("zfs list -Hp -r -t filesystem,volume")) {
       const pool = argv.at(-1) ?? "";
       return [
-        `${pool}\tfilesystem\tyes\t/${pool}\ton\toff\t1000\t990`,
-        `${pool}/data\tfilesystem\tyes\t/${pool}/data\ton\toff\t1000\t990`,
-        `${pool}/vm\tvolume\t-\t-\t-\toff\t1000\t990`,
+        `${pool}\tfilesystem\tyes\t/${pool}\ton\toff\t1000\t990\tlz4\t0\toff`,
+        `${pool}/data\tfilesystem\tyes\t/${pool}/data\ton\toff\t1000\t990\tlz4\t0\toff`,
+        `${pool}/vm\tvolume\t-\t-\t-\toff\t1000\t990\tlz4\t-\toff`,
       ]
         .map((row) => `${row}\n`)
         .join("");

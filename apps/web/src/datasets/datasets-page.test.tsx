@@ -36,20 +36,31 @@ describe("Pool › Datasets", () => {
     expect(photos.getByRole("tooltip", { hidden: true }).textContent).toBe("tank/backups/photos");
     expect(rows[2]?.querySelectorAll("[data-indent]")).toHaveLength(2);
     expect(within(rowAt(rows, 3)).getByText("Not mounted")).toBeTruthy();
+    // Quota: an em dash for none; Compression as the host names it.
+    const headers = (await table()).getAllByRole("columnheader").map((header) => header.textContent);
+    expect(headers).toEqual(["Name", "Used", "Available", "Quota", "Mountpoint", "Compression", ""]);
+    const cells = (index: number) => Array.from(rowAt(rows, index).querySelectorAll("td"), (cell) => cell.textContent);
+    expect(cells(0).slice(1, 6)).toEqual(["7.9 TB", "2.7 TB", "—", "/mnt/tank", "lz4"]);
+    expect(cells(1)[3]).toBe("4.0 TB");
     expect(screen.queryByText("vm-101-disk-0")).toBeNull();
 
     const tabs = within(screen.getByRole("navigation", { name: "Pool sections" }));
     expect(tabs.getByRole("link", { name: "Datasets" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("gives the root dataset New dataset inside only, and the others Rename and Destroy too", async () => {
+  it("gives the root dataset Properties and New dataset inside only, and the others Rename and Destroy too", async () => {
     serve();
     renderApp("/pools/p1/datasets");
 
-    expect((await openMenu("tank")).map((item) => item.textContent)).toEqual(["New dataset inside"]);
+    expect((await openMenu("tank")).map((item) => item.textContent)).toEqual(["Properties", "New dataset inside"]);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect((await openMenu("tank/backups")).map((item) => item.textContent)).toContain("Rename");
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["New dataset inside", "Rename", "Destroy"]);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Properties",
+      "New dataset inside",
+      "Rename",
+      "Destroy",
+    ]);
   });
 
   it("says when the Pool has only its root dataset", async () => {

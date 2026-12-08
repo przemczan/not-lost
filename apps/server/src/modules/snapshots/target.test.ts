@@ -12,6 +12,9 @@ const dataset = (name: string, overrides: Partial<PoolDataset> = {}): PoolDatase
   encrypted: false,
   usedBytes: 0,
   availableBytes: 0,
+  compression: "lz4",
+  quotaBytes: null,
+  readOnly: false,
   ...overrides,
 });
 

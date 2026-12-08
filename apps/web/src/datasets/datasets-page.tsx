@@ -21,10 +21,13 @@ import { useDatasets } from "../snapshots/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
 import { depthOf, lastPart, parentOf } from "./dataset-labels.ts";
 import { DestroyDatasetDialog } from "./destroy-dataset-dialog.tsx";
+import { compressionLabel } from "./dataset-property-labels.ts";
 import { NewDatasetDialog } from "./new-dataset-dialog.tsx";
+import { PropertiesDrawer } from "./properties-drawer.tsx";
 import { RenameDatasetDialog } from "./rename-dataset-dialog.tsx";
 
 type Open =
+  | { readonly kind: "properties"; readonly dataset: string }
   | { readonly kind: "new"; readonly inside: string }
   | { readonly kind: "rename"; readonly dataset: DatasetSummary }
   | { readonly kind: "destroy"; readonly dataset: DatasetSummary };
@@ -70,6 +73,12 @@ function columnsFor(menuOf: (dataset: DatasetSummary) => MenuItem[]): DataTableC
     { key: "used", header: "Used", align: "right", render: (dataset) => formatSize(dataset.usedBytes) },
     { key: "available", header: "Available", align: "right", render: (dataset) => formatSize(dataset.availableBytes) },
     {
+      key: "quota",
+      header: "Quota",
+      align: "right",
+      render: (dataset) => (dataset.quotaBytes === null ? <span className="text-fg-3">—</span> : formatSize(dataset.quotaBytes)),
+    },
+    {
       key: "mountpoint",
       header: "Mountpoint",
       render: (dataset) =>
@@ -79,6 +88,7 @@ function columnsFor(menuOf: (dataset: DatasetSummary) => MenuItem[]): DataTableC
           <span className="font-mono">{dataset.mountpoint}</span>
         ),
     },
+    { key: "compression", header: "Compression", render: (dataset) => compressionLabel(dataset.compression) },
     {
       key: "actions",
       header: "",
@@ -118,7 +128,7 @@ function WakeToList({ pool, actions }: { readonly pool: PoolDetail; readonly act
   );
 }
 
-/** `/pools/:poolId/datasets`: the Pool's Datasets as a tree, and New dataset, Rename and Destroy. */
+/** `/pools/:poolId/datasets`: the Pool's Datasets as a tree, and Properties, New dataset, Rename and Destroy. */
 export function DatasetsPage() {
   const { pool, actions } = usePool();
   const imported = pool.state === "imported";
@@ -137,10 +147,12 @@ export function DatasetsPage() {
   const close = () => setOpen(null);
 
   const menuOf = (dataset: DatasetSummary): MenuItem[] => {
+    const properties: MenuItem = { label: "Properties", onSelect: () => setOpen({ kind: "properties", dataset: dataset.name }) };
     const inside: MenuItem = { label: "New dataset inside", onSelect: () => setOpen({ kind: "new", inside: dataset.name }) };
     // The root dataset goes only with the Pool, on Pool › Settings.
-    if (dataset.path === "") return [inside];
+    if (dataset.path === "") return [properties, inside];
     return [
+      properties,
       inside,
       { label: "Rename", onSelect: () => setOpen({ kind: "rename", dataset }) },
       { divider: true },
@@ -172,6 +184,18 @@ export function DatasetsPage() {
           <DataTable caption="Datasets" columns={columnsFor(menuOf)} rows={filesystems} rowKey="name" highlightRowOnHover />
         )}
       </Card>
+      {open?.kind === "properties" && (
+        <PropertiesDrawer
+          poolId={pool.id}
+          dataset={open.dataset}
+          browsing={browsing}
+          onSaved={() => {
+            close();
+            toast.show({ tone: "success", title: `Properties of ${open.dataset} saved` });
+          }}
+          onClose={close}
+        />
+      )}
       {open?.kind === "new" && (
         <NewDatasetDialog
           poolId={pool.id}

@@ -4,6 +4,7 @@ import { BlockUsage, type BlockUsageOptions } from "./blockUsage.ts";
 import { ConfirmationStore } from "./confirmations.ts";
 import { DatasetTargetGuard } from "./guards/datasetTarget.ts";
 import { DiskTargetGuard } from "./guards/diskTarget.ts";
+import { DEFAULT_MOUNTPOINT_ROOTS, type MountpointRoots } from "./guards/properties.ts";
 import { PreparingDisks } from "./guards/preparingDisks.ts";
 import { LockTable } from "./locks.ts";
 import { PoolUse } from "./poolUse.ts";
@@ -39,6 +40,8 @@ export interface HelperContext {
   readonly smbMounts: Map<string, string>;
   /** `NOTLOST_SMB_MOUNT_ROOT`, default `/run/notlost/mnt`. */
   readonly mountRoot: string;
+  /** Where a mountpoint may be set: `/<pool>`, `/mnt`, `/media` and `/srv`, moved by tests only. */
+  readonly mountpointRoots: MountpointRoots;
   /** Throws `SecretKeyUnavailableError` when the key is missing or badly permissioned. Read on each call. */
   readonly loadKey: () => SecretKey;
   /** Opens the database read-only for the read and closes it again. */
@@ -56,6 +59,8 @@ export interface HelperContextOptions {
   readonly requireRootOwnedKey: boolean;
   readonly mountRoot: string;
   readonly protectedPools: readonly string[];
+  /** Tests only: where a mountpoint may be set. Default `DEFAULT_MOUNTPOINT_ROOTS`. */
+  readonly mountpointRoots?: MountpointRoots;
   /** The pool that holds `/`. Defaults to reading `/proc/self/mountinfo`. */
   readonly detectRootPool?: () => Promise<string | null>;
   /** Where block usage is read from: `/proc`, `/sys` and `/dev` unless a test gives its own trees. */
@@ -108,6 +113,7 @@ export function createHelperContext(options: HelperContextOptions): HelperContex
     runs: new RunRegistry(),
     smbMounts: new Map(),
     mountRoot: options.mountRoot,
+    mountpointRoots: options.mountpointRoots ?? DEFAULT_MOUNTPOINT_ROOTS,
     loadKey: () => loadSecretKey(options.keyPath, { requireRootOwned: options.requireRootOwnedKey }),
     readShare: (id) => withDatabase(options.openDb, ({ db }) => readSmbShare(db, id)),
     logger: options.logger,

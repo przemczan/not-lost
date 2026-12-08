@@ -71,29 +71,17 @@ export class FakeZfsHost {
     const pool = this.requirePool(poolName);
     const name = seed.name === "" ? poolName : `${poolName}/${seed.name}`;
     const type = seed.type ?? "filesystem";
-    const dataset: FakeDataset =
-      type === "zvol"
-        ? {
-            type,
-            mounted: false,
-            mountpoint: null,
-            mountpointInherited: false,
-            canMount: null,
-            encrypted: seed.encrypted ?? false,
-            usedBytes: seed.usedBytes ?? 0,
-          }
-        : {
-            type,
-            mounted: false,
-            mountpoint: seed.mountpoint === undefined ? `/${name}` : seed.mountpoint,
-            // A pool's root dataset has its mountpoint by default; any other takes it from its parent.
-            mountpointInherited: seed.mountpoint === undefined && seed.name !== "",
-            canMount: seed.canMount ?? "on",
-            encrypted: seed.encrypted ?? false,
-            usedBytes: seed.usedBytes ?? 0,
-          };
-    dataset.mounted = pool.imported && mountsOnImport(dataset);
+    // A seeded mountpoint is the dataset's own value; without one, a dataset inherits it (the root's is the default).
+    const dataset: FakeDataset = {
+      type,
+      mounted: false,
+      local: type === "filesystem" && seed.mountpoint !== undefined ? { mountpoint: seed.mountpoint } : {},
+      canMount: type === "zvol" ? null : (seed.canMount ?? "on"),
+      encrypted: seed.encrypted ?? false,
+      usedBytes: seed.usedBytes ?? 0,
+    };
     pool.datasets.set(name, dataset);
+    dataset.mounted = pool.imported && mountsOnImport(pool.datasets, name);
   }
 
   /** Sets a seeded pool's last or running scrub or resilver, such as a resilver running; null for none ever. */

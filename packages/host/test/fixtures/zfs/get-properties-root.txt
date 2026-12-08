@@ -1,0 +1,10 @@
+# source: `zfs get -Hp -o name,property,value,source type,compression,readonly,quota,reservation,mountpoint,atime tank`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS. A pool's root dataset has no
+# parent, so it is read alone.
+tank	type	filesystem	-
+tank	compression	lz4	local
+tank	readonly	off	default
+tank	quota	0	default
+tank	reservation	0	default
+tank	mountpoint	/mnt/tank	local
+tank	atime	off	temporary

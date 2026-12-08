@@ -4,6 +4,7 @@ import {
   CommandNotFound,
   CommandTimedOut,
   InvalidBlockDevice,
+  InvalidDatasetProperty,
   PoolInUseElsewhere,
   SmbOperationFailed,
   UsbDeviceAbsent,
@@ -11,7 +12,7 @@ import {
   ZfsOperationFailed,
 } from "@notlost/host";
 import { SecretDecryptionError, SecretKeyUnavailableError } from "@notlost/core";
-import type { HelperErrorCode, HelperErrorReason } from "@notlost/contracts";
+import { datasetPropertyNameSchema, type DatasetPropertyName, type HelperErrorCode, type HelperErrorReason } from "@notlost/contracts";
 import { ZodError } from "zod";
 
 /** An error the helper answers with an `error` line. Its message is safe to send: never a secret. */
@@ -19,19 +20,48 @@ export class HelperFailure extends Error {
   override name = "HelperFailure";
   readonly code: HelperErrorCode;
   readonly reason: HelperErrorReason | undefined;
+  /** The property a property operation refused, so the caller can show the refusal on its field. */
+  readonly property: DatasetPropertyName | undefined;
 
-  constructor(code: HelperErrorCode, message: string, options?: ErrorOptions & { reason?: HelperErrorReason }) {
+  constructor(
+    code: HelperErrorCode,
+    message: string,
+    options?: ErrorOptions & { reason?: HelperErrorReason; property?: DatasetPropertyName },
+  ) {
     super(message, options);
     this.code = code;
     this.reason = options?.reason;
+    this.property = options?.property;
   }
 }
 
 export const invalidArguments = (message: string): HelperFailure => new HelperFailure("InvalidArguments", message);
 export const notFound = (message: string): HelperFailure => new HelperFailure("NotFound", message);
-export const notAllowed = (message: string, reason?: HelperErrorReason): HelperFailure =>
-  new HelperFailure("NotAllowed", message, reason === undefined ? undefined : { reason });
+export const notAllowed = (message: string, reason?: HelperErrorReason, property?: DatasetPropertyName): HelperFailure =>
+  new HelperFailure("NotAllowed", message, {
+    ...(reason === undefined ? {} : { reason }),
+    ...(property === undefined ? {} : { property }),
+  });
 export const busy = (message: string): HelperFailure => new HelperFailure("Busy", message);
+
+/**
+ * Runs `work`, naming `property` on what it throws, so the caller shows a refusal or a host failure on that property's
+ * field. One that names a property already keeps it; an `Internal` one is left as it is, to be logged by its own name.
+ */
+export async function aboutProperty<T>(property: DatasetPropertyName | undefined, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (property === undefined) throw error;
+    const failure = toHelperFailure(error);
+    if (failure.property !== undefined || failure.code === "Internal") throw error;
+    throw new HelperFailure(failure.code, failure.message, {
+      cause: error,
+      ...(failure.reason === undefined ? {} : { reason: failure.reason }),
+      property,
+    });
+  }
+}
 
 /** Refusals are the caller's fault or a rule at work; everything else is a failure of the helper or the host. */
 const REFUSAL_CODES: ReadonlySet<HelperErrorCode> = new Set<HelperErrorCode>([
@@ -61,6 +91,11 @@ export function toHelperFailure(error: unknown): HelperFailure {
   if (error instanceof ZfsOperationFailed) return new HelperFailure(ZFS_REASON_CODES[error.reason] ?? "CommandFailed", error.message);
   if (error instanceof UsbDeviceAbsent) return notFound(error.message);
   if (error instanceof InvalidBlockDevice) return invalidArguments(error.message);
+  // The helper checks each property against the target first, so this is the port's own line of defence.
+  if (error instanceof InvalidDatasetProperty) {
+    const property = datasetPropertyNameSchema.safeParse(error.property);
+    return notAllowed(error.message, "property-not-applicable", property.success ? property.data : undefined);
+  }
   if (error instanceof UsbStateNotReached) return new HelperFailure("CommandFailed", error.message);
   if (error instanceof SmbOperationFailed) {
     const code: HelperErrorCode =

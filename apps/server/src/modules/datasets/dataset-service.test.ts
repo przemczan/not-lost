@@ -331,3 +331,219 @@ describe("destroying a dataset", () => {
     expect(h.audit.map((entry) => entry.result)).toEqual(["succeeded"]);
   });
 });
+
+describe("reading a dataset's properties", () => {
+  it("answers its type, its properties, the algorithms offered and the jobs copying into it or below it", async () => {
+    const disk = await tank();
+    seedJob(disk, "j1", "docs/a/x");
+    seedJob(disk, "j2", "docs-old");
+
+    const answer = await datasets().getProperties(disk.poolId, "tank/docs");
+
+    expect(answer).toMatchObject({
+      type: "filesystem",
+      properties: {
+        compression: { value: "off", source: "default", inheritedFrom: null },
+        quotaBytes: { value: null },
+        mountpoint: { value: "/tank/docs" },
+        accessTime: { value: true },
+      },
+      jobsCopyingInto: [{ id: "j1", name: "Job j1" }],
+    });
+    expect(answer.compressionAlgorithms).toContain("lz4");
+    expect(await datasets().getProperties(disk.poolId, "tank/vm")).toMatchObject({ type: "zvol", jobsCopyingInto: [] });
+    expect(Object.keys((await datasets().getProperties(disk.poolId, "tank/vm")).properties).toSorted()).toEqual([
+      "compression",
+      "readOnly",
+    ]);
+  });
+
+  it("runs on the Pool's queue, during a run and a browse", async () => {
+    const disk = await tank();
+    seedJob(disk, "j1", "docs/x", "running");
+    h.disks.leases.acquireBrowse(disk.poolId, { sessionId: "s1", onEnd: () => undefined });
+    const release = h.client.hold("pool.scrub");
+    const scrub = h.disks.scrubPool(disk.poolId, "start");
+    const read = datasets().getProperties(disk.poolId, "tank/docs");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.client.callsTo("dataset.getProperties")).toEqual([]);
+
+    release();
+    await scrub;
+    await read;
+    expect(h.client.callsTo("dataset.getProperties")).toHaveLength(1);
+  });
+
+  it("is refused for a dataset not in the Pool, an unknown Pool and a sleeping one", async () => {
+    const disk = await tank();
+    const asleep = h.add({ poolName: "sleepy", datasets: [{ name: "docs" }] });
+    await h.disks.ready;
+
+    await expect(datasets().getProperties(disk.poolId, "tank/nope")).rejects.toMatchObject({ code: "not-found" });
+    await expect(datasets().getProperties(disk.poolId, "sleepy/docs")).rejects.toMatchObject({ code: "not-found" });
+    await expect(datasets().getProperties("nope", "tank/docs")).rejects.toMatchObject({ code: "not-found" });
+    await expect(datasets().getProperties(asleep.poolId, "sleepy/docs")).rejects.toMatchObject({ code: "asleep" });
+    expect(h.client.callsTo("dataset.getProperties")).toEqual([]);
+  });
+});
+
+describe("changing a dataset's properties", () => {
+  it("sends only the changes and answers the properties read again, with no audit entry", async () => {
+    const disk = await tank();
+
+    const answer = await datasets().setProperties(disk.poolId, {
+      dataset: "tank/docs",
+      changes: { compression: "lz4", quotaBytes: 5_000_000_000 },
+    });
+
+    expect(h.client.callsTo("dataset.setProperties")).toEqual([
+      `dataset.setProperties {"dataset":"tank/docs","changes":{"compression":"lz4","quotaBytes":5000000000}}`,
+    ]);
+    expect(answer).toMatchObject({
+      type: "filesystem",
+      properties: { compression: { value: "lz4", source: "local" }, quotaBytes: { value: 5_000_000_000, source: "local" } },
+    });
+    expect(h.client.callsTo("dataset.getProperties")).toHaveLength(1);
+    expect((await datasets().getProperties(disk.poolId, "tank/docs/a")).properties.compression).toMatchObject({
+      value: "lz4",
+      source: "inherited",
+      inheritedFrom: "tank/docs",
+    });
+    await datasets().setProperties(disk.poolId, { dataset: "tank/docs", changes: { compression: "inherit" } });
+    expect((await datasets().getProperties(disk.poolId, "tank/docs")).properties.compression.source).toBe("default");
+    expect(h.audit).toEqual([]);
+  });
+
+  it("changes compression, quota, reservation and access time during a run and while the Pool is browsed", async () => {
+    const disk = await tank();
+    seedJob(disk, "j1", "docs/x", "running");
+    const ended: string[] = [];
+    h.disks.leases.acquireBrowse(disk.poolId, { sessionId: "s1", onEnd: (reason) => void ended.push(reason) });
+
+    const answer = await datasets().setProperties(disk.poolId, {
+      dataset: "tank/docs",
+      changes: { compression: "zstd", quotaBytes: null, reservationBytes: 1_000_000, accessTime: false },
+    });
+
+    expect(answer.properties).toMatchObject({
+      compression: { value: "zstd" },
+      reservationBytes: { value: 1_000_000 },
+      accessTime: { value: false },
+    });
+    expect(ended).toEqual([]);
+  });
+
+  it("refuses a mountpoint or read-only change while a run copies into the Pool, never for a queued run", async () => {
+    const disk = await tank();
+    seedJob(disk, "j1", "docs/x", "queued");
+    await datasets().setProperties(disk.poolId, { dataset: "tank/docs", changes: { readOnly: true } });
+
+    seedJob(disk, "j2", "docs/y", "running");
+    await expect(datasets().setProperties(disk.poolId, { dataset: "tank/docs", changes: { readOnly: false } })).rejects.toMatchObject({
+      code: "run-active",
+    });
+    await expect(
+      datasets().setProperties(disk.poolId, { dataset: "tank/docs", changes: { mountpoint: "/srv/docs" }, endBrowsing: true }),
+    ).rejects.toMatchObject({ code: "run-active" });
+    expect(h.client.callsTo("dataset.setProperties")).toHaveLength(1);
+  });
+
+  it("refuses a mountpoint change while the Pool is browsed, unless asked to end browsing; read-only isn't refused", async () => {
+    const disk = await tank();
+    const ended: string[] = [];
+    h.disks.leases.acquireBrowse(disk.poolId, { sessionId: "s1", onEnd: (reason) => void ended.push(reason) });
+
+    await datasets().setProperties(disk.poolId, { dataset: "tank/docs", changes: { readOnly: true } });
+    await expect(
+      datasets().setProperties(disk.poolId, { dataset: "tank/docs", changes: { mountpoint: "/srv/docs" } }),
+    ).rejects.toMatchObject({
+      code: "browse-open",
+    });
+    expect(ended).toEqual([]);
+
+    const answer = await datasets().setProperties(disk.poolId, {
+      dataset: "tank/docs",
+      changes: { mountpoint: "/srv/docs" },
+      endBrowsing: true,
+    });
+    expect(ended).toEqual(["sleep"]);
+    expect(answer.properties.mountpoint).toMatchObject({ value: "/srv/docs", source: "local" });
+    expect(h.disks.getPool(disk.poolId)?.leases.map((lease) => lease.kind)).toContain("hand");
+  });
+
+  it("leaves the sync jobs and the retention policies as they are when the mountpoint moves, answering where the jobs copy now", async () => {
+    const disk = await tank();
+    seedRetention(disk);
+    seedJob(disk, "j1", "docs/a");
+    expect((await datasets().getProperties(disk.poolId, "tank/docs")).jobsCopyingInto).toEqual([{ id: "j1", name: "Job j1" }]);
+
+    const answer = await datasets().setProperties(disk.poolId, { dataset: "tank/docs", changes: { mountpoint: "/srv/docs" } });
+
+    // The job's folder is `/tank/docs/a`, which `tank/docs` no longer holds.
+    expect(answer.jobsCopyingInto).toEqual([]);
+    expect(listSyncJobs(h.database.db, { poolId: disk.poolId }).map(({ job }) => job.destinationPath)).toEqual(["docs/a"]);
+    expect(paths(disk)).toEqual(["docs", "docs-old", "docs/a", "docs/a/b"]);
+  });
+
+  it("maps the helper's refusals, with the property they are about", async () => {
+    const disk = await tank();
+    const asleep = h.add({ poolName: "sleepy", datasets: [{ name: "docs" }] });
+    await h.disks.ready;
+
+    await expect(datasets().setProperties(disk.poolId, { dataset: "tank/vm", changes: { quotaBytes: 1000 } })).rejects.toMatchObject({
+      code: "property-not-applicable",
+      property: "quotaBytes",
+    });
+    for (const [reason, property] of [
+      ["root-mountpoint", "mountpoint"],
+      ["mountpoint-not-allowed", "mountpoint"],
+      ["property-not-applicable", "compression"],
+      ["folder-not-empty", "mountpoint"],
+      ["target-in-use", undefined],
+    ] as const) {
+      h.client.failNext(
+        "dataset.setProperties",
+        new HelperError("NotAllowed", "Refused.", { reason, ...(property === undefined ? {} : { property }) }),
+      );
+      const refusal = await datasets()
+        .setProperties(disk.poolId, { dataset: "tank/docs", changes: { compression: "lz4" } })
+        .catch((error: unknown) => error);
+      expect(refusal).toMatchObject({ code: reason, property });
+    }
+    h.client.failNext(
+      "dataset.setProperties",
+      new HelperError("CommandFailed", "cannot set property: out of space", { property: "reservationBytes" }),
+    );
+    await expect(datasets().setProperties(disk.poolId, { dataset: "tank/docs", changes: { reservationBytes: 1 } })).rejects.toMatchObject({
+      code: "zfs-failed",
+      property: "reservationBytes",
+      message: "cannot set property: out of space",
+    });
+    h.client.failNext("dataset.setProperties", new HelperError("Busy", "Pool tank is in use."));
+    await expect(datasets().setProperties(disk.poolId, { dataset: "tank/docs", changes: { readOnly: true } })).rejects.toMatchObject({
+      code: "busy",
+    });
+    await expect(datasets().setProperties(disk.poolId, { dataset: "tank/nope", changes: { readOnly: true } })).rejects.toMatchObject({
+      code: "not-found",
+    });
+    await expect(datasets().setProperties(asleep.poolId, { dataset: "sleepy/docs", changes: { readOnly: true } })).rejects.toMatchObject({
+      code: "asleep",
+    });
+  });
+});
+
+describe("creating a dataset with properties", () => {
+  it("passes them on to the helper", async () => {
+    const disk = await tank();
+
+    await datasets().create(disk.poolId, { name: "tank/docs/new", properties: { compression: "lz4", quotaBytes: 1000 } });
+
+    expect(h.client.callsTo("dataset.create")).toEqual([
+      `dataset.create {"dataset":"tank/docs/new","properties":{"compression":"lz4","quotaBytes":1000}}`,
+    ]);
+    expect((await datasets().getProperties(disk.poolId, "tank/docs/new")).properties).toMatchObject({
+      compression: { value: "lz4", source: "local" },
+      quotaBytes: { value: 1000, source: "local" },
+    });
+  });
+});

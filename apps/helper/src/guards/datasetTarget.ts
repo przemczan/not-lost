@@ -35,7 +35,7 @@ export class DatasetTargetGuard {
       throw notAllowed(`${name} is the pool's root dataset: only destroying the pool removes it.`, "root-dataset");
     }
     if (this.options.poolUse.isUsed(known.pool.name)) throw busy(`Pool ${known.pool.name} is in use.`);
-    await this.refuseInUse(name, known.datasets);
+    await this.refuseTreeInUse(known);
     return known;
   }
 
@@ -63,7 +63,11 @@ export class DatasetTargetGuard {
     if ((await readdir(folder)).length > 0) throw notAllowed(`A folder with files is already there: ${folder}`, "folder-not-empty");
   }
 
-  private async refuseInUse(name: string, datasets: readonly Dataset[]): Promise<void> {
+  /**
+   * `target-in-use` when the dataset or anything below it is mounted elsewhere than its own mountpoint, or a zvol below
+   * it is in use. Without `datasetTarget`'s root and Busy checks, for a mountpoint change, which the root may have.
+   */
+  async refuseTreeInUse({ dataset: { name }, datasets }: KnownDataset): Promise<void> {
     const tree = new Map(datasets.filter((dataset) => isInTree(dataset.name, name)).map((dataset) => [dataset.name, dataset]));
     const elsewhere = (await this.options.blockUsage.mounts()).find((entry) => isMountedElsewhere(entry, tree));
     if (elsewhere !== undefined) {

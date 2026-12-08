@@ -14,6 +14,7 @@ import type { Database } from "@notlost/core";
 import { createHelperContext, type HelperContext, type HostPorts } from "./context.ts";
 import { HelperFailure, isRefusal, toHelperFailure } from "./failure.ts";
 import { dispatch } from "./frame/dispatch.ts";
+import type { MountpointRoots } from "./guards/properties.ts";
 import { readRequestLine, writeLine } from "./frame/lines.ts";
 import { listenSecurely, unlinkQuietly, type ListenOptions } from "./frame/socket.ts";
 import { createHandlers } from "./operations/index.ts";
@@ -30,6 +31,8 @@ export interface StartHelperOptions {
   readonly listen: ListenOptions;
   readonly mountRoot: string;
   readonly protectedPools: readonly string[];
+  /** Tests only: where a mountpoint may be set. Default `/<pool>`, `/mnt`, `/media` and `/srv`. */
+  readonly mountpointRoots?: MountpointRoots;
   readonly logger: HelperLogger;
   readonly version?: string;
   readonly detectRootPool?: () => Promise<string | null>;
@@ -70,6 +73,7 @@ export async function startHelper(options: StartHelperOptions): Promise<RunningH
     mountRoot: options.mountRoot,
     protectedPools: options.protectedPools,
     ...(options.detectRootPool === undefined ? {} : { detectRootPool: options.detectRootPool }),
+    ...(options.mountpointRoots === undefined ? {} : { mountpointRoots: options.mountpointRoots }),
     logger: options.logger,
   });
   const settings: ConnectionSettings = {
@@ -185,6 +189,7 @@ async function serveConnection(socket: Socket, controller: AbortController, sett
       code: failure.code,
       message: failure.message,
       ...(failure.reason === undefined ? {} : { reason: failure.reason }),
+      ...(failure.property === undefined ? {} : { property: failure.property }),
     });
   } finally {
     finished = true;

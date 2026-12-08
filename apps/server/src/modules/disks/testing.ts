@@ -1,6 +1,14 @@
-import type { HostPoolScan, HostPoolStatus } from "@notlost/contracts";
+import { datasetPropertyNameSchema, type HostPoolScan, type HostPoolStatus } from "@notlost/contracts";
 import { randomUUID } from "node:crypto";
-import { PoolInUseElsewhere, UsbDeviceAbsent, ZfsOperationFailed, type DestroyCandidate, type SmartPort } from "@notlost/host";
+import {
+  InvalidDatasetProperty,
+  PoolInUseElsewhere,
+  UsbDeviceAbsent,
+  ZfsOperationFailed,
+  type DatasetPropertyChanges,
+  type DestroyCandidate,
+  type SmartPort,
+} from "@notlost/host";
 import type { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
 
@@ -115,7 +123,14 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
     "dataset.list": async (args) => ({ datasets: await fileSystem.listDatasets(text(args, "pool")) }),
     "dataset.mount": async (args) => fileSystem.mountDataset(text(args, "dataset")).then(() => ({})),
     "dataset.unmount": async (args) => fileSystem.unmountDataset(text(args, "dataset")).then(() => ({})),
-    "dataset.create": async (args) => fileSystem.createDataset(text(args, "dataset")).then(() => ({})),
+    // The changes as the request gave them: the route's schema checked them, and the fake port checks what applies.
+    "dataset.create": async (args) => fileSystem.createDataset(text(args, "dataset"), propertyChanges(args, "properties")).then(() => ({})),
+    "dataset.getProperties": async (args) => ({
+      properties: await fileSystem.getProperties(text(args, "dataset")),
+      compressionAlgorithms: [...fileSystem.compressionAlgorithms()],
+    }),
+    "dataset.setProperties": async (args) =>
+      fileSystem.setProperties(text(args, "dataset"), propertyChanges(args, "changes") ?? {}).then(() => ({})),
     "dataset.rename": async (args) => fileSystem.renameDataset(text(args, "dataset"), text(args, "newName")).then(() => ({})),
     // No guards and no confirmation check: `startTestHelper` runs the helper's own.
     "dataset.destroy": async (args) => {
@@ -221,9 +236,21 @@ function destroyGoes(candidates: readonly DestroyCandidate[]): { datasets: strin
   return { datasets: named("filesystem"), zvols: named("zvol"), snapshots: named("snapshot") };
 }
 
+function propertyChanges(args: object, key: string): DatasetPropertyChanges | undefined {
+  const changes: unknown = Reflect.get(args, key);
+  return typeof changes === "object" && changes !== null ? changes : undefined;
+}
+
 function asHelperError(error: unknown): unknown {
   if (error instanceof PoolInUseElsewhere) return new HelperError("PoolInUseElsewhere", error.message);
   if (error instanceof UsbDeviceAbsent) return new HelperError("NotFound", error.message);
+  if (error instanceof InvalidDatasetProperty) {
+    const property = datasetPropertyNameSchema.safeParse(error.property);
+    return new HelperError("NotAllowed", error.message, {
+      reason: "property-not-applicable",
+      ...(property.success ? { property: property.data } : {}),
+    });
+  }
   if (error instanceof ZfsOperationFailed) {
     // As the helper maps ZFS's reasons.
     const code = error.reason === "busy" ? "Busy" : error.reason === "not-found" ? "NotFound" : "CommandFailed";

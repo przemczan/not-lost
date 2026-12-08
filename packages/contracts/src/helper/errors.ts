@@ -21,13 +21,18 @@ export type HelperErrorCode = z.infer<typeof helperErrorCodeSchema>;
 /**
  * A finer reason a refusal may carry, for the caller to act on. `source-empty`: a mirror `rsync.start` on an empty
  * source. The target and confirmation reasons are the destructive-operation guards' (platform 0016). `root-dataset`,
- * `name-taken` and `folder-not-empty` are the dataset operations' (devices 0008).
+ * `name-taken` and `folder-not-empty` are the dataset operations' (devices 0008). `root-mountpoint` (`none` on a pool's
+ * root dataset), `mountpoint-not-allowed` (outside the Mountpoints rule) and `property-not-applicable` (a property
+ * the target's type doesn't have, or a compression algorithm not offered) are the property operations' (devices 0009).
  */
 export const helperErrorReasons = [
   "source-empty",
   "root-dataset",
   "name-taken",
   "folder-not-empty",
+  "root-mountpoint",
+  "mountpoint-not-allowed",
+  "property-not-applicable",
   "target-in-use",
   "target-system",
   "confirmation-required",

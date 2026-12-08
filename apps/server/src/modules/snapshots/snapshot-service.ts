@@ -20,7 +20,6 @@ import { PoolMutex } from "./pool-mutex.ts";
 import {
   groupSnapshots,
   isViewed,
-  isWithin,
   protectionOf,
   readPoolDatasets,
   readPoolSnapshots,
@@ -39,7 +38,7 @@ import {
   writeDatasetRetention,
   writePoolRetention,
 } from "./retention.ts";
-import { resolveJobTarget } from "./target.ts";
+import { jobsCopyingInto } from "./target.ts";
 import { SnapshotError, type RetentionService, type SnapshotService, type ViewedProvider } from "./types.ts";
 
 export interface SnapshotServiceOptions {
@@ -89,11 +88,7 @@ class Snapshots implements SnapshotService {
         job: { id: job.id, name: job.name },
         dataset: lastEndedRunForJob(this.#env.db, job.id)?.snapshotDataset ?? null,
       }));
-      // Where each job's folder is now, as a run works it out (devices 0008): a rename or destroy warns about these.
-      const nowTargets = jobs.map((job) => ({
-        job: { id: job.id, name: job.name },
-        dataset: resolveJobTarget(datasets, pool.pool, job.destinationPath)?.dataset ?? null,
-      }));
+      const copyingInto = jobsCopyingInto(jobs, datasets, pool.pool);
       return datasets.map((dataset): DatasetSummary => {
         const effective = effectivePolicy(policies, pathOf(dataset.name, pool.pool));
         return {
@@ -111,9 +106,10 @@ class Snapshots implements SnapshotService {
           jobs: lastTargets.filter((last) => last.dataset === dataset.name).map((last) => last.job),
           usedBytes: dataset.usedBytes,
           availableBytes: dataset.availableBytes,
-          jobsCopyingInto: nowTargets
-            .filter((target) => target.dataset !== null && isWithin(target.dataset, dataset.name))
-            .map((target) => target.job),
+          jobsCopyingInto: copyingInto(dataset.name),
+          compression: dataset.compression,
+          quotaBytes: dataset.quotaBytes,
+          readOnly: dataset.readOnly,
         };
       });
     });

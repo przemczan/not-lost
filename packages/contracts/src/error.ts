@@ -4,6 +4,8 @@ import { z } from "zod";
 export const errorBodySchema = z.strictObject({
   code: z.string(),
   message: z.string(),
+  /** The property a dataset property change refused (devices 0009), so the UI shows the message on its field. */
+  property: z.string().optional(),
 });
 
 export type ErrorBody = z.infer<typeof errorBodySchema>;

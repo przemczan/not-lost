@@ -129,3 +129,19 @@ describe("disk identity fields through the daemon", () => {
     expect(await result("pool.listImported")).toMatchObject({ pools: [{ name: "live", devices: ["sdb", "sdd"] }] });
   });
 });
+
+describe("property refusals through the daemon", () => {
+  it("names the refused property on the error line", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "d-"));
+    directories.push(tmpDir);
+    const helper = await startTestHelper({ tmpDir });
+    helpers.push(helper);
+    const guid = helper.fakes.zfsHost.addPool({ name: "tank", imported: true, datasets: [{ name: "vm", type: "zvol" }] });
+    helper.host.seedDisk({ poolName: "tank", poolGuid: guid });
+
+    const reply = await request(helper.socketPath, "dataset.setProperties", { dataset: "tank/vm", changes: { quotaBytes: 1024 } });
+    expect(reply).toEqual([
+      { type: "error", code: "NotAllowed", message: expect.any(String), reason: "property-not-applicable", property: "quotaBytes" },
+    ]);
+  });
+});

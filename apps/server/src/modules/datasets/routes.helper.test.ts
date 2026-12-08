@@ -57,6 +57,9 @@ const post = (url: string, payload: object) => server.request({ method: "POST", 
 const names = async (): Promise<string[]> => (await helper.fakes.fileSystem.listDatasets("tank")).map((dataset) => dataset.name);
 const paths = (): string[] => listDatasetRetention(server.app.database.db, "p1").map((row) => row.datasetPath);
 const audit = () => server.app.database.db.select().from(auditEntries).all();
+const get = (dataset: string, poolId = "p1") =>
+  server.request({ method: "GET", url: `/api/pools/${poolId}/datasets/properties?dataset=${encodeURIComponent(dataset)}` });
+const set = (payload: object) => post("/api/pools/p1/datasets/properties", payload);
 
 describe("the dataset routes on a real helper", () => {
   it("need a session", async () => {
@@ -168,6 +171,91 @@ describe("the dataset routes on a real helper", () => {
     expect(paths()).toEqual(["docs", "docs-old", "docs/a"]);
     expect(audit()).toEqual([
       expect.objectContaining({ action: "dataset-destroy", result: "failed", detail: expect.stringContaining(confirmationId) }),
+    ]);
+  });
+});
+
+describe("the dataset property routes on a real helper", () => {
+  it("need a session", async () => {
+    expect((await get("tank/docs")).statusCode).toBe(401);
+    expect((await set({ dataset: "tank/docs", changes: { compression: "lz4" } })).statusCode).toBe(401);
+  });
+
+  it("read and change a dataset's properties, answering them read again", async () => {
+    await server.signIn();
+    await pools();
+
+    const read = await get("tank/docs");
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toMatchObject({
+      type: "filesystem",
+      properties: { compression: { value: "off" }, quotaBytes: { value: null }, readOnly: { value: false } },
+      compressionAlgorithms: expect.arrayContaining(["lz4"]),
+      jobsCopyingInto: [],
+    });
+
+    const changed = await set({ dataset: "tank/docs", changes: { compression: "lz4", quotaBytes: 1_000_000, accessTime: false } });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json()).toMatchObject({
+      properties: {
+        compression: { value: "lz4", source: "local" },
+        quotaBytes: { value: 1_000_000, source: "local" },
+        accessTime: { value: false, source: "local" },
+      },
+    });
+    const listed = (await server.request({ method: "GET", url: "/api/pools/p1/datasets" })).json<{
+      datasets: { name: string; compression: string; quotaBytes: number | null; readOnly: boolean }[];
+    }>();
+    expect(listed.datasets.find((dataset) => dataset.name === "tank/docs")).toMatchObject({
+      compression: "lz4",
+      quotaBytes: 1_000_000,
+      readOnly: false,
+    });
+    expect(paths()).toEqual(["docs", "docs-old", "docs/a"]);
+    expect(audit()).toEqual([]);
+  });
+
+  it("answer the helper's refusals with the property they are about", async () => {
+    await server.signIn();
+    await pools();
+    helper.fakes.zfsHost.addDataset("tank", { name: "vm", type: "zvol" });
+
+    expect((await get("tank/vm")).json()).toMatchObject({ type: "zvol", properties: { compression: { value: "off" } } });
+    const zvolQuota = await set({ dataset: "tank/vm", changes: { quotaBytes: 1000 } });
+    expect([zvolQuota.statusCode, zvolQuota.json()]).toEqual([
+      409,
+      { code: "property-not-applicable", message: expect.any(String), property: "quotaBytes" },
+    ]);
+    const rootNone = await set({ dataset: "tank", changes: { mountpoint: null } });
+    expect([rootNone.statusCode, rootNone.json()]).toEqual([
+      409,
+      { code: "root-mountpoint", message: expect.any(String), property: "mountpoint" },
+    ]);
+    const outside = await set({ dataset: "tank/docs", changes: { mountpoint: "/etc/docs" } });
+    expect([outside.statusCode, outside.json()]).toEqual([
+      409,
+      { code: "mountpoint-not-allowed", message: expect.any(String), property: "mountpoint" },
+    ]);
+    const unknown = await get("tank/nope");
+    expect([unknown.statusCode, unknown.json()]).toEqual([404, { code: "not-found", message: "Dataset tank/nope does not exist." }]);
+    expect((await get("sleepy/docs", "p2")).json()).toMatchObject({ code: "asleep" });
+    expect((await set({ dataset: "tank/docs", changes: {} })).json()).toMatchObject({ code: "invalid-request" });
+    expect((await server.request({ method: "GET", url: "/api/pools/p1/datasets/properties" })).statusCode).toBe(400);
+  });
+
+  it("create a dataset with properties", async () => {
+    await server.signIn();
+    await pools();
+
+    const created = await post("/api/pools/p1/datasets", { name: "tank/docs/new", properties: { compression: "zstd", quotaBytes: 2000 } });
+    expect(created.statusCode).toBe(204);
+    expect((await get("tank/docs/new")).json()).toMatchObject({
+      properties: { compression: { value: "zstd", source: "local" }, quotaBytes: { value: 2000, source: "local" } },
+    });
+    const notOffered = await post("/api/pools/p1/datasets", { name: "tank/other", properties: { compression: "brotli" } });
+    expect([notOffered.statusCode, notOffered.json()]).toEqual([
+      409,
+      { code: "property-not-applicable", message: expect.any(String), property: "compression" },
     ]);
   });
 });

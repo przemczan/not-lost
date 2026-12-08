@@ -66,6 +66,27 @@ describe("the dataset routes' answers", () => {
     expect(helper.callsTo("dataset.destroy")).toEqual([]);
   });
 
+  it("write the property a refusal or failure is about into the body", async () => {
+    const changes = { dataset: "tank/docs", changes: { reservationBytes: 1000 } };
+    helper.failNext("dataset.setProperties", new HelperError("CommandFailed", "out of space", { property: "reservationBytes" }));
+    const failed = await post("/api/pools/p1/datasets/properties", changes);
+    expect([failed.statusCode, failed.json()]).toEqual([
+      502,
+      { code: "zfs-failed", message: "out of space", property: "reservationBytes" },
+    ]);
+    helper.failNext("dataset.setProperties", new HelperError("NotAllowed", "in use", { reason: "target-in-use" }));
+    const refused = await post("/api/pools/p1/datasets/properties", changes);
+    expect([refused.statusCode, refused.json()]).toEqual([409, { code: "target-in-use", message: "in use" }]);
+  });
+
+  it("refuse a mountpoint change during a browse, and answer a compression change", async () => {
+    server.app.services.disks.leases.acquireBrowse("p1", { sessionId: "s1", onEnd: () => undefined });
+    const moved = await post("/api/pools/p1/datasets/properties", { dataset: "tank/docs", changes: { mountpoint: "/srv/docs" } });
+    expect([moved.statusCode, moved.json()]).toEqual([409, { code: "browse-open", message: "Someone is browsing this pool." }]);
+    const compressed = await post("/api/pools/p1/datasets/properties", { dataset: "tank/docs", changes: { compression: "lz4" } });
+    expect([compressed.statusCode, compressed.json()]).toEqual([200, expect.objectContaining({ type: "filesystem" })]);
+  });
+
   it("refuse a body outside the contract", async () => {
     const response = await post("/api/pools/p1/datasets/destroy", { dataset: "tank/docs" });
     expect([response.statusCode, response.json<{ code: string }>().code]).toEqual([400, "invalid-request"]);

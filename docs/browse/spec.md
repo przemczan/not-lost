@@ -15,7 +15,7 @@ What NotLost v1 does with file browsing. Read it for the agreed scope and behavi
 - **Ending**: when the session ends (by the user, by timeout, or to let a sleep or export go ahead), new reads are refused and open streams aborted. A snapshot being viewed cannot be removed or pruned. A sync run goes ahead while a pool is browsed.
 - **Read-only**: nothing is written to a disk. Download is single files only, as an attachment with range support.
 - **Listing**: sorted by name, pages of 500, up to 50,000 entries. Symlinks and special files are shown, never followed or opened; non-UTF-8 names cannot be downloaded; an unreadable entry shows an error badge ([0004](decisions/0004-listing-symlinks-and-unreadable-entries.md)).
-- **Scope**: the whole pool, from the root dataset, or one mounted dataset from its mountpoint. Switching the scope opens its root live.
+- **Scope**: the whole pool, from the root dataset, or one mounted dataset from its mountpoint. Switching the scope opens its root live. A mountpoint change is refused while browsing unless browsing is ended, and a dataset with no mountpoint is not a scope ([devices 0009](../devices/decisions/0009-dataset-properties.md)).
 - **Snapshot view**: by snapshot name. In the whole pool, across all its datasets; in a dataset scope, from that dataset's own snapshots. A dataset without the name shows "Not in this snapshot" and the datasets below it that hold it.
 - **Encryption**: pools with encrypted datasets are locked and not browsable.
 - **Not in v1**: folder download, preview, restore, comparing a snapshot with the live state, a file's history.

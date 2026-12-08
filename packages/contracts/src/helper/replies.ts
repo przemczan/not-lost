@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { helperErrorCodeSchema, helperErrorReasonSchema } from "./errors.ts";
 import { fileEntrySchema, fileHeaderSchema } from "./files.ts";
+import { datasetPropertyNameSchema } from "./properties.ts";
 import { rsyncEventSchema, rsyncRunResultSchema } from "./rsync.ts";
 
 export const MAX_REQUEST_LINE_BYTES = 64 * 1024;
@@ -21,6 +22,8 @@ export const errorLineSchema = z.strictObject({
   code: helperErrorCodeSchema,
   message: z.string(),
   reason: helperErrorReasonSchema.optional(),
+  /** The property a property operation refused, so the caller can show it on its field. */
+  property: datasetPropertyNameSchema.optional(),
 });
 export const runLineSchema = z.strictObject({ type: z.literal("run"), handle: z.uuid() });
 export const eventLineSchema = z.strictObject({ type: z.literal("event"), seq: z.number().int().positive(), event: rsyncEventSchema });

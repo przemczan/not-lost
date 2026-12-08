@@ -1,4 +1,12 @@
-import { createDatasetRoute, destroyDatasetRoute, errorBodySchema, poolIdParamsSchema, renameDatasetRoute } from "@notlost/contracts";
+import {
+  createDatasetRoute,
+  destroyDatasetRoute,
+  errorBodySchema,
+  getDatasetPropertiesRoute,
+  poolIdParamsSchema,
+  renameDatasetRoute,
+  setDatasetPropertiesRoute,
+} from "@notlost/contracts";
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -14,8 +22,7 @@ const refusalStatus: Partial<Record<DatasetServiceErrorCode, ErrorStatus>> = {
   "helper-unavailable": 503,
 };
 
-const doneSchemas = {
-  204: z.undefined(),
+const errorSchemas = {
   400: errorBodySchema,
   404: errorBodySchema,
   409: errorBodySchema,
@@ -23,16 +30,22 @@ const doneSchemas = {
   503: errorBodySchema,
 } as const;
 
+const doneSchemas = { 204: z.undefined(), ...errorSchemas } as const;
+
 /** A request that fails validation is a 400 in the shape of every other error here; anything else as `answerRequestError` says. */
 function answerValidation(error: FastifyError, _request: FastifyRequest, reply: FastifyReply): void {
   if (error.validation === undefined) answerRequestError(error, reply);
   else void reply.code(400).send({ code: "invalid-request", message: error.message });
 }
 
-/** Sends a refusal the service threw as its status and `{code, message}`; anything else is rethrown (500). */
+/**
+ * Sends a refusal the service threw as its status and `{code, message}`, with `property` when it is about one;
+ * anything else is rethrown (500).
+ */
 function refuse(reply: FastifyReply, error: unknown): undefined {
   if (!(error instanceof DatasetError)) throw error;
-  void reply.code(refusalStatus[error.code] ?? 409).send({ code: error.code, message: error.message });
+  const { code, message, property } = error;
+  void reply.code(refusalStatus[code] ?? 409).send({ code, message, ...(property === undefined ? {} : { property }) });
   return undefined;
 }
 
@@ -82,6 +95,42 @@ export function registerDatasetRoutes(app: FastifyInstance, datasets: DatasetSer
         await datasets.destroy(request.params.poolId, request.body);
         void reply.code(204).send(undefined);
         return undefined;
+      } catch (error) {
+        return refuse(reply, error);
+      }
+    },
+  });
+
+  typed.route({
+    method: getDatasetPropertiesRoute.method,
+    url: getDatasetPropertiesRoute.path,
+    schema: {
+      params: poolIdParamsSchema,
+      querystring: getDatasetPropertiesRoute.query,
+      response: { 200: getDatasetPropertiesRoute.response, ...errorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await datasets.getProperties(request.params.poolId, request.query.dataset);
+      } catch (error) {
+        return refuse(reply, error);
+      }
+    },
+  });
+
+  typed.route({
+    method: setDatasetPropertiesRoute.method,
+    url: setDatasetPropertiesRoute.path,
+    schema: {
+      params: poolIdParamsSchema,
+      body: setDatasetPropertiesRoute.body,
+      response: { 200: setDatasetPropertiesRoute.response, ...errorSchemas },
+    },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        return await datasets.setProperties(request.params.poolId, request.body);
       } catch (error) {
         return refuse(reply, error);
       }

@@ -104,17 +104,18 @@ export class PoolSide {
 
   /**
    * A change to the Pool's datasets by hand (devices 0008), run on the Pool's queue: it needs the Pool imported and
-   * touches its hand lease. An `exclusive` change (rename, destroy) is refused while a run copies into the Pool or a
-   * browse session is open, as a manual sleep is, unless `endBrowsing` ends the session first. A queued run doesn't
+   * touches its hand lease. A change `refusedBy` runs is refused while a run copies into the Pool, as a manual sleep is;
+   * by browsing too, while a browse session is open, unless `endBrowsing` ends the session first. A queued run doesn't
    * count, and is left alone.
    */
   async changeDatasets<T>(poolId: string, options: DatasetChangeOptions, work: (pool: AwakePool) => Promise<T>): Promise<T> {
     const core = this.#core;
     const check = (): AwakePool => {
       const awake = this.requireAwake(poolId);
-      if (options.exclusive) {
+      if (options.refusedBy !== "nothing") {
         checkPoolUse(core.leases, poolId, {
           ...(options.endBrowsing === true ? { endBrowsing: true } : {}),
+          ...(options.refusedBy === "runs" ? { runsOnly: true } : {}),
           runCounts: (runId) => getSyncRun(core.db, runId)?.status === "running",
         });
       }
@@ -124,7 +125,7 @@ export class PoolSide {
     return await core.queue.run(poolKey(poolId), async () => {
       // Something may have come first: a sleep, a run that started, a browse that opened.
       const awake = check();
-      if (options.exclusive && options.endBrowsing === true && core.leases.has(poolId, "browse")) {
+      if (options.refusedBy === "runs-and-browsing" && options.endBrowsing === true && core.leases.has(poolId, "browse")) {
         // Held by hand first, so the Pool isn't put to sleep as its last lease ends.
         core.leases.holdByHand(poolId, core.timings.leaseMs);
         core.leases.endKinds(poolId, ["browse"], "sleep");

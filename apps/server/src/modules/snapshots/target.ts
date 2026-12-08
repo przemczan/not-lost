@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import type { PoolDataset } from "./listing.ts";
+import { isWithin, type PoolDataset } from "./listing.ts";
 
 /** Why a snapshot target was chosen. v1 has only a job's run; a whole-disk or manual source adds a member here. */
 export type SnapshotTargetSource = "job";
@@ -47,4 +47,27 @@ export function resolveJobTarget(datasets: readonly PoolDataset[], pool: string,
     if (holder === null || mountpoint.length > holder.depth) holder = { name: dataset.name, depth: mountpoint.length };
   }
   return holder === null ? null : { dataset: holder.name, source: "job" };
+}
+
+/** A sync job, by its id and name, with the folder it copies into. */
+export interface JobDestination {
+  readonly id: string;
+  readonly name: string;
+  readonly destinationPath: string;
+}
+
+/**
+ * For each dataset, the jobs whose folder falls in it or below it, where a run would work each job's target out now
+ * (devices 0008): a rename, a destroy or a property change warns about them.
+ */
+export function jobsCopyingInto(
+  jobs: readonly JobDestination[],
+  datasets: readonly PoolDataset[],
+  pool: string,
+): (dataset: string) => { id: string; name: string }[] {
+  const targets = jobs.map((job) => ({
+    job: { id: job.id, name: job.name },
+    dataset: resolveJobTarget(datasets, pool, job.destinationPath)?.dataset ?? null,
+  }));
+  return (dataset) => targets.filter((target) => target.dataset !== null && isWithin(target.dataset, dataset)).map((target) => target.job);
 }

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DiskPreparationFailed, InvalidBlockDevice, InvalidDatasetTarget, SmbOperationFailed, ZfsOperationFailed } from "../src/errors.ts";
+import {
+  DiskPreparationFailed,
+  InvalidBlockDevice,
+  InvalidDatasetProperty,
+  InvalidDatasetTarget,
+  SmbOperationFailed,
+  ZfsOperationFailed,
+} from "../src/errors.ts";
 import { INVALID_DEVICE_REFS } from "../src/contract/fileSystem.contract.ts";
 import { MIB } from "../src/ports/diskPreparation.ts";
 import { RealDiskPreparationPort } from "../src/real/diskPreparation.ts";
@@ -171,7 +178,7 @@ describe("ZFS file system argv", () => {
         "-t",
         "filesystem,volume",
         "-o",
-        "name,type,mounted,mountpoint,canmount,encryption,used,available",
+        "name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly",
         "tank",
       ],
       ["zfs", "mount", "tank/data"],
@@ -267,6 +274,99 @@ describe("ZFS file system argv", () => {
         expect(runner.calls).toEqual([]);
       },
     );
+  });
+
+  describe("dataset properties", () => {
+    it("reads a dataset's properties and its parent's in one zfs get", async () => {
+      const { runner, port } = fileSystemSetup(readFixture("zfs/get-properties-dataset.txt"));
+      expect(await port.getProperties("tank/data/child")).toMatchObject({ quotaBytes: { value: 10737418240, source: "local" } });
+      expect(runner.argvs).toEqual([[...GET_PROPERTIES, "tank/data/child", "tank/data"]]);
+    });
+
+    it("sets every value in one zfs set and inherits each property in its own zfs inherit, never -r", async () => {
+      const runner = new RecordingRunner().reply({ stdout: "filesystem\n" });
+      await new ZfsFileSystem({ runner }).setProperties("tank/data", {
+        compression: "zstd",
+        readOnly: true,
+        quotaBytes: 1073741824,
+        reservationBytes: null,
+        mountpoint: "inherit",
+        accessTime: "inherit",
+      });
+      expect(runner.argvs).toEqual([
+        typeArgv("tank/data"),
+        ["zfs", "set", "compression=zstd", "readonly=on", "quota=1073741824", "reservation=none", "tank/data"],
+        ["zfs", "inherit", "mountpoint", "tank/data"],
+        ["zfs", "inherit", "atime", "tank/data"],
+      ]);
+      expect(runner.argvs.some((argv) => forbidden(argv, ["r"]))).toBe(false);
+    });
+
+    it("sets a quota or a reservation to none to inherit it, as ZFS never inherits them, and a mountpoint to none", async () => {
+      const runner = new RecordingRunner().reply({ stdout: "filesystem\n" });
+      await new ZfsFileSystem({ runner }).setProperties("tank/data", {
+        quotaBytes: "inherit",
+        reservationBytes: "inherit",
+        mountpoint: null,
+      });
+      expect(runner.argvs.slice(1)).toEqual([["zfs", "set", "quota=none", "reservation=none", "mountpoint=none", "tank/data"]]);
+    });
+
+    it("reads no type for what a zvol has too, and runs nothing for no change", async () => {
+      const { runner, port } = fileSystemSetup();
+      await port.setProperties("tank/vm", { compression: "off", readOnly: "inherit" });
+      await port.setProperties("tank/vm", {});
+      expect(runner.argvs).toEqual([
+        ["zfs", "set", "compression=off", "tank/vm"],
+        ["zfs", "inherit", "readonly", "tank/vm"],
+      ]);
+    });
+
+    it("refuses a zvol's quota or mountpoint after reading only its type, setting nothing", async () => {
+      for (const changes of [{ quotaBytes: 1024, compression: "lz4" }, { mountpoint: "/srv/vm" }, { accessTime: false }]) {
+        const runner = new RecordingRunner().reply({ stdout: "volume\n" });
+        await expect(new ZfsFileSystem({ runner }).setProperties("tank/vm", changes)).rejects.toBeInstanceOf(InvalidDatasetProperty);
+        expect(runner.argvs).toEqual([typeArgv("tank/vm")]);
+      }
+    });
+
+    it.each([
+      { mountpoint: "legacy" },
+      { mountpoint: "srv/data" },
+      { mountpoint: "none" },
+      { quotaBytes: -1 },
+      { reservationBytes: 1.5 },
+      { compression: "lz4 readonly=on" },
+      { compression: "" },
+    ])("never sends %j, refusing it before running anything", async (changes) => {
+      const runner = new RecordingRunner();
+      const port = new ZfsFileSystem({ runner });
+      await expect(port.setProperties("tank/data", changes)).rejects.toBeInstanceOf(InvalidDatasetProperty);
+      await expect(port.createDataset("tank/data/new", changes)).rejects.toBeInstanceOf(InvalidDatasetProperty);
+      expect(runner.calls).toEqual([]);
+    });
+
+    it("creates with -o for each value set, leaving inherited ones out, and never -p", async () => {
+      const { runner, port } = fileSystemSetup();
+      await port.createDataset("tank/data/new", { compression: "lz4", quotaBytes: 1073741824, mountpoint: "inherit", accessTime: false });
+      expect(runner.argvs).toEqual([
+        ["zfs", "create", "-o", "compression=lz4", "-o", "quota=1073741824", "-o", "atime=off", "tank/data/new"],
+      ]);
+      expect(forbidden(runner.argvs[0], ["p"])).toBe(false);
+    });
+
+    it("turns a refused set into ZfsOperationFailed with ZFS's message", async () => {
+      const runner = new RecordingRunner().reply({ exitCode: 1, stderr: "cannot open 'tank/nope': dataset does not exist\n" });
+      await expect(new ZfsFileSystem({ runner }).setProperties("tank/nope", { readOnly: true })).rejects.toMatchObject({
+        name: "ZfsOperationFailed",
+        reason: "not-found",
+      });
+    });
+
+    it("offers lz4 first, and not off", () => {
+      const algorithms = new ZfsFileSystem({ runner: new RecordingRunner() }).compressionAlgorithms();
+      expect(algorithms).toEqual(["lz4", "zstd", "gzip", "zle", "lzjb"]);
+    });
   });
 
   it("turns other failures into ZfsOperationFailed with a reason", async () => {
@@ -681,6 +781,16 @@ describe("disk preparation argv", () => {
 const statusOf = (name: string) => ({ stdout: readFixture(`zpool-status/${name}.txt`) });
 const guidStatusOf = (name: string) => ({ stdout: readFixture(`zpool-status/${name}.g.txt`) });
 const failed = (fixture: string) => ({ exitCode: 1, stderr: readFixture(`zfs/${fixture}`) });
+
+const GET_PROPERTIES = [
+  "zfs",
+  "get",
+  "-Hp",
+  "-o",
+  "name,property,value,source",
+  "type,compression,readonly,quota,reservation,mountpoint,atime",
+];
+const typeArgv = (name: string) => ["zfs", "get", "-Hp", "-o", "value", "type", name];
 
 /** Whether an option of the argv (a `-xyz` bundle) holds one of the flags. */
 function forbidden(argv: readonly string[] | undefined, flags: readonly string[]): boolean {

@@ -71,10 +71,13 @@ export interface ManualSleepOptions {
   readonly stopScrub?: boolean;
 }
 
-/** How a change to a Pool's datasets by hand uses the Pool (devices 0008). */
+/** How a change to a Pool's datasets by hand uses the Pool (devices 0008, 0009). */
 export interface DatasetChangeOptions {
-  /** Refused while a run copies into the Pool or a browse session is open (rename, destroy); a create isn't. */
-  readonly exclusive: boolean;
+  /**
+   * What use of the Pool refuses it: nothing (a create, a read, a compression or quota change), a run copying into
+   * the Pool (a read-only change), or a run and an open browse session too (rename, destroy, a mountpoint change).
+   */
+  readonly refusedBy: "nothing" | "runs" | "runs-and-browsing";
   /** Ends the Pool's browse sessions first instead of refusing with `browse-open`. */
   readonly endBrowsing?: boolean;
 }
@@ -141,8 +144,8 @@ export interface DiskDevices {
   onScanEnded(listener: (poolId: string, scan: PoolScan) => void): () => void;
   /**
    * Runs a change to the Pool's datasets (devices 0008) on the Pool's operation queue, with the Pool imported; touches
-   * its hand lease. Throws `DiskError("asleep" | "not-found" | "unknown-pool")`, and for an `exclusive` change
-   * `DiskError("run-active" | "browse-open")` as a manual sleep does, except that a queued run doesn't count.
+   * its hand lease. Throws `DiskError("asleep" | "not-found" | "unknown-pool")`, and `DiskError("run-active" |
+   * "browse-open")` as its `refusedBy` says, as a manual sleep does, except that a queued run doesn't count.
    */
   changePoolDatasets<T>(poolId: string, options: DatasetChangeOptions, work: (pool: AwakePool) => Promise<T>): Promise<T>;
   /** Only with the Pool's problem `pool-in-use-elsewhere`; writes the `pool-import-anyway` audit entry. */

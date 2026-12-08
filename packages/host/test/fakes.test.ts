@@ -165,20 +165,41 @@ describe("FakeZfsHost", () => {
     host.addDataset("tank", { name: "legacy", mountpoint: null });
     host.addSnapshot({ dataset: "tank/data/child", name: "autosnap_2026-01-01_00:00:00_daily", createdAtEpochSeconds: 1767225600 });
     const space = { usedBytes: 0, availableBytes: FAKE_POOL_FREE_BYTES };
+    const defaults = { compression: "off", quotaBytes: null, readOnly: false };
     expect(await fileSystem.listDatasets("tank")).toEqual([
-      { name: "tank", type: "filesystem", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false, ...space },
-      { name: "tank/data", type: "filesystem", mounted: true, mountpoint: "/srv/data", canMount: "on", encrypted: false, ...space },
+      { name: "tank", type: "filesystem", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false, ...space, ...defaults },
+      {
+        name: "tank/data",
+        type: "filesystem",
+        mounted: true,
+        mountpoint: "/srv/data",
+        canMount: "on",
+        encrypted: false,
+        ...space,
+        ...defaults,
+      },
+      // A child without its own mountpoint follows its parent's down.
       {
         name: "tank/data/child",
         type: "filesystem",
         mounted: true,
-        mountpoint: "/tank/data/child",
+        mountpoint: "/srv/data/child",
         canMount: "on",
         encrypted: false,
         ...space,
+        ...defaults,
       },
-      { name: "tank/legacy", type: "filesystem", mounted: false, mountpoint: null, canMount: "on", encrypted: false, ...space },
-      { name: "tank/vm", type: "zvol", mounted: false, mountpoint: null, canMount: null, encrypted: false, ...space },
+      {
+        name: "tank/legacy",
+        type: "filesystem",
+        mounted: false,
+        mountpoint: null,
+        canMount: "on",
+        encrypted: false,
+        ...space,
+        ...defaults,
+      },
+      { name: "tank/vm", type: "zvol", mounted: false, mountpoint: null, canMount: null, encrypted: false, ...space, ...defaults },
     ]);
     expect(await zfs.listSnapshots("tank")).toEqual([
       expect.objectContaining({

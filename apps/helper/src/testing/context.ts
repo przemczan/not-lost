@@ -14,6 +14,7 @@ import {
 } from "@notlost/host/fakes";
 import type { BlockUsageOptions } from "../blockUsage.ts";
 import { createHelperContext, type HelperContext } from "../context.ts";
+import type { MountpointRoots } from "../guards/properties.ts";
 import type { HelperLogger } from "../types.ts";
 
 export interface HelperFakes {
@@ -106,6 +107,8 @@ export interface TestHostOptions {
   readonly fileSystemPort?: FileSystemPort;
   readonly protectedPools?: readonly string[];
   readonly rootPool?: string | null;
+  /** Where a mountpoint may be set, such as below the test's own folder. */
+  readonly mountpointRoots?: MountpointRoots;
   /** Proc and sysfs trees the guards read block usage from, such as ones `writeBlockTree` made. */
   readonly blockUsage?: BlockUsageOptions;
   /** The confirmations' clock. */
@@ -136,6 +139,7 @@ export function createTestHost(options: TestHostOptions): TestHost {
     mountRoot,
     protectedPools: options.protectedPools ?? [],
     detectRootPool: async () => options.rootPool ?? null,
+    ...(options.mountpointRoots === undefined ? {} : { mountpointRoots: options.mountpointRoots }),
     ...(options.blockUsage === undefined ? {} : { blockUsage: options.blockUsage }),
     ...(options.now === undefined ? {} : { now: options.now }),
     logger,

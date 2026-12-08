@@ -1,9 +1,20 @@
-import type { CanMount, Dataset, DatasetType, DestroyCandidate } from "../../ports/fileSystem.ts";
+import {
+  inheritedMountpoint,
+  type CanMount,
+  type Dataset,
+  type DatasetProperties,
+  type DatasetPropertyName,
+  type DatasetType,
+  type DestroyCandidate,
+  type PropertyChangeEntry,
+  type PropertyReading,
+  type PropertySource,
+} from "../../ports/fileSystem.ts";
 import type { Snapshot, SnapshotHold, ZfsVersion } from "../../ports/zfs.ts";
 import { parseCount, required, tabRows } from "./text.ts";
 
 export const DATASET_TYPES = "filesystem,volume";
-export const DATASET_COLUMNS = "name,type,mounted,mountpoint,canmount,encryption,used,available";
+export const DATASET_COLUMNS = "name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly";
 /** The columns of the listing that types a destroy's candidates (`destroyCandidateTypesArgv`). */
 export const DESTROY_TYPE_COLUMNS = "name,type";
 export const SNAPSHOT_COLUMNS = "name,creation,used,referenced,userrefs,notlost:label";
@@ -20,23 +31,179 @@ function parseCanMount(text: string): CanMount {
   throw new Error(`Unknown canmount value: ${text}`);
 }
 
-/** Parses `zfs list -Hp -r -t filesystem,volume -o name,type,mounted,mountpoint,canmount,encryption,used,available`. */
+/** A mountpoint: `none` and `legacy` are no path, and `-` is a zvol's. */
+function parseMountpoint(text: string): string | null {
+  return text === "none" || text === "legacy" || text === "-" ? null : text;
+}
+
+/** A `-p` quota or reservation: `0` is none, as is a zvol's `-`. */
+function parseSize(text: string): number | null {
+  if (text === "none") return null;
+  const bytes = parseCount(text);
+  return bytes === 0 ? null : bytes;
+}
+
+function parseOnOff(text: string): boolean {
+  if (text === "on" || text === "off") return text === "on";
+  throw new Error(`Not on or off: ${text}`);
+}
+
+/**
+ * Parses `zfs list -Hp -r -t filesystem,volume -o
+ * name,type,mounted,mountpoint,canmount,encryption,used,available,compression,quota,readonly`.
+ */
 export function parseDatasets(output: string): Dataset[] {
-  return tabRows(output, 8).map(([name, type, mounted, mountpoint, canMount, encryption, used, available]) => {
-    const datasetType = parseDatasetType(required(type));
-    const zvol = datasetType === "zvol";
-    return {
-      name: required(name),
-      type: datasetType,
-      // A zvol is never mounted and has no mountpoint or canmount: its columns are `-`.
-      mounted: !zvol && mounted === "yes",
-      mountpoint: zvol || mountpoint === "none" || mountpoint === "legacy" || mountpoint === "-" ? null : required(mountpoint),
-      canMount: zvol ? null : parseCanMount(required(canMount)),
-      encrypted: encryption !== "off" && encryption !== "-",
-      usedBytes: parseCount(required(used)),
-      availableBytes: parseCount(required(available)),
+  return tabRows(output, 11).map(
+    ([name, type, mounted, mountpoint, canMount, encryption, used, available, compression, quota, readonly]) => {
+      const datasetType = parseDatasetType(required(type));
+      const zvol = datasetType === "zvol";
+      return {
+        name: required(name),
+        type: datasetType,
+        // A zvol is never mounted and has no mountpoint, canmount or quota: its columns are `-`.
+        mounted: !zvol && mounted === "yes",
+        mountpoint: zvol ? null : parseMountpoint(required(mountpoint)),
+        canMount: zvol ? null : parseCanMount(required(canMount)),
+        encrypted: encryption !== "off" && encryption !== "-",
+        usedBytes: parseCount(required(used)),
+        availableBytes: parseCount(required(available)),
+        compression: required(compression),
+        quotaBytes: zvol ? null : parseSize(required(quota)),
+        readOnly: parseOnOff(required(readonly)),
+      };
+    },
+  );
+}
+
+/** Each property's name in ZFS. */
+export const ZFS_PROPERTY_NAMES: Readonly<Record<DatasetPropertyName, string>> = {
+  compression: "compression",
+  readOnly: "readonly",
+  quotaBytes: "quota",
+  reservationBytes: "reservation",
+  mountpoint: "mountpoint",
+  accessTime: "atime",
+};
+
+/** What `getPropertiesArgv` reads of each dataset: its type, then each property. */
+const GET_PROPERTIES = ["type", ...Object.values(ZFS_PROPERTY_NAMES)].join(",");
+
+const parentOf = (dataset: string): string | null => (dataset.includes("/") ? dataset.slice(0, dataset.lastIndexOf("/")) : null);
+
+/**
+ * One `zfs get` of the dataset and of its parent, whose values are what the dataset's would be if inherited; a pool's
+ * root dataset has no parent, so only itself.
+ */
+export function getPropertiesArgv(name: string): string[] {
+  const parent = parentOf(name);
+  return ["zfs", "get", "-Hp", "-o", "name,property,value,source", GET_PROPERTIES, name, ...(parent === null ? [] : [parent])];
+}
+
+/** `zfs get -Hp -o value type <name>`: only the type, to check what applies before setting anything. */
+export function datasetTypeArgv(name: string): string[] {
+  return ["zfs", "get", "-Hp", "-o", "value", "type", name];
+}
+
+/** Parses the output of `datasetTypeArgv`. */
+export function parseDatasetTypeValue(output: string): DatasetType {
+  return parseDatasetType(output.trim());
+}
+
+/**
+ * A `zfs get` source. A received value (`zfs receive`) and a temporary one (a mount option) are the dataset's own;
+ * `-` (a property with no source, such as on an older pool) is a default.
+ */
+function parseSource(text: string): { source: PropertySource; inheritedFrom: string | null } {
+  if (text === "local" || text === "received" || text === "temporary") return { source: "local", inheritedFrom: null };
+  if (text === "default" || text === "-") return { source: "default", inheritedFrom: null };
+  const inherited = /^inherited from (.+)$/.exec(text);
+  if (inherited) return { source: "inherited", inheritedFrom: required(inherited[1]) };
+  throw new Error(`Unknown property source: ${text}`);
+}
+
+interface GetCell {
+  readonly value: string;
+  readonly source: string;
+}
+
+/**
+ * Parses `getPropertiesArgv(name)`'s output: `name<TAB>property<TAB>value<TAB>source` lines of the dataset and of its
+ * parent. A Zvol answers only `compression` and `readOnly`. `valueIfInherited` is the parent's value, the mountpoint
+ * followed down to the dataset; on a pool's root dataset, OpenZFS's default. Quota and reservation are never inherited
+ * in ZFS (`zfs inherit` refuses them), so theirs is none.
+ */
+export function parseProperties(output: string, name: string): DatasetProperties {
+  const byDataset = new Map<string, Map<string, GetCell>>();
+  for (const [dataset, property, value, source] of tabRows(output, 4)) {
+    const cells = byDataset.get(required(dataset)) ?? new Map<string, GetCell>();
+    cells.set(required(property), { value: required(value), source: required(source) });
+    byDataset.set(required(dataset), cells);
+  }
+  const cellsOf = (dataset: string) => {
+    const cells = byDataset.get(dataset);
+    if (cells === undefined) throw new Error(`No properties of ${dataset} in: ${output.trim()}`);
+    return (property: string): GetCell => {
+      const cell = cells.get(property);
+      if (cell === undefined) throw new Error(`No ${property} of ${dataset} in: ${output.trim()}`);
+      return cell;
     };
-  });
+  };
+  const own = cellsOf(name);
+  const parentName = parentOf(name);
+  const parent = parentName === null ? null : cellsOf(parentName);
+  const reading = <Value>(property: string, parse: (text: string) => Value, ifInherited: Value): PropertyReading<Value> => {
+    const { value, source } = own(property);
+    return { value: parse(value), ...parseSource(source), valueIfInherited: ifInherited };
+  };
+  // A root dataset's value if inherited is OpenZFS's default.
+  const parentValue = <Value>(property: string, parse: (text: string) => Value, fallback: Value): Value =>
+    parent === null ? fallback : parse(parent(property).value);
+
+  const compression = reading(
+    "compression",
+    (text) => text,
+    parentValue("compression", (text) => text, "off"),
+  );
+  const readOnly = reading("readonly", parseOnOff, parentValue("readonly", parseOnOff, false));
+  if (parseDatasetType(own("type").value) === "zvol") return { compression, readOnly };
+  const mountpointIfInherited =
+    parentName === null || parent === null
+      ? `/${name}`
+      : inheritedMountpoint(parseMountpoint(parent("mountpoint").value), parentName, name);
+  return {
+    compression,
+    readOnly,
+    quotaBytes: reading("quota", parseSize, null),
+    reservationBytes: reading("reservation", parseSize, null),
+    mountpoint: reading("mountpoint", parseMountpoint, mountpointIfInherited),
+    accessTime: reading("atime", parseOnOff, parentValue("atime", parseOnOff, true)),
+  };
+}
+
+/** Quota and reservation are never inherited in ZFS: dropping one sets it to none. */
+const NOT_INHERITED: readonly DatasetPropertyName[] = ["quotaBytes", "reservationBytes"];
+
+/** A value as `zfs set` takes it: `on`/`off`, `none` for null, whole bytes. */
+function zfsValue(value: string | boolean | number | null): string {
+  if (value === null) return "none";
+  if (typeof value === "boolean") return value ? "on" : "off";
+  return String(value);
+}
+
+/**
+ * The `zfs set` assignments (`compression=lz4`) and the ZFS names to `zfs inherit` of checked changes. An `"inherit"`
+ * of a quota or a reservation is an assignment of none.
+ */
+export function zfsPropertyChanges(entries: readonly PropertyChangeEntry[]): { assignments: string[]; inherits: string[] } {
+  const assignments: string[] = [];
+  const inherits: string[] = [];
+  for (const [property, value] of entries) {
+    const zfsName = ZFS_PROPERTY_NAMES[property];
+    if (value !== "inherit") assignments.push(`${zfsName}=${zfsValue(value)}`);
+    else if (NOT_INHERITED.includes(property)) assignments.push(`${zfsName}=none`);
+    else inherits.push(zfsName);
+  }
+  return { assignments, inherits };
 }
 
 /** Parses `zfs list -Hp -t snapshot -r -o name,creation,used,referenced,userrefs,notlost:label -s creation`. */

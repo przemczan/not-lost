@@ -1,12 +1,20 @@
-import type { CreateDatasetBody, DestroyDatasetBody, DestroyGoes, RenameDatasetBody } from "@notlost/contracts";
-import { deleteDatasetRetention, moveDatasetRetention, poolDiskLabels, type Database, type Db } from "@notlost/core";
+import type {
+  CreateDatasetBody,
+  DatasetPropertiesResponse,
+  DestroyDatasetBody,
+  DestroyGoes,
+  RenameDatasetBody,
+  SetDatasetPropertiesBody,
+} from "@notlost/contracts";
+import { deleteDatasetRetention, listJobDestinations, moveDatasetRetention, poolDiskLabels, type Database, type Db } from "@notlost/core";
 import type { Clock } from "../../clock.ts";
 import type { HelperClient } from "../../helper/index.ts";
 import type { AuditLog } from "../audit/audit-log.ts";
 import { poolAuditSubject } from "../audit/pool-subject.ts";
-import type { AwakePool, DiskDevices } from "../disks/index.ts";
-import { isWithin } from "../snapshots/listing.ts";
+import type { AwakePool, DatasetChangeOptions, DiskDevices } from "../disks/index.ts";
+import { isWithin, readPoolDatasets, type PoolDataset } from "../snapshots/listing.ts";
 import { pathOf } from "../snapshots/retention.ts";
+import { jobsCopyingInto } from "../snapshots/target.ts";
 import { formatBytes } from "./bytes.ts";
 import { commandRan, toDatasetError } from "./errors.ts";
 import { DatasetError, type DatasetService } from "./types.ts";
@@ -40,14 +48,33 @@ class Datasets implements DatasetService {
   }
 
   async create(poolId: string, body: CreateDatasetBody): Promise<void> {
-    await this.#change(poolId, { exclusive: false }, async (pool) => {
+    await this.#change(poolId, { refusedBy: "nothing" }, async (pool) => {
       requireInPool(body.name, pool);
-      await this.#helper.call("dataset.create", { dataset: body.name });
+      await this.#helper.call("dataset.create", {
+        dataset: body.name,
+        ...(body.properties === undefined ? {} : { properties: body.properties }),
+      });
+    });
+  }
+
+  getProperties(poolId: string, dataset: string): Promise<DatasetPropertiesResponse> {
+    return this.#change(poolId, { refusedBy: "nothing" }, (pool) => this.#readProperties(pool, dataset));
+  }
+
+  setProperties(poolId: string, body: SetDatasetPropertiesBody): Promise<DatasetPropertiesResponse> {
+    const { dataset, changes } = body;
+    // Moving a mount pulls it from under a run and a browse session; read-only stops a run's writes (devices 0009).
+    const refusedBy = changes.mountpoint !== undefined ? "runs-and-browsing" : changes.readOnly !== undefined ? "runs" : "nothing";
+    return this.#change(poolId, { refusedBy, ...endBrowsing(body) }, async (pool) => {
+      await this.#listed(pool, dataset);
+      await this.#helper.call("dataset.setProperties", { dataset, changes });
+      // Read again: what the host made of the change, and where the jobs' folders fall now.
+      return await this.#readProperties(pool, dataset);
     });
   }
 
   async rename(poolId: string, body: RenameDatasetBody): Promise<void> {
-    await this.#change(poolId, exclusive(body), async (pool) => {
+    await this.#change(poolId, { refusedBy: "runs-and-browsing", ...endBrowsing(body) }, async (pool) => {
       requireInPool(body.dataset, pool);
       requireInPool(body.newName, pool);
       await this.#helper.call("dataset.rename", { dataset: body.dataset, newName: body.newName });
@@ -57,7 +84,7 @@ class Datasets implements DatasetService {
   }
 
   async destroy(poolId: string, body: DestroyDatasetBody): Promise<void> {
-    await this.#change(poolId, exclusive(body), async (pool) => {
+    await this.#change(poolId, { refusedBy: "runs-and-browsing", ...endBrowsing(body) }, async (pool) => {
       requireInPool(body.dataset, pool);
       const audited = { pool, dataset: body.dataset, confirmationId: body.confirmation.id };
       let answer;
@@ -100,17 +127,28 @@ class Datasets implements DatasetService {
     });
   }
 
-  /** A change on the Pool's queue; whatever it throws comes out as a `DatasetError`. */
-  async #change(
-    poolId: string,
-    options: { readonly exclusive: boolean; readonly endBrowsing?: boolean },
-    work: (pool: AwakePool) => Promise<void>,
-  ): Promise<void> {
+  /** The dataset's row of the Pool's `zfs list`, with every row; `not-found` when it isn't one of the Pool's. */
+  async #listed(pool: AwakePool, dataset: string): Promise<{ readonly row: PoolDataset; readonly datasets: PoolDataset[] }> {
+    const datasets = await readPoolDatasets(this.#helper, pool.poolName);
+    const row = datasets.find((candidate) => candidate.name === dataset);
+    if (row === undefined) throw new DatasetError("not-found", `Dataset ${dataset} does not exist.`);
+    return { row, datasets };
+  }
+
+  async #readProperties(pool: AwakePool, dataset: string): Promise<DatasetPropertiesResponse> {
+    const { row, datasets } = await this.#listed(pool, dataset);
+    const { properties, compressionAlgorithms } = await this.#helper.call("dataset.getProperties", { dataset });
+    const jobs = listJobDestinations(this.#db, pool.poolId);
+    return { type: row.type, properties, compressionAlgorithms, jobsCopyingInto: jobsCopyingInto(jobs, datasets, pool.poolName)(dataset) };
+  }
+
+  /** A change or a read on the Pool's queue; whatever it throws comes out as a `DatasetError`. */
+  async #change<T>(poolId: string, options: DatasetChangeOptions, work: (pool: AwakePool) => Promise<T>): Promise<T> {
     let name: string | null = null;
     try {
-      await this.#disks.changePoolDatasets(poolId, options, async (pool) => {
+      return await this.#disks.changePoolDatasets(poolId, options, async (pool) => {
         name = pool.poolName;
-        await work(pool);
+        return await work(pool);
       });
     } catch (error) {
       throw toDatasetError(error, name);
@@ -127,8 +165,8 @@ type DestroyOutcome =
   /** `goes` is null when the helper's answer never came, as after a timeout. */
   | { readonly ok: false; readonly message: string; readonly goes: DestroyGoes | null };
 
-function exclusive(body: { readonly endBrowsing?: boolean | undefined }): { readonly exclusive: true; readonly endBrowsing?: boolean } {
-  return body.endBrowsing === true ? { exclusive: true, endBrowsing: true } : { exclusive: true };
+function endBrowsing(body: { readonly endBrowsing?: boolean | undefined }): { readonly endBrowsing?: true } {
+  return body.endBrowsing === true ? { endBrowsing: true } : {};
 }
 
 /** A name outside the Pool is `invalid-name`: every change stays inside the Pool it was asked on. */

@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { isSupportedZfsVersion } from "../../src/ports/zfs.ts";
 import {
   destroyCandidateTypesArgv,
+  getPropertiesArgv,
   parseDatasetDestroyPlan,
   parseDatasets,
   parseDestroyPlan,
   parseDestroyReclaim,
   parseHolds,
+  parseProperties,
   parseSnapshots,
   parseZfsVersion,
 } from "../../src/real/parse/zfs.ts";
@@ -14,9 +16,18 @@ import { classifyZfsFailure, zfsFailureMessage } from "../../src/real/parse/zfsE
 import { readFixture } from "../support/fixture.ts";
 
 describe("parseDatasets", () => {
-  it("reads type, mounted, mountpoint, canmount, encryption and exact used and available bytes, and a zvol's dashes", () => {
+  it("reads type, mounted, mountpoint, canmount, encryption, exact used and available bytes, compression, quota and readonly", () => {
     expect(parseDatasets(readFixture("zfs/list-datasets.txt"))).toEqual([
-      { name: "tank", type: "filesystem", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false, ...space(13958914048) },
+      {
+        name: "tank",
+        type: "filesystem",
+        mounted: true,
+        mountpoint: "/tank",
+        canMount: "on",
+        encrypted: false,
+        ...space(13958914048),
+        ...properties("lz4"),
+      },
       {
         name: "tank/archive",
         type: "filesystem",
@@ -25,6 +36,7 @@ describe("parseDatasets", () => {
         canMount: "noauto",
         encrypted: false,
         ...space(98304),
+        ...properties("zstd", 1073741824, true),
       },
       {
         name: "tank/vault",
@@ -34,8 +46,18 @@ describe("parseDatasets", () => {
         canMount: "on",
         encrypted: true,
         ...space(5368709120),
+        ...properties("lz4"),
       },
-      { name: "tank/legacy", type: "filesystem", mounted: false, mountpoint: null, canMount: "on", encrypted: false, ...space(24576) },
+      {
+        name: "tank/legacy",
+        type: "filesystem",
+        mounted: false,
+        mountpoint: null,
+        canMount: "on",
+        encrypted: false,
+        ...space(24576),
+        ...properties("gzip-9"),
+      },
       {
         name: "tank/container",
         type: "filesystem",
@@ -44,6 +66,7 @@ describe("parseDatasets", () => {
         canMount: "off",
         encrypted: false,
         ...space(49152, 1073741824),
+        ...properties("off"),
       },
       {
         name: "tank/vm",
@@ -53,15 +76,86 @@ describe("parseDatasets", () => {
         canMount: null,
         encrypted: false,
         ...space(8589934592, 19327352832),
+        ...properties("lz4", null, true),
       },
     ]);
   });
 
-  it("refuses an unknown type, a filesystem without canmount, and a row without the space columns", () => {
-    expect(() => parseDatasets("tank/s\tsnapshot\t-\t-\t-\toff\t0\t0\n")).toThrow(/Unknown dataset type/);
-    expect(() => parseDatasets("tank\tfilesystem\tyes\t/tank\t-\toff\t0\t0\n")).toThrow(/Unknown canmount/);
-    expect(() => parseDatasets("tank\tfilesystem\tyes\t/tank\ton\toff\n")).toThrow(/Expected 8/);
-    expect(() => parseDatasets("tank\tfilesystem\tyes\t/tank\ton\toff\t1.5G\t0\n")).toThrow(/Not a number/);
+  it("refuses an unknown type, a filesystem without canmount, a row without every column, and readonly not on or off", () => {
+    expect(() => parseDatasets(datasetRow("tank/s\tsnapshot\t-\t-\t-\toff\t0\t0"))).toThrow(/Unknown dataset type/);
+    expect(() => parseDatasets(datasetRow("tank\tfilesystem\tyes\t/tank\t-\toff\t0\t0"))).toThrow(/Unknown canmount/);
+    expect(() => parseDatasets("tank\tfilesystem\tyes\t/tank\ton\toff\t0\t0\n")).toThrow(/Expected 11/);
+    expect(() => parseDatasets(datasetRow("tank\tfilesystem\tyes\t/tank\ton\toff\t1.5G\t0"))).toThrow(/Not a number/);
+    expect(() => parseDatasets("tank\tfilesystem\tyes\t/tank\ton\toff\t0\t0\tlz4\t0\t-\n")).toThrow(/Not on or off/);
+  });
+});
+
+describe("parseProperties", () => {
+  it("reads a dataset's properties, each with its source and its parent's value, the mountpoint followed down", () => {
+    expect(parseProperties(readFixture("zfs/get-properties-dataset.txt"), "tank/data/child")).toEqual({
+      compression: { value: "lz4", source: "inherited", inheritedFrom: "tank/data", valueIfInherited: "lz4" },
+      readOnly: { value: true, source: "local", inheritedFrom: null, valueIfInherited: false },
+      // ZFS never inherits a quota or a reservation: without its own, a dataset has none.
+      quotaBytes: { value: 10737418240, source: "local", inheritedFrom: null, valueIfInherited: null },
+      reservationBytes: { value: null, source: "default", inheritedFrom: null, valueIfInherited: null },
+      mountpoint: { value: "/srv/data/child", source: "inherited", inheritedFrom: "tank/data", valueIfInherited: "/srv/data/child" },
+      accessTime: { value: false, source: "inherited", inheritedFrom: "tank/data", valueIfInherited: false },
+    });
+  });
+
+  it("answers only compression and readOnly of a zvol, a received value as its own", () => {
+    expect(parseProperties(readFixture("zfs/get-properties-zvol.txt"), "tank/vm")).toEqual({
+      compression: { value: "zstd", source: "local", inheritedFrom: null, valueIfInherited: "lz4" },
+      readOnly: { value: false, source: "default", inheritedFrom: null, valueIfInherited: false },
+    });
+  });
+
+  it("gives a pool's root dataset OpenZFS's defaults as its values if inherited", () => {
+    expect(parseProperties(readFixture("zfs/get-properties-root.txt"), "tank")).toEqual({
+      compression: { value: "lz4", source: "local", inheritedFrom: null, valueIfInherited: "off" },
+      readOnly: { value: false, source: "default", inheritedFrom: null, valueIfInherited: false },
+      quotaBytes: { value: null, source: "default", inheritedFrom: null, valueIfInherited: null },
+      reservationBytes: { value: null, source: "default", inheritedFrom: null, valueIfInherited: null },
+      mountpoint: { value: "/mnt/tank", source: "local", inheritedFrom: null, valueIfInherited: "/tank" },
+      // A temporary value (a mount option) is the dataset's own.
+      accessTime: { value: false, source: "local", inheritedFrom: null, valueIfInherited: true },
+    });
+  });
+
+  it("reads none and legacy mountpoints as none, followed down as none, and a - source as default", () => {
+    const output = [
+      "tank/a/b\ttype\tfilesystem\t-",
+      "tank/a/b\tcompression\toff\t-",
+      "tank/a/b\treadonly\toff\tdefault",
+      "tank/a/b\tquota\tnone\tdefault",
+      "tank/a/b\treservation\t0\tdefault",
+      "tank/a/b\tmountpoint\tlegacy\tlocal",
+      "tank/a/b\tatime\ton\tdefault",
+      "tank/a\ttype\tfilesystem\t-",
+      "tank/a\tcompression\toff\tdefault",
+      "tank/a\treadonly\toff\tdefault",
+      "tank/a\tatime\ton\tdefault",
+      "tank/a\tmountpoint\tnone\tlocal",
+    ].join("\n");
+    expect(parseProperties(output, "tank/a/b")).toMatchObject({
+      compression: { source: "default" },
+      quotaBytes: { value: null },
+      mountpoint: { value: null, source: "local", valueIfInherited: null },
+    });
+  });
+
+  it("refuses output without the dataset, its parent or a property, and an unknown source", () => {
+    const root = readFixture("zfs/get-properties-root.txt");
+    expect(() => parseProperties(root, "tank/data")).toThrow(/No properties of tank\/data/);
+    expect(() => parseProperties(readFixture("zfs/get-properties-dataset.txt"), "tank/data/child/x")).toThrow(/No properties/);
+    expect(() => parseProperties(root.replace(/^tank\tatime.*$/m, ""), "tank")).toThrow(/No atime of tank/);
+    expect(() => parseProperties(root.replace("off\ttemporary", "off\tsomewhere"), "tank")).toThrow(/Unknown property source/);
+  });
+
+  it("reads the dataset and its parent in one zfs get, and a pool's root alone", () => {
+    const get = ["zfs", "get", "-Hp", "-o", "name,property,value,source", "type,compression,readonly,quota,reservation,mountpoint,atime"];
+    expect(getPropertiesArgv("tank/data/child")).toEqual([...get, "tank/data/child", "tank/data"]);
+    expect(getPropertiesArgv("tank")).toEqual([...get, "tank"]);
   });
 });
 
@@ -189,6 +283,15 @@ describe("classifyZfsFailure", () => {
 
 function space(usedBytes: number, availableBytes = 10737418240) {
   return { usedBytes, availableBytes };
+}
+
+/** A listing row of these first eight columns, with compression, quota and readonly. */
+function datasetRow(cells: string) {
+  return `${cells}\tlz4\t0\toff\n`;
+}
+
+function properties(compression: string, quotaBytes: number | null = null, readOnly = false) {
+  return { compression, quotaBytes, readOnly };
 }
 
 function version(major: number, minor: number) {
