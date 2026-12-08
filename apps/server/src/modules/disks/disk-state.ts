@@ -15,7 +15,7 @@ import {
 import type { DiskRow, PoolMemberRow, PoolRow, StoredHealth } from "@notlost/core";
 import { deriveHealth } from "./health.ts";
 import type { LeaseBook } from "./leases.ts";
-import { importedPool, type PresenceSnapshot } from "./presence.ts";
+import { importedPool, type ImportedPool, type PresenceSnapshot } from "./presence.ts";
 import { findDisk, type FindResult } from "./recognition.ts";
 
 export interface DiskStateInputs {
@@ -31,8 +31,8 @@ export interface DiskStateInputs {
 
 export interface PoolInputs {
   readonly pool: PoolRow;
-  /** Its members, each with the label of its Disk when the Disk is added. */
-  readonly members: readonly (PoolMemberRow & { readonly diskLabel: string | null })[];
+  /** Its members, each with the label of its Disk when the Disk is added, and whether that Disk is found now. */
+  readonly members: readonly (PoolMemberRow & { readonly diskLabel: string | null; readonly diskFound: boolean })[];
   readonly snapshot: PresenceSnapshot | null;
   readonly leases: LeaseBook;
   /** The scan its last status read showed running. */
@@ -45,6 +45,11 @@ export function findInSnapshot(disk: DiskRow, snapshot: PresenceSnapshot | null)
 
 export function isPoolImported(pool: Pick<PoolRow, "guid">, snapshot: PresenceSnapshot | null): boolean {
   return importedPool(snapshot, pool.guid) !== undefined;
+}
+
+/** Imported with `readonly=on`, as the host lists it (devices 0012): nothing may write to it. */
+export function isPoolReadOnly(pool: Pick<PoolRow, "guid">, snapshot: PresenceSnapshot | null): boolean {
+  return importedPool(snapshot, pool.guid)?.readOnly === true;
 }
 
 function storedProblem(row: Pick<DiskRow, "problemCode" | "problemMessage" | "problemAt">): DiskProblem | null {
@@ -86,7 +91,14 @@ export function derivePool({ pool, members, snapshot, leases, scan }: PoolInputs
     leases: leases.list(pool.id),
     // A status read about a Pool exported since is out of date.
     scan: imported ? scan : null,
+    readOnly: listing?.readOnly === true ? { otherDiskFound: otherSideFound(listing, members) } : null,
   };
+}
+
+/** Whether the Disk of a Mirror's side the host lists as absent is found now (devices 0012). */
+function otherSideFound(listing: ImportedPool, members: PoolInputs["members"]): boolean {
+  const absent = new Set(listing.absentMembers);
+  return members.some((member) => member.vdevGuid !== null && absent.has(member.vdevGuid) && member.diskFound);
 }
 
 function power(inputs: DiskStateInputs, found: FindResult, poolImported: boolean): PowerState {

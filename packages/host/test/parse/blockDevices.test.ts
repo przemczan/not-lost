@@ -64,7 +64,7 @@ describe("resolveParentDisks", () => {
     const runner = new RecordingRunner().replyAlways((argv) => {
       if (argv[0] === "zdb") return { exitCode: 2 };
       if (argv[1] === "import") return { stdout: importable };
-      if (argv[1] === "list") return { stdout: "tank\t7\t100\t10\t90\tONLINE\n" };
+      if (argv[1] === "list") return { stdout: "tank\t7\t100\t10\t90\tONLINE\toff\n" };
       return { stdout: status };
     });
     const port = new ZfsFileSystem({ runner, blockDevices });
@@ -216,7 +216,7 @@ describe("ZfsFileSystem layout and members", () => {
           "\t    sdb1  ONLINE",
           "\t    222333444555666777  UNAVAIL  cannot open",
         ]),
-        list: "vault\t9876543210987654321\t100\t10\t90\tDEGRADED\n",
+        list: "vault\t9876543210987654321\t100\t10\t90\tDEGRADED\toff\n",
         status: statusTree([
           "\t  mirror-0  DEGRADED  0 0 0",
           `\t    ${path.join(blockDevices.devRoot, "sdb1")}  ONLINE  0 0 0`,
@@ -295,7 +295,7 @@ describe("ZfsFileSystem layout and members", () => {
 
   it("reads an imported pool's labels once while its leaves stay the same, and again once they change", async () => {
     const outputs = {
-      list: "backup\t12345678901234567890\t100\t10\t90\tONLINE\n",
+      list: "backup\t12345678901234567890\t100\t10\t90\tONLINE\toff\n",
       status: statusWith([`\t  ${path.join(blockDevices.devRoot, "sdc1")}  ONLINE`]),
     };
     const runner = hostWith({ sdc1: readFixture("zdb/label-single-whole-disk.txt") }, outputs);
@@ -343,7 +343,7 @@ describe("ZfsFileSystem layout and members", () => {
     ].join("\n");
     const runner = hostWith(
       { sdb1: otherSideLabel, sdd1: mirrorLabel, sdc1: readFixture("zdb/label-spare.txt") },
-      { list: "vault\t9876543210987654321\t100\t10\t90\tONLINE\n", status },
+      { list: "vault\t9876543210987654321\t100\t10\t90\tONLINE\toff\n", status },
     );
     const [pool] = await new ZfsFileSystem({ runner, blockDevices }).listImportedPools();
     expect(pool?.layout).toBe("other");
@@ -374,7 +374,7 @@ describe("ZfsFileSystem layout and members", () => {
     it("is a mirror with its three leaves as members, the old and new leaf of the side on different disks", async () => {
       const runner = hostWith(
         { sdb1: labelOf("111222333444555666"), sdc1: labelOf("222333444555666777"), sdd1: replacingLabel },
-        { list: "vault\t9876543210987654321\t100\t10\t90\tONLINE\n", status: statusTree(statusLines()) },
+        { list: "vault\t9876543210987654321\t100\t10\t90\tONLINE\toff\n", status: statusTree(statusLines()) },
       );
       const [pool] = await new ZfsFileSystem({ runner, blockDevices }).listImportedPools();
       expect(pool).toMatchObject({ devices: ["sdb", "sdc", "sdd"], layout: "mirror", absentMembers: [] });

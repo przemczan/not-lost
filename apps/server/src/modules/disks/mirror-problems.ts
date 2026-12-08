@@ -14,6 +14,10 @@ export function staleMessage(stale: string, current: string): string {
   return `${stale} missed the changes made while it was away. Connect ${current} to wake this pool.`;
 }
 
+/** Why Open read-only is refused (devices 0012). */
+export const NOT_STALE_ALONE_MESSAGE =
+  "Open read-only only applies to a mirrored pool whose only disk here is the one that missed changes.";
+
 export function unknownMemberMessage(poolName: string): string {
   return `Pool ${poolName} was changed outside NotLost: it has a disk NotLost doesn't know. NotLost won't import it.`;
 }
@@ -22,6 +26,16 @@ export function unknownMemberMessage(poolName: string): string {
 export function memberLabel(db: Db, member: Pick<PoolMemberRow, "diskId">): string {
   const disk = member.diskId === null ? undefined : getDisk(db, member.diskId);
   return disk?.label ?? "its other disk";
+}
+
+/**
+ * The Mirror's stale side, when it is the only side whose Disk is found (devices 0012): its member has `missing_since`,
+ * and every other member is on a Disk not found, or on none.
+ */
+export function staleSideAlone(members: readonly PoolMemberRow[], isFound: (diskId: string) => boolean): PoolMemberRow | undefined {
+  const present = members.filter((member) => member.diskId !== null && isFound(member.diskId));
+  const [stale] = present;
+  return present.length === 1 && stale?.missingSince !== null ? stale : undefined;
 }
 
 /** `pool-degraded`'s message for the Pool, naming the Disk of each member `missing` lists by vdev GUID. */

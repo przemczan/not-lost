@@ -382,6 +382,28 @@ describe("a manual snapshot", () => {
     await expect(s.snapshots.list(disk.poolId, {})).rejects.toMatchObject({ code: "asleep" });
   });
 
+  it("refuses to take, remove, protect or unprotect a snapshot of a pool open read-only, which still lists", async () => {
+    const disk = await s.awakeDisk({ readOnly: true });
+    s.seed(disk.poolName, { name: "notlost-auto-20260301T000000Z", createdAt: "2026-03-01T00:00:00Z" });
+    const names = { names: ["notlost-auto-20260301T000000Z"], confirmOther: true };
+    const readOnly = { code: "read-only", message: `Pool ${disk.poolName} is open read-only.` };
+
+    await expect(s.snapshots.create(disk.poolId, { dataset: disk.poolName })).rejects.toMatchObject(readOnly);
+    await expect(s.snapshots.remove(disk.poolId, names)).rejects.toMatchObject(readOnly);
+    await expect(s.snapshots.protect(disk.poolId, names)).rejects.toMatchObject(readOnly);
+    await expect(s.snapshots.unprotect(disk.poolId, names)).rejects.toMatchObject(readOnly);
+    expect(s.h.client.calls.filter((call) => /^zfs\.(snapshot|hold|release|destroySnapshots) /.test(call))).toEqual([]);
+    expect((await s.snapshots.list(disk.poolId, {})).snapshots).toHaveLength(1);
+    await expect(s.snapshots.retention.preview(disk.poolId, { policy: DEFAULT_RETENTION })).resolves.toMatchObject({ available: true });
+  });
+
+  it("answers read-only when the helper finds the pool open read-only", async () => {
+    const disk = await s.awakeDisk();
+    s.h.client.failNext("zfs.snapshot", new HelperError("NotAllowed", "The pool is read-only.", { reason: "pool-read-only" }));
+
+    await expect(s.snapshots.create(disk.poolId, { dataset: disk.poolName })).rejects.toMatchObject({ code: "read-only" });
+  });
+
   it("answers disk-busy, zfs-failed and helper-unavailable", async () => {
     const disk = await s.awakeDisk();
     const body = { dataset: disk.poolName };

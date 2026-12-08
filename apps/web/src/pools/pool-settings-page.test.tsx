@@ -211,6 +211,16 @@ describe("Pool › Settings", () => {
       expect(destroyCard().getByText("A sync run is queued or running on this pool.")).toBeTruthy();
     });
 
+    it("says to close a pool open read-only first", async () => {
+      serve(withDestroy({ blocked: "read-only" }, makePoolDetail({ state: "imported", readOnly: { otherDiskFound: false } })));
+      renderApp("/pools/p1/settings");
+
+      await screen.findByRole("region", { name: "Destroy pool" });
+      expect(destroyButton().disabled).toBe(true);
+      const reason = destroyCard().getByText("The pool is open read-only. Close it first.");
+      expect(destroyButton().getAttribute("aria-describedby")).toBe(reason.id);
+    });
+
     it("destroys the pool with the confirmation, says which Disk NotLost forgot and goes to the Disks", async () => {
       const calls = serve(makePoolDetail(), {
         "POST /api/confirmations": () => Response.json(confirmation),

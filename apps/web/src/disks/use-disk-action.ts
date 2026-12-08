@@ -49,9 +49,10 @@ const isAsk = (code: string | undefined): code is WriteAsk => code === "browse-o
 /**
  * A sleep or an export that asks first while browsing or scrubbing: `known` are the asks the page already knows of
  * (a browse lease, a scrub running). The server's refusal `browse-open` or `scrub-running` asks too, so an ask the
- * page didn't know of still comes up; each agreed ask is sent again as its flag.
+ * page didn't know of still comes up; each agreed ask is sent again as its flag. `onDone` follows a write that went
+ * through, such as the wake of Close and wake.
  */
-export function useAskingWrite(build: (flags: AskFlags) => DiskActionRequest, known: readonly WriteAsk[]) {
+export function useAskingWrite(build: (flags: AskFlags) => DiskActionRequest, known: readonly WriteAsk[], onDone?: () => void) {
   const write = useDiskWrite(build);
   const [ask, setAsk] = useState<WriteAsk | null>(null);
   const [flags, setFlags] = useState<AskFlags>({});
@@ -69,7 +70,10 @@ export function useAskingWrite(build: (flags: AskFlags) => DiskActionRequest, kn
       return;
     }
     write.mutate(next, {
-      onSuccess: close,
+      onSuccess: () => {
+        close();
+        onDone?.();
+      },
       onError: (error) => {
         const code = errorCode(error);
         if (isAsk(code) && next[flagOf[code]] !== true) {

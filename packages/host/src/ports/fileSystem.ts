@@ -56,7 +56,12 @@ export interface ImportedPool {
   readonly members: readonly PoolMember[];
   /** The vdev GUIDs of the leaves in the label's top-level mirror that have no device present, decimal text. */
   readonly absentMembers: readonly string[];
+  /** The pool's `readonly` property: imported with `readonly=on`, so nothing can write to it (devices 0012). */
+  readonly readOnly: boolean;
 }
+
+/** How a pool is imported: forced, or read-only; never both, as a read-only import is never forced (devices 0012). */
+export type ImportPoolOptions = { readonly force: true } | { readonly readOnly: true };
 
 /** A pool's or a member's state, in ZFS's words (platform 0015): the states the UI needs to tell apart. */
 export type PoolHealthState = "online" | "degraded" | "faulted" | "offline" | "unavailable" | "removed" | "suspended";
@@ -381,8 +386,11 @@ export interface FileSystemPort {
   listImportablePools(): Promise<ImportablePool[]>;
   /** As `listImportablePools`, `layout` and `members` from the labels. */
   listImportedPools(): Promise<ImportedPool[]>;
-  /** Never forced unless asked. Throws `PoolInUseElsewhere` when another system holds the pool. */
-  importPool(guid: string, options?: { readonly force?: boolean }): Promise<void>;
+  /**
+   * Never forced unless asked. Read-only imports with `readonly=on` and is never forced (devices 0012). Throws
+   * `PoolInUseElsewhere` when another system holds the pool.
+   */
+  importPool(guid: string, options?: ImportPoolOptions): Promise<void>;
   exportPool(pool: string): Promise<void>;
   /**
    * Creates a Single pool on one device with `ashift=12`, `compression=lz4` and `atime=off`, never `-f`, so a device

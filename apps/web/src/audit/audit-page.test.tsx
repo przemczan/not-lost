@@ -80,6 +80,18 @@ describe("Audit log", () => {
     expect(within(table).getByText("Mark mirror disk lost")).toBeTruthy();
   });
 
+  it("names opening a stale disk read-only", async () => {
+    const entry = page().entries[0]!;
+    mockApi({
+      ...base,
+      "GET /api/audit": () => Response.json(page({ entries: [{ ...entry, action: "pool-open-read-only", detail: "Opened Backup B" }] })),
+    });
+    renderApp("/audit");
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("Open stale disk read-only")).toBeTruthy();
+  });
+
   it("says nothing has been recorded when there are no entries", async () => {
     mockApi({ ...base, "GET /api/audit": () => Response.json(page({ entries: [], disks: [] })) });
     renderApp("/audit");

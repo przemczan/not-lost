@@ -137,6 +137,7 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
           name: pool.name,
           guid: pool.guid,
           health: "ONLINE",
+          readOnly: false,
           sizeBytes: expect.any(Number),
           devices: expect.any(Array),
           layout: "single",
@@ -215,6 +216,20 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       await expect(port.importPool(pool.guid)).rejects.toBeInstanceOf(PoolInUseElsewhere);
       await port.importPool(pool.guid, { force: true });
       expect((await port.listImportedPools()).map((imported) => imported.name)).toContain(pool.name);
+    });
+
+    it("imports a pool read-only, refuses a write to it, and imports it writable again after export", async () => {
+      const pool = await harness.createExportedPool();
+      await port.importPool(pool.guid, { readOnly: true });
+      const imported = (await port.listImportedPools()).find((candidate) => candidate.guid === pool.guid);
+      expect(imported?.readOnly).toBe(true);
+      // Mounting writes nothing, so a read-only pool's datasets mount as usual.
+      expect((await port.listDatasets(pool.name)).find((dataset) => dataset.name === `${pool.name}/data`)?.mounted).toBe(true);
+      await expect(port.createDataset(`${pool.name}/new`)).rejects.toMatchObject({ reason: "read-only" });
+
+      await port.exportPool(pool.name);
+      await port.importPool(pool.guid);
+      expect((await port.listImportedPools()).find((candidate) => candidate.guid === pool.guid)?.readOnly).toBe(false);
     });
 
     it("lists filesystems and zvols, and mounts and unmounts one", async () => {

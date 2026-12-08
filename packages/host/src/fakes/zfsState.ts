@@ -38,6 +38,8 @@ export interface FakePoolSeed {
   readonly guid?: string;
   /** Imported pools have their datasets mounted. Default: not imported. */
   readonly imported?: boolean;
+  /** Imported with `readonly=on` (devices 0012). Default: false. */
+  readonly readOnly?: boolean;
   readonly heldElsewhere?: boolean;
   /** Kernel names of the disks under the pool, such as `sdb`. Default: the disks of `members`, else none. */
   readonly devices?: readonly string[];
@@ -120,6 +122,8 @@ export interface FakePool {
   readonly name: string;
   readonly guid: string;
   imported: boolean;
+  /** Imported with `readonly=on`: every write is refused, as ZFS refuses it, until it is exported (devices 0012). */
+  readOnly: boolean;
   heldElsewhere: boolean;
   devices: readonly string[];
   layout: PoolLayout;
@@ -347,6 +351,12 @@ export class FakeZfsState {
     const pool = this.pools.get(name);
     if (!pool?.imported) throw failure("not-found", `cannot open '${name}': no such pool`);
     return pool;
+  }
+
+  /** Refuses a write to an imported read-only pool as ZFS does, with its message (devices 0012). */
+  refuseIfReadOnly(poolName: string, command: string): void {
+    const pool = this.pools.get(poolName);
+    if (pool?.imported === true && pool.readOnly) throw failure("read-only", `${command}: pool is read-only`);
   }
 
   findDataset(name: string): FakeDataset | undefined {

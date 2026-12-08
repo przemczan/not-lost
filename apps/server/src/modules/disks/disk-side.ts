@@ -21,10 +21,11 @@ export class DiskSide {
     this.#pools = pools;
   }
 
-  /** Wakes each of the Disk's Pools. */
+  /** Wakes each of the Disk's Pools, except one open read-only, which a wake would refuse (devices 0012). */
   async wakeByHand(diskId: string): Promise<void> {
     requireDisk(this.#core.db, diskId);
-    await Promise.all(poolsOfDisk(this.#core.db, diskId).map((pool) => this.#pools.wakeByHand(pool.id)));
+    const pools = poolsOfDisk(this.#core.db, diskId).filter((pool) => !this.#pools.isReadOnly(pool));
+    await Promise.all(pools.map((pool) => this.#pools.wakeByHand(pool.id)));
   }
 
   /**

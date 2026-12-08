@@ -241,6 +241,33 @@ describe("the disks routes", () => {
     expect(unknown.json()).toMatchObject({ code: "not-found" });
   });
 
+  it("checks the open-read-only body, and refuses a pool that isn't a stale mirror side or is unknown", async () => {
+    await start();
+    seed("d1", "Photos");
+
+    expect((await post("/api/pools/p-d1/open-read-only", {})).statusCode).toBe(400);
+    expect((await post("/api/pools/p-d1/open-read-only", { confirmed: false })).statusCode).toBe(400);
+    const refused = await post("/api/pools/p-d1/open-read-only", { confirmed: true });
+    expect([refused.statusCode, refused.json<{ code: string }>().code]).toEqual([409, "not-applicable"]);
+    const unknown = await post("/api/pools/nope/open-read-only", { confirmed: true });
+    expect([unknown.statusCode, unknown.json<{ code: string }>().code]).toEqual([404, "not-found"]);
+  });
+
+  it("shows a pool open read-only and refuses its wake and scrub with read-only", async () => {
+    await start();
+    seed("d1", "Photos");
+    usb.addDevice({ busId: "2-d1", vendor: "0781", product: "5583", serial: "S-d1", bound: true, blockDevices: ["sda"] });
+    zfsHost.addPool({ name: "pool-d1", guid: "guid-d1", devices: ["sda"], imported: true, readOnly: true, datasets: [] });
+    await expect.poll(() => server.app.services.disks.getPool("p-d1")?.state).toBe("imported");
+
+    const pool = await server.request({ method: "GET", url: "/api/pools/p-d1" });
+    expect(poolDetailSchema.parse(pool.json())).toMatchObject({ readOnly: { otherDiskFound: false } });
+    const wake = await post("/api/pools/p-d1/wake");
+    expect([wake.statusCode, wake.json<{ code: string }>().code]).toEqual([409, "read-only"]);
+    const scrub = await post("/api/pools/p-d1/scrub", { action: "start" });
+    expect([scrub.statusCode, scrub.json<{ code: string }>().code]).toEqual([409, "read-only"]);
+  });
+
   it("destroys an imported pool with its confirmation, and refuses a sleeping or unknown one", async () => {
     await start();
     seed("d1", "Photos");

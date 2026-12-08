@@ -18,7 +18,7 @@ import {
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { errorCode, errorMessage, formatSize } from "../disks/index.ts";
-import { isPoolImported, PoolNotImportedCard, poolPath, type PoolActions } from "../pools/index.ts";
+import { isPoolImported, PoolNotImportedCard, poolPath, ReadOnlyTooltip, type PoolActions } from "../pools/index.ts";
 import { formatTime, MISSING_VALUE, PageError, PageLoading, RouterButtonLink } from "../ui/index.ts";
 import { BreakableName } from "./breakable-name.tsx";
 import { EditRetentionDialog, type RetentionTarget } from "./edit-retention-dialog.tsx";
@@ -301,6 +301,8 @@ export function PoolSnapshots({ pool, actions }: { readonly pool: PoolDetail; re
   const listed = !notImported && snapshots.data !== undefined;
   const scopeDataset = dataset === null ? null : (datasets.data?.datasets.find((item) => item.name === dataset) ?? null);
   const volume = scopeDataset?.type === "zvol";
+  // Open read-only (devices 0012): nothing is taken, removed, protected or unprotected; Browse and retention stay.
+  const readOnly = actions.readOnly;
 
   const close = () => setDialog(null);
   const unselect = (names: readonly string[]) => setChosen((current) => new Set([...current].filter((name) => !names.includes(name))));
@@ -387,26 +389,32 @@ export function PoolSnapshots({ pool, actions }: { readonly pool: PoolDetail; re
             </RouterButtonLink>
           )}
           {snapshot.actions.includes("protect") && (
-            <Button
-              variant="secondary"
-              size="sm"
-              aria-label={`Protect ${snapshot.name}`}
-              loading={busyWith("protect", snapshot.name)}
-              onClick={() => protect([snapshot])}
-            >
-              Protect
-            </Button>
+            <ReadOnlyTooltip readOnly={readOnly}>
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label={`Protect ${snapshot.name}`}
+                disabled={readOnly}
+                loading={busyWith("protect", snapshot.name)}
+                onClick={() => protect([snapshot])}
+              >
+                Protect
+              </Button>
+            </ReadOnlyTooltip>
           )}
           {snapshot.actions.includes("unprotect") && (
-            <Button
-              variant="secondary"
-              size="sm"
-              aria-label={`Unprotect ${snapshot.name}`}
-              loading={busyWith("unprotect", snapshot.name)}
-              onClick={() => setDialog({ kind: "unprotect", snapshot })}
-            >
-              Unprotect
-            </Button>
+            <ReadOnlyTooltip readOnly={readOnly}>
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label={`Unprotect ${snapshot.name}`}
+                disabled={readOnly}
+                loading={busyWith("unprotect", snapshot.name)}
+                onClick={() => setDialog({ kind: "unprotect", snapshot })}
+              >
+                Unprotect
+              </Button>
+            </ReadOnlyTooltip>
           )}
         </span>
       ),
@@ -424,6 +432,13 @@ export function PoolSnapshots({ pool, actions }: { readonly pool: PoolDetail; re
   let retentionTarget: RetentionTarget | null = null;
   if (dataset === null || scopeDataset?.path === "") retentionTarget = { kind: "pool" };
   else if (scopeDataset !== null) retentionTarget = { kind: "dataset", dataset: scopeDataset, datasets: datasets.data?.datasets ?? [] };
+  const takeButton = (
+    <ReadOnlyTooltip readOnly={readOnly}>
+      <Button disabled={readOnly} onClick={() => setDialog({ kind: "take" })}>
+        Take snapshot
+      </Button>
+    </ReadOnlyTooltip>
+  );
   const toolbar = (
     <span className="inline-flex flex-wrap items-center gap-2">
       <Button
@@ -435,18 +450,26 @@ export function PoolSnapshots({ pool, actions }: { readonly pool: PoolDetail; re
       </Button>
       {listed && (
         <>
-          <Button
-            variant="secondary"
-            disabled={selected.length === 0}
-            loading={act.isPending && act.variables.names.length > 1}
-            onClick={() => protect(rows.filter((snapshot) => selected.includes(snapshot.name)))}
-          >
-            Protect selected
-          </Button>
-          <Button variant="danger" disabled={selected.length === 0} onClick={() => setDialog({ kind: "remove", names: selected })}>
-            Remove selected
-          </Button>
-          <Button onClick={() => setDialog({ kind: "take" })}>Take snapshot</Button>
+          <ReadOnlyTooltip readOnly={readOnly}>
+            <Button
+              variant="secondary"
+              disabled={readOnly || selected.length === 0}
+              loading={act.isPending && act.variables.names.length > 1}
+              onClick={() => protect(rows.filter((snapshot) => selected.includes(snapshot.name)))}
+            >
+              Protect selected
+            </Button>
+          </ReadOnlyTooltip>
+          <ReadOnlyTooltip readOnly={readOnly}>
+            <Button
+              variant="danger"
+              disabled={readOnly || selected.length === 0}
+              onClick={() => setDialog({ kind: "remove", names: selected })}
+            >
+              Remove selected
+            </Button>
+          </ReadOnlyTooltip>
+          {takeButton}
         </>
       )}
     </span>
@@ -506,7 +529,7 @@ export function PoolSnapshots({ pool, actions }: { readonly pool: PoolDetail; re
         icon="scroll-text"
         title={dataset === null ? "No snapshots yet" : `No snapshots of ${datasetPath(dataset)} yet`}
         description="NotLost takes one after each successful run. Take one now to keep the data as it is."
-        action={<Button onClick={() => setDialog({ kind: "take" })}>Take snapshot</Button>}
+        action={takeButton}
       />
     );
   else inside = <DataTable columns={columns} rows={rows} rowKey="name" caption="Snapshots" highlightRowOnHover />;

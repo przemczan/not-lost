@@ -30,7 +30,9 @@ export function toZvolError(error: unknown, pool: string | null, invalidArgument
   if (error instanceof ZvolError) return error;
   if (error instanceof DiskError) {
     if (error.code === "unknown-pool") return new ZvolError("not-found", "There is no such pool.", { cause: error });
-    if (error.code === "run-active" || error.code === "browse-open") return new ZvolError(error.code, error.message, { cause: error });
+    if (error.code === "run-active" || error.code === "browse-open" || error.code === "read-only") {
+      return new ZvolError(error.code, error.message, { cause: error });
+    }
     if (error.code === "helper-unavailable") return new ZvolError("helper-unavailable", error.message, { cause: error });
     // `asleep`, or `not-found` from the Pool: a Disk is unplugged, so the Pool is out of reach as when asleep.
     return new ZvolError("asleep", error.code === "asleep" ? error.message : "The pool is not imported.", { cause: error });
@@ -45,6 +47,8 @@ function fromHelper(error: HelperError, pool: string | null, invalidArguments: Z
   const options = { cause: error };
   switch (error.code) {
     case "NotAllowed":
+      // The helper checks again that the Pool is not open read-only (devices 0012).
+      if (error.reason === "pool-read-only") return new ZvolError("read-only", error.message, options);
       // Without a reason: a Pool the helper doesn't take as a known disk's, or a system pool.
       return new ZvolError(isReasonCode(error.reason) ? error.reason : "target-system", error.message, options);
     case "NotFound":

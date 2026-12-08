@@ -16,7 +16,7 @@ import {
 import { useState } from "react";
 import { lastPart, parentOf, compressionLabel, destroyedText, PropertiesDrawer, RenameDatasetDialog } from "../datasets/index.ts";
 import { formatSize } from "../disks/index.ts";
-import { isPoolImported, PoolNotImportedCard, usePool } from "../pools/index.ts";
+import { isPoolImported, PoolNotImportedCard, READ_ONLY_REASON, readOnlyMenu, ReadOnlyTooltip, usePool } from "../pools/index.ts";
 import { useDatasets } from "../snapshots/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
 import { DestroyZvolDialog } from "./destroy-zvol-dialog.tsx";
@@ -82,6 +82,8 @@ export function ZvolsPage() {
   const toast = useToast();
   const [open, setOpen] = useState<Open | null>(null);
   const browsing = pool.leases.some((lease) => lease.kind === "browse");
+  // Open read-only (devices 0012), every change is disabled with why.
+  const readOnly = actions.readOnly;
 
   if (!imported) return <PoolNotImportedCard pool={pool} actions={actions} what="zvols" />;
   if (query.isPending) return <PageLoading label="Loading zvols…" />;
@@ -91,18 +93,27 @@ export function ZvolsPage() {
   const zvols = all.filter((dataset) => dataset.type === "zvol");
   const close = () => setOpen(null);
 
-  const menuOf = (zvol: DatasetSummary): MenuItem[] => [
-    { label: "Properties", onSelect: () => setOpen({ kind: "properties", zvol: zvol.name }) },
-    { label: "Resize", onSelect: () => setOpen({ kind: "resize", zvol }) },
-    { label: "Rename", onSelect: () => setOpen({ kind: "rename", zvol }) },
-    { divider: true },
-    { label: "Destroy", danger: true, onSelect: () => setOpen({ kind: "destroy", zvol }) },
-  ];
+  const menuOf = (zvol: DatasetSummary): MenuItem[] => {
+    const properties: MenuItem = { label: "Properties", onSelect: () => setOpen({ kind: "properties", zvol: zvol.name }) };
+    return readOnlyMenu(
+      [
+        properties,
+        { label: "Resize", onSelect: () => setOpen({ kind: "resize", zvol }) },
+        { label: "Rename", onSelect: () => setOpen({ kind: "rename", zvol }) },
+        { divider: true },
+        { label: "Destroy", danger: true, onSelect: () => setOpen({ kind: "destroy", zvol }) },
+      ],
+      readOnly,
+      [properties],
+    );
+  };
 
   const newButton = (
-    <Button variant="secondary" iconLeft={<Icon name="plus" size={14} />} onClick={() => setOpen({ kind: "new" })}>
-      New zvol
-    </Button>
+    <ReadOnlyTooltip readOnly={readOnly}>
+      <Button variant="secondary" iconLeft={<Icon name="plus" size={14} />} disabled={readOnly} onClick={() => setOpen({ kind: "new" })}>
+        New zvol
+      </Button>
+    </ReadOnlyTooltip>
   );
 
   return (
@@ -128,6 +139,7 @@ export function ZvolsPage() {
           poolId={pool.id}
           dataset={open.zvol}
           browsing={browsing}
+          saveBlocked={readOnly ? READ_ONLY_REASON : null}
           onSaved={() => {
             close();
             toast.show({ tone: "success", title: `Properties of ${open.zvol} saved` });

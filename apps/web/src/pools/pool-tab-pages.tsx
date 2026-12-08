@@ -1,12 +1,13 @@
 import { PoolFiles } from "../browse/index.ts";
 import { PoolSnapshots } from "../snapshots/index.ts";
 import { PoolJobs } from "../sync/index.ts";
+import { READ_ONLY_REASON } from "./pool-labels.ts";
 import { usePool } from "./pool-layout.tsx";
 
-/** `/pools/:poolId/jobs`: the jobs that copy to this Pool, and their schedule. */
+/** `/pools/:poolId/jobs`: the jobs that copy to this Pool, and their schedule; no Run now while it is open read-only. */
 export function PoolJobsPage() {
-  const { pool } = usePool();
-  return <PoolJobs poolId={pool.id} />;
+  const { pool, actions } = usePool();
+  return <PoolJobs poolId={pool.id} runBlocked={actions.readOnly ? READ_ONLY_REASON : null} />;
 }
 
 /** `/pools/:poolId/snapshots?dataset=`: the Pool's snapshots, and how many are kept. */

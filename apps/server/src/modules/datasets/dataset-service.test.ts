@@ -561,3 +561,27 @@ describe("creating a dataset with properties", () => {
     });
   });
 });
+
+describe("a Pool open read-only", () => {
+  it("refuses every dataset change with read-only before any host command, and still reads properties", async () => {
+    const disk = h.add({ poolName: "tank", imported: true, readOnly: true, datasets: [{ name: "docs" }] });
+    await h.disks.ready;
+    const readOnly = { code: "read-only", message: "Pool tank is open read-only." };
+
+    await expect(datasets().create(disk.poolId, { name: "tank/new" })).rejects.toMatchObject(readOnly);
+    await expect(datasets().rename(disk.poolId, { dataset: "tank/docs", newName: "tank/papers" })).rejects.toMatchObject(readOnly);
+    await expect(datasets().destroy(disk.poolId, { dataset: "tank/docs", confirmation: CONFIRMATION })).rejects.toMatchObject(readOnly);
+    await expect(datasets().setProperties(disk.poolId, { dataset: "tank/docs", changes: { compression: "lz4" } })).rejects.toMatchObject(
+      readOnly,
+    );
+    expect(h.client.calls.filter((call) => /^dataset\.(create|rename|destroy|setProperties) /.test(call))).toEqual([]);
+    await expect(datasets().getProperties(disk.poolId, "tank/docs")).resolves.toMatchObject({ type: "filesystem" });
+  });
+
+  it("answers read-only when the helper finds the pool open read-only", async () => {
+    const disk = await tank();
+    h.client.failNext("dataset.create", new HelperError("NotAllowed", "Pool tank is read-only.", { reason: "pool-read-only" }));
+
+    await expect(datasets().create(disk.poolId, { name: "tank/new" })).rejects.toMatchObject({ code: "read-only" });
+  });
+});

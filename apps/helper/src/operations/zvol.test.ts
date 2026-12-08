@@ -5,6 +5,7 @@ import { helperOperations, MEBIBYTE } from "@notlost/contracts";
 import { CommandFailed, ZfsOperationFailed } from "@notlost/host";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CONFIRMATION_LIFETIME_MS } from "../confirmations.ts";
+import { readOnlyRefusal, reopenReadOnly } from "../testing/context.ts";
 import { createDatasetHost, refusalOf, TANK_GUID, type DatasetHost, type DatasetHostOptions } from "../testing/datasetHost.ts";
 import { confirmationHandlers } from "./confirmation.ts";
 import { datasetHandlers } from "./dataset.ts";
@@ -351,5 +352,20 @@ describe("zvol.destroy", () => {
       "InvalidArguments",
     );
     expect(await listed(DISK)).toBeDefined();
+  });
+});
+
+describe("a pool imported read-only", () => {
+  beforeEach(() => reopenReadOnly(fakes(), "tank"));
+
+  it("refuses a create, a grow, a shrink and a destroy (pool-read-only), changing nothing", async () => {
+    await expect(create("tank/new")).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(resize(DISK, 2 * EIGHT_MIB)).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(issueResize(DISK, MEBIBYTE)).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(resize(DISK, MEBIBYTE, { id: crypto.randomUUID(), typed: DISK })).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(issueDestroy(DISK)).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(destroy(DISK, { id: crypto.randomUUID(), typed: DISK })).rejects.toMatchObject(readOnlyRefusal("tank"));
+    expect(await listed("tank/new")).toBeUndefined();
+    expect(await listed(DISK)).toMatchObject({ sizeBytes: EIGHT_MIB });
   });
 });

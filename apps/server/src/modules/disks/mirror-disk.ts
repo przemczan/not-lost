@@ -25,7 +25,7 @@ import { HelperError, HelperUnavailable } from "../../helper/index.ts";
 import { poolAuditSubject } from "../audit/pool-subject.ts";
 import { formatBytes } from "../datasets/bytes.ts";
 import type { DevicesCore } from "./devices-core.ts";
-import { isPoolImported } from "./disk-state.ts";
+import { isPoolImported, isPoolReadOnly } from "./disk-state.ts";
 import { commandRan } from "./errors.ts";
 import { poolsOfDisk } from "./links.ts";
 import { degradedMessageOf, memberLabel } from "./mirror-problems.ts";
@@ -64,6 +64,7 @@ const HOLDER = "mirror-disk";
 /** Why a flow is blocked, in the words the error carries (devices spec). */
 const blockMessages: { readonly [Block in MirrorDiskBlock]: (mode: MirrorDiskMode) => string } = {
   asleep: () => "Wake the pool first.",
+  "read-only": () => "The pool is open read-only. Close it first.",
   "run-active": () => "A sync run is queued or running on this pool.",
   resilvering: () => "This pool is copying data onto a disk. Wait until it is done.",
   "wrong-layout": (mode) =>
@@ -435,6 +436,7 @@ export class MirrorDiskChanges implements MirrorDiskFlows {
   #block(pool: PoolRow, mode: MirrorDiskMode): MirrorDiskBlock | null {
     const { core, status } = this.#deps;
     if (!isPoolImported(pool, core.presence.snapshot)) return "asleep";
+    if (isPoolReadOnly(pool, core.presence.snapshot)) return "read-only";
     if (core.leases.holders(pool.id, "run").length > 0) return "run-active";
     if (status.runningKind(pool.id) === "resilver") return "resilvering";
     if (mode === "add" ? pool.layout !== "single" : pool.layout !== "mirror") return "wrong-layout";
@@ -555,6 +557,8 @@ export function toMirrorDiskError(error: unknown): unknown {
       const confirmationReason = confirmationReasons.find((candidate) => candidate === reason);
       if (confirmationReason !== undefined) return new MirrorDiskError(confirmationReason, error.message, options);
       if (reason === "unsupported-layout") return new MirrorDiskError("wrong-layout", error.message, options);
+      // The helper checks again that the Pool is not open read-only (devices 0012).
+      if (reason === "pool-read-only") return new MirrorDiskError("read-only", error.message, options);
       // With no reason the helper refused the disk as not being prepared (its `diskBeingPrepared` guard).
       return new MirrorDiskError("not-prepared", error.message, options);
     }

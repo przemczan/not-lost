@@ -3,7 +3,7 @@ import { Button, Card, DataTable, EmptyState, type DataTableColumn } from "@notl
 import { Link, useNavigate } from "react-router";
 import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
 import { CancelRunButton } from "./cancel-run.tsx";
-import { jobColumns, LastRunCell, NEW_JOB_PATH } from "./jobs-page.tsx";
+import { jobColumnsFor, LastRunCell, NEW_JOB_PATH } from "./jobs-page.tsx";
 import { RunJobName, RunLinkCell } from "./run-cells.tsx";
 import { runPath } from "./run-now-dialog.tsx";
 import { RunProgress } from "./run-progress.tsx";
@@ -156,8 +156,11 @@ export function DiskNextRun({ diskId, poolId }: { readonly diskId?: string; read
   return formatTime(upcoming?.runs[0]?.at);
 }
 
-/** Pool › Sync jobs: the pool's Schedule and the jobs that copy to it, with the row actions of Sync jobs. */
-export function PoolJobs({ poolId }: { readonly poolId: string }) {
+/**
+ * Pool › Sync jobs: the pool's Schedule and the jobs that copy to it, with the row actions of Sync jobs. `runBlocked`
+ * says why Run now is disabled, such as a Pool open read-only (devices 0012).
+ */
+export function PoolJobs({ poolId, runBlocked = null }: { readonly poolId: string; readonly runBlocked?: string | null }) {
   const navigate = useNavigate();
   const jobs = useJobs({ poolId });
   const data = jobs.data;
@@ -184,7 +187,7 @@ export function PoolJobs({ poolId }: { readonly poolId: string }) {
     <div className="flex flex-col gap-4">
       <ScheduleTimeline poolId={poolId} defaultWindow="week" />
       <Card title="Sync jobs" subtitle="They share the pool's queue and run one at a time." actions={createButton} padding="none">
-        <DataTable columns={jobColumns} rows={data.jobs} rowKey="id" caption="Sync jobs to this pool" />
+        <DataTable columns={jobColumnsFor(runBlocked)} rows={data.jobs} rowKey="id" caption="Sync jobs to this pool" />
       </Card>
     </div>
   );

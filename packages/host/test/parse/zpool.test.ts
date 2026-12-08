@@ -51,8 +51,9 @@ describe("parseImportedPools", () => {
         allocatedBytes: 1500000000000,
         freeBytes: 2500787030016,
         health: "ONLINE",
+        readOnly: false,
       },
-      { name: "scratch", guid: "77", sizeBytes: 1000000, allocatedBytes: 0, freeBytes: 1000000, health: "DEGRADED" },
+      { name: "scratch", guid: "77", sizeBytes: 1000000, allocatedBytes: 0, freeBytes: 1000000, health: "DEGRADED", readOnly: true },
     ]);
   });
 

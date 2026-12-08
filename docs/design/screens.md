@@ -398,10 +398,13 @@ Settings. [devices 0006](../devices/decisions/0006-disks-pools-and-partitions.md
 [platform 0015](../platform/decisions/0015-file-system-port.md).
 
 The header shows the Pool's name, its state badge (Not imported, Importing, Imported, Degraded,
-Resilvering, Exporting, or its problem) and its Layout with its Disks: "Single · Whole disk on
+Resilvering, Exporting, Read-only, or its problem) and its Layout with its Disks: "Single · Whole disk on
 External backup", "Single · Partition 2 of Backup C", or "Mirror · Mirrored on Backup A and
 Backup B", each Disk a link. The primary action is **Wake pool** when it isn't imported and **Sleep
-pool** when it is; a `Menu` beside it holds **Export pool** and **Start scrub**.
+pool** when it is; a `Menu` beside it holds **Export pool** and **Start scrub**. A Pool open
+read-only ([devices 0012](../devices/decisions/0012-opening-a-stale-mirror-disk-read-only.md)) has
+a "Read-only" badge; **Sleep pool** is the primary action, **Close (export)** is in the menu, and
+**Start scrub** is hidden.
 
 ### Pool › Overview
 
@@ -441,6 +444,7 @@ pool** when it is; a `Menu` beside it holds **Export pool** and **Start scrub**.
   - **Start scrub** and **Stop scrub**, with no confirmation: a scrub destroys nothing.
   - **Add a mirror disk** and **Replace**, see
     [Add a mirror disk and Replace a mirror disk](#add-a-mirror-disk-and-replace-a-mirror-disk).
+  - **Open read-only…** and **Close and wake**, in the `stale-mirror-disk` alerts below.
   - **Cancel run** on a queued run, after a confirm dialog.
 - **States:**
   - **imported**, **not imported** (Status and Scrub from what is stored), **importing** and
@@ -454,7 +458,17 @@ pool** when it is; a `Menu` beside it holds **Export pool** and **Start scrub**.
     `pool-degraded` (no host command runs), and **Replace** then fills the side. The disk that only
     has the out-of-date side is a separate case ("Open a stale mirror disk read-only");
   - **`stale-mirror-disk`**, a danger alert: "Backup B missed the changes made while it was away.
-    Connect Backup A to wake this pool." Wake pool is disabled with that reason;
+    Connect Backup A to wake this pool." Wake pool is disabled with that reason. When the Pool is
+    not imported, Backup A's Disk isn't found and nothing else holds the Pool, the alert has
+    **Open read-only…**, a confirm dialog: Backup B missed the changes since 3 Dec; nothing is
+    written to it (no runs, snapshots or scrubs); close it before Backup A is connected; the open
+    goes to the audit log ([devices 0012](../devices/decisions/0012-opening-a-stale-mirror-disk-read-only.md));
+  - **open read-only**, an info alert: "Opened read-only: an older copy from Backup B. Runs wait
+    until Backup A is back." The Pool is imported and `stale-mirror-disk` stays. When Backup A is
+    found, the alert says it is connected, with **Close and wake**: it exports the Pool (asking
+    first while someone is browsing) and wakes it whole, and ZFS resilvers Backup B. Nothing
+    closes the Pool by itself. Write actions are disabled with "The pool is open read-only" (see
+    the tabs below);
   - **`unknown-member`**, a danger alert: "This pool was changed outside NotLost: it has a disk
     NotLost doesn't know. NotLost won't import it." No action: it is put right from a shell;
   - **`unsupported-layout`**, a danger alert: "`<pool>` is a raidz pool. NotLost manages Single and
@@ -512,6 +526,20 @@ mock: [storage-management.html](storage-management.html#f7).
   (it holds no other pool)", or "Backup B is kept (it holds `photos`)". Leaving before Add disk keeps
   the Pool working; its next wake shows `pool-incomplete` with **Add disk**.
 - **Leads to:** Pool › Overview.
+
+#### While a Pool is open read-only
+
+Write actions on the Pool's tabs are disabled with the reason "The pool is open read-only"
+([devices 0012](../devices/decisions/0012-opening-a-stale-mirror-disk-read-only.md)):
+
+- Datasets and Zvols: New, Rename, Destroy and the other actions that change them. **Properties** still opens, to
+  view the values: its controls and **Save changes** are disabled, with the reason in an info `Alert`;
+- Snapshots: take, remove and protect; Browse stays;
+- Sync jobs: **Run now**;
+- Settings: **Destroy pool…**;
+- Overview: **Add a mirror disk** and **Replace**; **Start scrub** is hidden.
+
+Files, browsing, downloads and editing retention work as usual.
 
 ### Pool › Datasets
 

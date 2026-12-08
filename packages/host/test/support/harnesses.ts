@@ -216,6 +216,11 @@ export async function fakeZfsHarness(): Promise<ZfsHarness> {
       await host.fileSystem.importPool(guid);
       return name;
     },
+    async createReadOnlyPool() {
+      const { name, guid } = createPool(false);
+      await host.fileSystem.importPool(guid, { readOnly: true });
+      return name;
+    },
     createClone: (snapshot, cloneName) => Promise.resolve(host.addClone(snapshot, cloneName)),
     cleanup: () => Promise.resolve(),
   };

@@ -210,6 +210,14 @@ export const runningPoolScanSchema = z.strictObject({
 
 export type RunningPoolScan = z.infer<typeof runningPoolScanSchema>;
 
+/** A Pool open read-only: its stale side imported with `readonly=on`, nothing written to it (devices 0012). */
+export const poolReadOnlySchema = z.strictObject({
+  /** The other side's Disk is found now: Close and wake exports the Pool and wakes it whole, so it resilvers. */
+  otherDiskFound: z.boolean(),
+});
+
+export type PoolReadOnly = z.infer<typeof poolReadOnlySchema>;
+
 export const poolSummarySchema = z.strictObject({
   id: z.string(),
   name: z.string(),
@@ -223,12 +231,14 @@ export const poolSummarySchema = z.strictObject({
   leases: z.array(diskLeaseSchema),
   /** The scrub or resilver running now; null when none runs or the Pool isn't imported. */
   scan: runningPoolScanSchema.nullable(),
+  /** Imported read-only, as the host lists it (devices 0012); null when it isn't. */
+  readOnly: poolReadOnlySchema.nullable(),
 });
 
 export type PoolSummary = z.infer<typeof poolSummarySchema>;
 
 /** Why Destroy pool is refused now (devices 0011), in the order the server checks them. */
-export const poolDestroyBlockSchema = z.enum(["asleep", "has-jobs", "run-active"]);
+export const poolDestroyBlockSchema = z.enum(["asleep", "read-only", "has-jobs", "run-active"]);
 
 export type PoolDestroyBlock = z.infer<typeof poolDestroyBlockSchema>;
 
@@ -514,7 +524,10 @@ export type SleepDiskBody = z.infer<typeof sleepDiskBodySchema>;
  */
 export const sleepDiskRoute = { method: "POST", path: "/api/disks/:diskId/sleep", body: sleepDiskBodySchema } as const;
 
-/** `POST /api/pools/:poolId/wake`: 202. Wakes the Pool's Disks and imports only this Pool (devices 0007). */
+/**
+ * `POST /api/pools/:poolId/wake`: 202. Wakes the Pool's Disks and imports only this Pool (devices 0007); 409
+ * `read-only` while it is open read-only (devices 0012).
+ */
 export const wakePoolRoute = { method: "POST", path: "/api/pools/:poolId/wake" } as const;
 
 /**
@@ -542,7 +555,10 @@ export const scrubPoolBodySchema = z.strictObject({ action: z.enum(["start", "st
 
 export type ScrubPoolBody = z.infer<typeof scrubPoolBodySchema>;
 
-/** `POST /api/pools/:poolId/scrub`: 204; 409 `asleep` when the Pool isn't imported, `resilvering` during a resilver. */
+/**
+ * `POST /api/pools/:poolId/scrub`: 204; 409 `asleep` when the Pool isn't imported, `resilvering` during a resilver,
+ * `read-only` while it is open read-only (devices 0012).
+ */
 export const scrubPoolRoute = { method: "POST", path: "/api/pools/:poolId/scrub", body: scrubPoolBodySchema } as const;
 
 export const exportPoolBodySchema = z.strictObject({ endBrowsing: z.boolean().optional(), stopScrub: z.boolean().optional() });
@@ -558,11 +574,28 @@ export const exportPoolRoute = { method: "POST", path: "/api/pools/:poolId/expor
 
 export const importAnywayBodySchema = z.strictObject({ confirmed: z.literal(true) });
 
-/** `POST /api/pools/:poolId/import-anyway`: 202; 409 `not-applicable`. */
+/** `POST /api/pools/:poolId/import-anyway`: 202; 409 `not-applicable`, or `read-only` while it is open read-only. */
 export const importAnywayRoute = {
   method: "POST",
   path: "/api/pools/:poolId/import-anyway",
   body: importAnywayBodySchema,
+} as const;
+
+export const openReadOnlyBodySchema = z.strictObject({ confirmed: z.literal(true) });
+
+export type OpenReadOnlyBody = z.infer<typeof openReadOnlyBodySchema>;
+
+/**
+ * `POST /api/pools/:poolId/open-read-only`: 202, imports the stale side of a Mirror read-only, never forced, and
+ * holds it open by hand (devices 0012); 404 `not-found`; 409 `not-applicable` unless the Pool has `stale-mirror-disk`,
+ * isn't imported, its present side is the one missing since and the other side's Disk isn't found, or `run-active`.
+ * The open runs in the background, as Import anyway does: a failure after the helper call, such as
+ * `pool-in-use-elsewhere`, shows as the Pool's problem.
+ */
+export const openReadOnlyRoute = {
+  method: "POST",
+  path: "/api/pools/:poolId/open-read-only",
+  body: openReadOnlyBodySchema,
 } as const;
 
 /**
@@ -595,8 +628,8 @@ export const destroyPoolResponseSchema = z.strictObject({ disksForgotten: z.arra
 export type DestroyPoolResponse = z.infer<typeof destroyPoolResponseSchema>;
 
 /**
- * `POST /api/pools/:poolId/destroy`: 200 with the Disks forgotten; 404 `not-found`; 409 `asleep`, `has-jobs` or
- * `run-active` before any host command, else a target or confirmation reason or `busy`; 502 `destroy-failed`; 503
+ * `POST /api/pools/:poolId/destroy`: 200 with the Disks forgotten; 404 `not-found`; 409 `asleep`, `read-only`,
+ * `has-jobs` or `run-active` before any host command, else a target or confirmation reason or `busy`; 502 `destroy-failed`; 503
  * `helper-unavailable` (devices 0011).
  */
 export const destroyPoolRoute = {

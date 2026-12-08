@@ -15,7 +15,7 @@ import {
 } from "@notlost/design-system";
 import { useState } from "react";
 import { formatSize } from "../disks/index.ts";
-import { isPoolImported, PoolNotImportedCard, usePool } from "../pools/index.ts";
+import { isPoolImported, PoolNotImportedCard, READ_ONLY_REASON, readOnlyMenu, ReadOnlyTooltip, usePool } from "../pools/index.ts";
 import { useDatasets } from "../snapshots/index.ts";
 import { PageError, PageLoading } from "../ui/index.ts";
 import { depthOf, lastPart, parentOf } from "./dataset-labels.ts";
@@ -118,6 +118,8 @@ export function DatasetsPage() {
   const toast = useToast();
   const [open, setOpen] = useState<Open | null>(null);
   const browsing = pool.leases.some((lease) => lease.kind === "browse");
+  // Open read-only (devices 0012), every change is disabled with why.
+  const readOnly = actions.readOnly;
 
   if (!imported) return <PoolNotImportedCard pool={pool} actions={actions} what="datasets" />;
   if (query.isPending) return <PageLoading label="Loading datasets…" />;
@@ -132,20 +134,31 @@ export function DatasetsPage() {
     const properties: MenuItem = { label: "Properties", onSelect: () => setOpen({ kind: "properties", dataset: dataset.name }) };
     const inside: MenuItem = { label: "New dataset inside", onSelect: () => setOpen({ kind: "new", inside: dataset.name }) };
     // The root dataset goes only with the Pool, on Pool › Settings.
-    if (dataset.path === "") return [properties, inside];
-    return [
-      properties,
-      inside,
-      { label: "Rename", onSelect: () => setOpen({ kind: "rename", dataset }) },
-      { divider: true },
-      { label: "Destroy", danger: true, onSelect: () => setOpen({ kind: "destroy", dataset }) },
-    ];
+    if (dataset.path === "") return readOnlyMenu([properties, inside], readOnly, [properties]);
+    return readOnlyMenu(
+      [
+        properties,
+        inside,
+        { label: "Rename", onSelect: () => setOpen({ kind: "rename", dataset }) },
+        { divider: true },
+        { label: "Destroy", danger: true, onSelect: () => setOpen({ kind: "destroy", dataset }) },
+      ],
+      readOnly,
+      [properties],
+    );
   };
 
   const newButton = (
-    <Button variant="secondary" iconLeft={<Icon name="plus" size={14} />} onClick={() => setOpen({ kind: "new", inside: root })}>
-      New dataset
-    </Button>
+    <ReadOnlyTooltip readOnly={readOnly}>
+      <Button
+        variant="secondary"
+        iconLeft={<Icon name="plus" size={14} />}
+        disabled={readOnly}
+        onClick={() => setOpen({ kind: "new", inside: root })}
+      >
+        New dataset
+      </Button>
+    </ReadOnlyTooltip>
   );
 
   return (
@@ -171,6 +184,7 @@ export function DatasetsPage() {
           poolId={pool.id}
           dataset={open.dataset}
           browsing={browsing}
+          saveBlocked={readOnly ? READ_ONLY_REASON : null}
           onSaved={() => {
             close();
             toast.show({ tone: "success", title: `Properties of ${open.dataset} saved` });

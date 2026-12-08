@@ -43,7 +43,8 @@ interface FileSystemPort {
   // Pools
   listImportablePools(): Promise<ImportablePool[]>;
   listImportedPools(): Promise<ImportedPool[]>;
-  importPool(guid: string, options?: { readonly force?: boolean }): Promise<void>;
+  /** `force` and `readOnly` can't be combined; a read-only import is never forced. */
+  importPool(guid: string, options?: { readonly force: true } | { readonly readOnly: true }): Promise<void>;
   exportPool(pool: string): Promise<void>;
   createPool(pool: NewPool): Promise<ImportedPool>;
   destroyPool(pool: string): Promise<void>;
@@ -78,7 +79,7 @@ interface FileSystemPort {
 }
 ```
 
-- **Pools.** `NewPool` is `{ name, layout: "single" | "mirror", devices: DeviceRef[] (1 or 2), properties?: DatasetPropertyChanges }`; the properties are the root dataset's. The ZFS adapter creates a pool with `ashift=12`, `compression=lz4` and `atime=off` unless the properties say otherwise: 4 KiB sectors suit every current USB disk, and the two others are the usual defaults for a backup pool. `ImportablePool` and `ImportedPool` keep today's fields; `ImportedPool` gains `layout`. `importPool`, `exportPool` and both listings move here from `ZfsPort` unchanged.
+- **Pools.** `NewPool` is `{ name, layout: "single" | "mirror", devices: DeviceRef[] (1 or 2), properties?: DatasetPropertyChanges }`; the properties are the root dataset's. The ZFS adapter creates a pool with `ashift=12`, `compression=lz4` and `atime=off` unless the properties say otherwise: 4 KiB sectors suit every current USB disk, and the two others are the usual defaults for a backup pool. `ImportablePool` and `ImportedPool` keep today's fields; `ImportedPool` gains `layout` and `readOnly`, read from `zpool list`'s `readonly` property: true for a pool opened with `importPool(guid, { readOnly: true })`, which runs `zpool import -o readonly=on` ([devices 0012](../../devices/decisions/0012-opening-a-stale-mirror-disk-read-only.md)). A ZFS failure saying "pool is read-only" has the reason `read-only`. `importPool`, `exportPool` and both listings move here from `ZfsPort` unchanged.
 - **`PoolStatus`**: `state` (`online`, `degraded`, `faulted`, `offline`, `unavailable`, `removed`, `suspended`); `members[]` with each one's `device` (kernel name, or `null` when missing), `vdevGuid`, `state` and its `readErrors`, `writeErrors` and `checksumErrors`; `scan`, the last or running scrub or resilver (`kind`, `state`, `progress` from 0 to 1, `startedAt`, `finishedAt`, `bytesRepaired`, `errors`), or `null`; `dataErrors`, the count of damaged files; `message`, the host's own explanation, or `null`. The states are ZFS's words. Another file system maps onto them; they are the states the UI needs to tell apart.
 - **`DeviceRef`** is a stable device path the helper built: `/dev/disk/by-partuuid/<uuid>` for a Partition, `/dev/disk/by-id/<id>` for a Whole disk. The port refuses any other path (`InvalidBlockDevice`) before it runs anything, as `UsbPort.spinDown` does for a kernel name. Stable paths, so a pool doesn't record `sdb`, which changes when a disk is plugged in again. `MemberRef` is a member's vdev GUID, decimal text, so a missing member can be named: it has no device, and a kernel name changes anyway. The port refuses anything else (`InvalidBlockDevice`) before it runs anything.
 - **`destroy`** works on a Dataset or a Zvol, never on a pool's root dataset (that is `destroyPool`). It takes everything below the target with it: Datasets, Zvols and snapshots. `DestroyOutcome` is `{ candidates: { name, type: "filesystem" | "zvol" | "snapshot" }[], reclaimBytes, ok, message }`. A dry run fills `candidates`, the preview [0016](0016-guards-for-destructive-operations.md) confirms.

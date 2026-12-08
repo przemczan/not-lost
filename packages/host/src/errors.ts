@@ -140,7 +140,7 @@ export class UsbStateNotReached extends HostError {
 }
 
 export type ZfsFailureReason =
-  "busy" | "dependent-clones" | "exists" | "held" | "no-such-hold" | "not-found" | "in-use-elsewhere" | "unknown";
+  "busy" | "dependent-clones" | "exists" | "held" | "no-such-hold" | "not-found" | "in-use-elsewhere" | "read-only" | "unknown";
 
 /** A `zpool` or `zfs` command failed. `message` is ZFS's own text, shown to the user per snapshot. */
 export class ZfsOperationFailed extends HostError {

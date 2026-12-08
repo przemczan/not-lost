@@ -57,21 +57,28 @@ function PoolPlaceLine({ pool }: { readonly pool: PoolDetail }) {
   );
 }
 
-/** Wake pool or Sleep pool, and the menu with Export pool and Start scrub. */
+/**
+ * Wake pool or Sleep pool, and the menu with Export pool and Start scrub. Open read-only, Export pool is Close (export)
+ * and Start scrub is hidden, as nothing is written to the Pool (devices 0012).
+ */
 function PoolHeaderActions({ pool, actions }: { readonly pool: PoolDetail; readonly actions: PoolActions }) {
   const reasonId = useId();
   const imported = isPoolImported(pool.state);
   const items: MenuItem[] = [
     {
-      label: "Export pool",
+      label: actions.readOnly ? "Close (export)" : "Export pool",
       disabled: !imported || actions.runActive || actions.resilvering,
       onSelect: actions.exportPool.start,
     },
-    {
-      label: "Start scrub",
-      disabled: !imported || pool.scan !== null,
-      onSelect: () => actions.scrub.mutate("start"),
-    },
+    ...(actions.readOnly
+      ? []
+      : [
+          {
+            label: "Start scrub",
+            disabled: !imported || pool.scan !== null,
+            onSelect: () => actions.scrub.mutate("start"),
+          },
+        ]),
   ];
   return (
     <div className="flex flex-col items-end gap-1">
@@ -98,7 +105,12 @@ function PoolHeaderActions({ pool, actions }: { readonly pool: PoolDetail; reado
         </p>
       )}
       <AskDialog action={actions.sleepPool} verb="sleep" outcome="puts the pool to sleep" whose="this pool's" />
-      <AskDialog action={actions.exportPool} verb="export" outcome="exports the pool" whose="this pool's" />
+      <AskDialog
+        action={actions.exportPool}
+        verb={actions.readOnly ? "close" : "export"}
+        outcome={actions.readOnly ? "closes the pool" : "exports the pool"}
+        whose="this pool's"
+      />
     </div>
   );
 }

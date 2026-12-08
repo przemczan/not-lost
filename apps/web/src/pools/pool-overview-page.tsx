@@ -25,10 +25,12 @@ import {
   isPoolImported,
   lastScanLine,
   poolLayoutLine,
+  READ_ONLY_REASON,
   scanTitles,
 } from "./pool-labels.ts";
 import { usePool } from "./pool-layout.tsx";
 import { usePoolStatusQuery } from "./pool-queries.ts";
+import { ReadOnlyPool, StaleMirrorDisk } from "./read-only-pool.tsx";
 import type { PoolActions } from "./use-pool-actions.ts";
 import { LostMirrorDisk, lostMemberOf } from "./mirror/lost-mirror-disk.tsx";
 import { doneLines, isMirrorDiskDoneState, mirrorDiskPath } from "./mirror/mirror-labels.ts";
@@ -44,8 +46,8 @@ function MissingSince({ since, tone }: { readonly since: string | null; readonly
 }
 
 /**
- * Why Add a mirror disk and Replace are disabled, or null when they aren't: the Pool asleep, a run using it, or a
- * resilver copying onto one of its disks.
+ * Why Add a mirror disk and Replace are disabled, or null when they aren't: the Pool asleep or open read-only, a run
+ * using it, or a resilver copying onto one of its disks.
  */
 function mirrorChangeBlock(pool: PoolDetail, actions: PoolActions): string | null {
   const what = pool.layout === "single" ? "add a mirror disk" : "replace one of its disks";
@@ -56,6 +58,7 @@ function mirrorChangeBlock(pool: PoolDetail, actions: PoolActions): string | nul
       ? "Add its other disk first."
       : "If its other disk is lost, use Add a new mirror disk above to replace it.";
   }
+  if (actions.readOnly) return `${READ_ONLY_REASON}.`;
   if (actions.runActive) return `Wait for the run to end to ${what}.`;
   if (actions.resilvering) return `Wait for the resilver to end to ${what}.`;
   return null;
@@ -142,11 +145,8 @@ function PoolProblem({ pool, actions }: { readonly pool: PoolDetail; readonly ac
         </Alert>
       );
     case "stale-mirror-disk":
-      return (
-        <Alert tone="danger" title="Stale disk">
-          {problem.message}
-        </Alert>
-      );
+      // Open read-only, the problem stays: the read-only alert says what it is instead.
+      return pool.readOnly === null ? <StaleMirrorDisk pool={pool} problem={problem} /> : null;
     case "unknown-member":
       return (
         <Alert tone="danger" title="Changed outside NotLost">
@@ -172,12 +172,13 @@ function PoolProblem({ pool, actions }: { readonly pool: PoolDetail; readonly ac
   }
 }
 
-/** A failed Wake, Sleep, Export or scrub, with the server's message. */
+/** A failed Wake, Sleep, Export, Close and wake or scrub, with the server's message. */
 function ActionErrors({ actions }: { readonly actions: PoolActions }) {
   const failures = [
     { title: "Couldn't wake the pool", write: actions.wake, open: true },
     { title: "Couldn't put the pool to sleep", write: actions.sleepPool.write, open: actions.sleepPool.ask === null },
     { title: "Couldn't export the pool", write: actions.exportPool.write, open: actions.exportPool.ask === null },
+    { title: "Couldn't close the pool", write: actions.closeAndWake.write, open: actions.closeAndWake.ask === null },
     { title: "Couldn't change the scrub", write: actions.scrub, open: true },
   ];
   return failures.map(({ title, write, open }) =>
@@ -513,11 +514,14 @@ function ScrubCard({ pool, actions }: { readonly pool: PoolDetail; readonly acti
           <p className="m-0 type-body text-fg-2">
             {status === null ? "Reading the pool's last scrub…" : read === null ? "Not scrubbed yet." : lastScanLine(read)}
           </p>
-          <div>
-            <Button variant="secondary" size="sm" loading={actions.scrub.isPending} onClick={() => actions.scrub.mutate("start")}>
-              Start scrub
-            </Button>
-          </div>
+          {/* Nothing is written to a Pool open read-only, not even a scrub's repairs. */}
+          {!actions.readOnly && (
+            <div>
+              <Button variant="secondary" size="sm" loading={actions.scrub.isPending} onClick={() => actions.scrub.mutate("start")}>
+                Start scrub
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </Card>
@@ -590,6 +594,7 @@ export function PoolOverviewPage() {
   return (
     <div className="flex flex-col gap-4">
       <MirrorDiskDoneAlert />
+      {pool.readOnly !== null && <ReadOnlyPool pool={pool} readOnly={pool.readOnly} actions={actions} />}
       <PoolProblem pool={pool} actions={actions} />
       <ActionErrors actions={actions} />
       <div className="grid items-start gap-4 lg:grid-cols-3">

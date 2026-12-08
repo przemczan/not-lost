@@ -92,6 +92,8 @@ export function toHelperFailure(error: unknown): HelperFailure {
   if (error instanceof HelperFailure) return error;
   if (error instanceof ZodError) return invalidArguments("The arguments are not valid.");
   if (error instanceof PoolInUseElsewhere) return new HelperFailure("PoolInUseElsewhere", error.message);
+  // The helper refuses a pool imported read-only first, so this is the port's own line of defence.
+  if (error instanceof ZfsOperationFailed && error.reason === "read-only") return notAllowed(error.message, "pool-read-only");
   if (error instanceof ZfsOperationFailed) return new HelperFailure(ZFS_REASON_CODES[error.reason] ?? "CommandFailed", error.message);
   if (error instanceof UsbDeviceAbsent) return notFound(error.message);
   if (error instanceof InvalidBlockDevice) return invalidArguments(error.message);

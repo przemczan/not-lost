@@ -21,11 +21,11 @@ import {
 } from "@notlost/core";
 import { poolAuditSubject } from "../audit/pool-subject.ts";
 import type { DevicesCore } from "./devices-core.ts";
-import { isPoolImported } from "./disk-state.ts";
+import { findInSnapshot, isPoolImported, isPoolReadOnly } from "./disk-state.ts";
 import { commandRan, isBlockingPoolProblem, isPoolProblem, toDiskError } from "./errors.ts";
 import type { HealthReads } from "./health-reads.ts";
 import { disksOfPool, poolsOfDisk, requirePool } from "./links.ts";
-import { degradedMessageOf } from "./mirror-problems.ts";
+import { degradedMessageOf, memberLabel, NOT_STALE_ALONE_MESSAGE, staleSideAlone } from "./mirror-problems.ts";
 import { lockKeys, poolKey } from "./operation-queue.ts";
 import { PoolDestroyAudit, toPoolDestroyError } from "./pool-destroy.ts";
 import { checkPoolUse } from "./pool-use.ts";
@@ -33,13 +33,14 @@ import type { PoolStatusReads } from "./pool-status.ts";
 import type { ImportedPool } from "./presence.ts";
 import { performExport } from "./sleep.ts";
 import { DiskError, PoolDestroyError, type AwakePool, type DatasetChangeOptions, type ManualSleepOptions } from "./types.ts";
-import { performPoolWake, type PoolWakeEnv } from "./wake.ts";
+import { performPoolWake, type PoolWakeEnv, type WakeMode } from "./wake.ts";
 
 const LOCKED_MESSAGE = "An encrypted dataset is locked. NotLost cannot unlock it yet, so that data stays out of reach.";
 
 /** Why a destroy is refused (devices 0011), as the card says it. */
 const destroyRefusals: { readonly [Block in PoolDestroyBlock]: (jobCount: number) => string } = {
   asleep: () => "Wake the pool to destroy it.",
+  "read-only": () => "The pool is open read-only. Close it first.",
   "has-jobs": (jobCount) => `Delete or move its ${String(jobCount)} sync ${jobCount === 1 ? "job" : "jobs"} first.`,
   "run-active": () => "A sync run is queued or running on this pool.",
 };
@@ -85,7 +86,7 @@ export class PoolSide {
 
   async ensureAwake(poolId: string, signal: AbortSignal | undefined): Promise<AwakePool> {
     const core = this.#core;
-    const pool = requirePool(core.db, poolId);
+    const pool = this.requireWritable(poolId);
     // A Pool of a layout or members NotLost doesn't know is never used, even when imported outside NotLost: the wake
     // checks it again and says so.
     const usable =
@@ -93,7 +94,7 @@ export class PoolSide {
       isPoolImported(pool, core.presence.snapshot) &&
       core.presence.helperAvailable &&
       this.diskIds(poolId).every((diskId) => !core.progress.has(diskId));
-    const awake = usable ? awakeOf(pool) : await untilAborted(this.#startWake(poolId, false), signal);
+    const awake = usable ? awakeOf(pool) : await untilAborted(this.#startWake(poolId, "normal"), signal);
     core.leases.touchHand(poolId);
     return awake;
   }
@@ -102,18 +103,34 @@ export class PoolSide {
     const core = this.#core;
     const pool = requirePool(core.db, poolId);
     const states = disksOfPool(core.db, poolId).map((disk) => core.disk(disk).state);
-    if (states.some((state) => state.power === "not-found")) throw new DiskError("not-found", "The disk is not plugged in.");
-    if (!isPoolImported(pool, core.presence.snapshot) || states.some((state) => state.power !== "awake")) {
+    // A Mirror imported without one side, degraded or open read-only, is used from the side found (devices 0007, 0012).
+    const found = states.filter((state) => state.power !== "not-found");
+    if (found.length === 0 || (pool.layout !== "mirror" && found.length < states.length)) {
+      throw new DiskError("not-found", "The disk is not plugged in.");
+    }
+    if (!isPoolImported(pool, core.presence.snapshot) || found.some((state) => state.power !== "awake")) {
       throw new DiskError("asleep", "The pool is asleep.");
     }
     return awakeOf(pool);
   }
 
+  /** Refuses with `read-only` while the Pool is open read-only (devices 0012): nothing may write to it. */
+  requireWritable(poolId: string): PoolRow {
+    const pool = requirePool(this.#core.db, poolId);
+    if (this.isReadOnly(pool)) throw new DiskError("read-only", `Pool ${pool.name} is open read-only.`);
+    return pool;
+  }
+
+  /** Imported read-only, as the last presence pass saw it (devices 0012). */
+  isReadOnly(pool: PoolRow): boolean {
+    return isPoolReadOnly(pool, this.#core.presence.snapshot);
+  }
+
   async wakeByHand(poolId: string): Promise<void> {
-    requirePool(this.#core.db, poolId);
+    this.requireWritable(poolId);
     this.#core.leases.holdByHand(poolId, this.#core.timings.leaseMs);
     // A failed wake is on the state.
-    await this.#startWake(poolId, false).catch(() => undefined);
+    await this.#startWake(poolId, "normal").catch(() => undefined);
   }
 
   /**
@@ -125,11 +142,13 @@ export class PoolSide {
     const jobCount = listSyncJobs(core.db, { poolId: pool.id }).length;
     const blocked: PoolDestroyBlock | null = !isPoolImported(pool, core.presence.snapshot)
       ? "asleep"
-      : jobCount > 0
-        ? "has-jobs"
-        : core.leases.holders(pool.id, "run").length > 0
-          ? "run-active"
-          : null;
+      : this.isReadOnly(pool)
+        ? "read-only"
+        : jobCount > 0
+          ? "has-jobs"
+          : core.leases.holders(pool.id, "run").length > 0
+            ? "run-active"
+            : null;
     const disksForgotten = disksOfPool(core.db, pool.id)
       .filter((disk) => poolsOfDisk(core.db, disk.id).every((other) => other.id === pool.id))
       .map((disk) => ({ id: disk.id, label: disk.label }));
@@ -197,15 +216,16 @@ export class PoolSide {
   }
 
   /**
-   * A change to the Pool's datasets by hand (devices 0008), run on the Pool's queue: it needs the Pool imported and
-   * touches its hand lease. A change `refusedBy` runs is refused while a run copies into the Pool, as a manual sleep is;
-   * by browsing too, while a browse session is open, unless `endBrowsing` ends the session first. A queued run doesn't
-   * count, and is left alone.
+   * A change to the Pool's datasets by hand (devices 0008), run on the Pool's queue: it needs the Pool imported, and
+   * writable unless it only reads (devices 0012), and touches its hand lease. A change `refusedBy` runs is refused while
+   * a run copies into the Pool, as a manual sleep is; by browsing too, while a browse session is open, unless
+   * `endBrowsing` ends the session first. A queued run doesn't count, and is left alone.
    */
   async changeDatasets<T>(poolId: string, options: DatasetChangeOptions, work: (pool: AwakePool) => Promise<T>): Promise<T> {
     const core = this.#core;
     const check = (): AwakePool => {
       const awake = this.requireAwake(poolId);
+      if (options.readsOnly !== true) this.requireWritable(poolId);
       if (options.refusedBy !== "nothing") {
         checkPoolUse(core.leases, poolId, {
           ...(options.endBrowsing === true ? { endBrowsing: true } : {}),
@@ -319,9 +339,12 @@ export class PoolSide {
     try {
       // Exported or already not imported, the Pool is out of use: what kept it from being used is over.
       await performExport({ ...core.env, step: show }, pool.guid);
-      // Whether a Mirror has one copy or a side on no added Disk outlasts the import (devices 0007).
+      // Whether a Mirror has one copy, a side on no added Disk or a stale side alone outlasts the import (devices 0007,
+      // 0012).
       const lasting = getPool(core.db, pool.id)?.problemCode;
-      if (lasting !== "pool-degraded" && lasting !== "pool-incomplete") clearPoolProblem(core.db, pool.id);
+      if (lasting !== "pool-degraded" && lasting !== "pool-incomplete" && lasting !== "stale-mirror-disk") {
+        clearPoolProblem(core.db, pool.id);
+      }
       // Its scrub or resilver stops with it; the caller sleeps the Disks or leaves them.
       this.#status.forget(pool.id, { quiet: true });
     } catch (error) {
@@ -336,7 +359,7 @@ export class PoolSide {
 
   async importAnyway(poolId: string, confirmed: boolean): Promise<void> {
     const core = this.#core;
-    const pool = requirePool(core.db, poolId);
+    const pool = this.requireWritable(poolId);
     if (!confirmed || pool.problemCode !== "pool-in-use-elsewhere") {
       throw new DiskError("not-applicable", "Import anyway only applies to a pool that is in use elsewhere.");
     }
@@ -344,11 +367,46 @@ export class PoolSide {
     const subject = `pool ${pool.name} (GUID ${pool.guid})`;
     const audited = poolAuditSubject(core.db, pool);
     try {
-      await this.#startWake(poolId, true);
+      await this.#startWake(poolId, "force");
       core.audit.record({ action: "pool-import-anyway", ...audited, result: "succeeded", detail: `Imported ${subject} with force.` });
     } catch (error) {
       const detail = `Importing ${subject} with force failed: ${toDiskError(error).message}`;
       core.audit.record({ action: "pool-import-anyway", ...audited, result: "failed", detail });
+    }
+  }
+
+  /**
+   * Opens a Mirror's stale side alone read-only (devices 0012), never forced: refused before any host command unless the
+   * Pool has `stale-mirror-disk`, isn't imported, and the Disk of its side that missed changes is the only one found, or
+   * while a run holds it. It holds the `hand` lease, and the Pool keeps `stale-mirror-disk` and its `missing_since`.
+   */
+  async openReadOnly(poolId: string, confirmed: boolean): Promise<void> {
+    const core = this.#core;
+    const pool = requirePool(core.db, poolId);
+    const members = listPoolMembers(core.db, poolId);
+    const disks = disksOfPool(core.db, poolId);
+    const found = (diskId: string): boolean => {
+      const disk = disks.find((candidate) => candidate.id === diskId);
+      return disk !== undefined && findInSnapshot(disk, core.presence.snapshot).kind !== "notFound";
+    };
+    const stale = pool.layout === "mirror" ? staleSideAlone(members, found) : undefined;
+    if (!confirmed || pool.problemCode !== "stale-mirror-disk" || isPoolImported(pool, core.presence.snapshot) || stale === undefined) {
+      throw new DiskError("not-applicable", NOT_STALE_ALONE_MESSAGE);
+    }
+    if (core.leases.holders(poolId, "run").length > 0) throw new DiskError("run-active", "A sync run is queued or running on this pool.");
+    core.leases.holdByHand(poolId, core.timings.leaseMs);
+    const others = members.filter((member) => member !== stale).map((member) => memberLabel(core.db, member));
+    const subject =
+      `pool ${pool.name} (GUID ${pool.guid}) read-only from ${memberLabel(core.db, stale)}, which missed the changes made ` +
+      `since ${String(stale.missingSince)} while ${others.join(" and ")} was not found`;
+    const audited = poolAuditSubject(core.db, pool);
+    try {
+      await this.#startWake(poolId, "read-only");
+      core.audit.record({ action: "pool-open-read-only", ...audited, result: "succeeded", detail: `Opened ${subject}.` });
+    } catch (error) {
+      // The failure is on the state too.
+      const detail = `Opening ${subject} failed: ${toDiskError(error).message}`;
+      core.audit.record({ action: "pool-open-read-only", ...audited, result: "failed", detail });
     }
   }
 
@@ -374,6 +432,23 @@ export class PoolSide {
     }
   }
 
+  /** The Pool's problem after a wake that imported it whole or degraded, or none. */
+  #recordWokenProblem(
+    poolId: string,
+    woken: { readonly missing: readonly string[]; readonly locked: boolean; readonly wasDegraded: boolean },
+    at: string,
+  ): void {
+    const { db } = this.#core;
+    if (woken.missing.length > 0) {
+      setPoolProblem(db, poolId, { code: "pool-degraded", message: degradedMessageOf(db, poolId, new Set(woken.missing)), at });
+    } else if (woken.wasDegraded) {
+      // Still one copy until ZFS has copied the returned Disk back into step; the Pool stays awake meanwhile.
+      this.#markStillDegraded(poolId, at);
+      this.#status.holdUpkeep(poolId, "resilver");
+    } else if (woken.locked) setPoolProblem(db, poolId, { code: "locked", message: LOCKED_MESSAGE, at });
+    else clearPoolProblem(db, poolId);
+  }
+
   /** Keeps `pool-degraded` on a Mirror imported whole whose returned member still has `missing_since`. */
   #markStillDegraded(poolId: string, at: string): void {
     const { db } = this.#core;
@@ -393,8 +468,11 @@ export class PoolSide {
     const core = this.#core;
     const members = listPoolMembers(core.db, poolId);
     // A replace's missing side may have left already, its member deleted, while the Pool still says it is degraded.
-    const degraded = getPool(core.db, poolId)?.problemCode === "pool-degraded";
+    const pool = getPool(core.db, poolId);
+    const degraded = pool?.problemCode === "pool-degraded";
     if (!degraded && !members.some((member) => member.missingSince !== null)) return;
+    // Nothing is copied onto a Pool open read-only: its stale side stays stale (devices 0012).
+    if (pool === undefined || this.isReadOnly(pool)) return;
     const view = this.#status.view(poolId);
     if (view === null || this.#status.runningKind(poolId) !== null || view.state !== "online") return;
     const online = new Set(view.members.filter((member) => member.state === "online").map((member) => member.vdevGuid));
@@ -406,6 +484,7 @@ export class PoolSide {
 
   #checkScrub(pool: PoolRow): void {
     if (!isPoolImported(pool, this.#core.presence.snapshot)) throw new DiskError("asleep", "The pool is asleep.");
+    this.requireWritable(pool.id);
     if (this.#status.runningKind(pool.id) === "resilver") {
       throw new DiskError("resilvering", "This pool is copying data back onto a returned disk.");
     }
@@ -425,12 +504,13 @@ export class PoolSide {
     }
   }
 
-  #startWake(poolId: string, force: boolean): Promise<AwakePool> {
+  /** A normal wake joins the one running; a forced or read-only one is the user's own, queued behind it. */
+  #startWake(poolId: string, mode: WakeMode): Promise<AwakePool> {
     const running = this.#wakes.get(poolId);
-    if (running !== undefined && !force) return running;
+    if (running !== undefined && mode === "normal") return running;
     const pool = requirePool(this.#core.db, poolId);
     const diskIds = this.diskIds(poolId);
-    const wake = this.#core.queue.runHolding(lockKeys([poolId], diskIds), () => this.#wakeNow(pool.id, force));
+    const wake = this.#core.queue.runHolding(lockKeys([poolId], diskIds), () => this.#wakeNow(pool.id, mode));
     if (running === undefined) {
       this.#wakes.set(poolId, wake);
       const forget = (): void => {
@@ -441,7 +521,7 @@ export class PoolSide {
     return wake;
   }
 
-  async #wakeNow(poolId: string, force: boolean): Promise<AwakePool> {
+  async #wakeNow(poolId: string, mode: WakeMode): Promise<AwakePool> {
     const core = this.#core;
     const { db } = core;
     const pool = requirePool(db, poolId);
@@ -473,7 +553,7 @@ export class PoolSide {
     try {
       // Read before this wake marks a member missing: a Mirror back whole after a degraded spell resilvers.
       const wasDegraded = listPoolMembers(db, poolId).some((member) => member.missingSince !== null);
-      const result = await performPoolWake(env, { pool, disks }, { force });
+      const result = await performPoolWake(env, { pool, disks }, { mode });
       const at = core.now();
       for (const { diskId, busId } of result.ports) {
         recordWake(db, diskId, { at, usbPort: busId });
@@ -482,14 +562,8 @@ export class PoolSide {
       recordPoolName(db, poolId, result.poolName, at);
       recordPoolSpace(db, poolId, { sizeBytes: result.listing.sizeBytes, allocatedBytes: result.listing.allocatedBytes, at });
       for (const vdevGuid of result.missing) markMemberMissing(db, poolId, vdevGuid, at);
-      if (result.missing.length > 0) {
-        setPoolProblem(db, poolId, { code: "pool-degraded", message: degradedMessageOf(db, poolId, new Set(result.missing)), at });
-      } else if (wasDegraded) {
-        // Still one copy until ZFS has copied the returned Disk back into step; the Pool stays awake meanwhile.
-        this.#markStillDegraded(poolId, at);
-        this.#status.holdUpkeep(poolId, "resilver");
-      } else if (result.locked) setPoolProblem(db, poolId, { code: "locked", message: LOCKED_MESSAGE, at });
-      else clearPoolProblem(db, poolId);
+      // Read-only, the Pool is an old copy being read, neither degraded nor healed: it keeps `stale-mirror-disk`.
+      if (mode !== "read-only") this.#recordWokenProblem(poolId, { missing: result.missing, locked: result.locked, wasDegraded }, at);
       // Queued behind this wake: the wake reports awake first and never waits on the read. A Disk left missing keeps
       // its Health as last read.
       for (const { diskId } of result.ports) this.#health.read(diskId);
@@ -499,6 +573,11 @@ export class PoolSide {
       return { poolId, poolName: result.poolName, poolGuid: result.poolGuid, locked: result.locked };
     } catch (error) {
       const failure = toDiskError(error);
+      if (mode === "read-only" && !isPoolProblem(failure.code)) {
+        // On the Disks alone: the Pool keeps `stale-mirror-disk`, so it can still be opened read-only (devices 0012).
+        core.recordFailure(failure, { diskIds, onPool: false });
+        throw failure;
+      }
       const onPool = isPoolProblem(failure.code) || (failure.code === "failed" && poolSteps.has(lastStep));
       core.recordFailure(failure, { poolId, diskIds, onPool });
       throw failure;

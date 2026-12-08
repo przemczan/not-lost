@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { helperOperations } from "@notlost/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CONFIRMATION_LIFETIME_MS } from "../confirmations.ts";
+import { readOnlyRefusal, reopenReadOnly } from "../testing/context.ts";
 import { createDatasetHost, refusalOf, TANK_GUID, type DatasetHost, type DatasetHostOptions } from "../testing/datasetHost.ts";
 import { confirmationHandlers } from "./confirmation.ts";
 import { datasetHandlers } from "./dataset.ts";
@@ -332,5 +333,27 @@ describe("dataset.destroy", () => {
       expect(await refusalOf(destroy("tank/data", { id: crypto.randomUUID(), typed: "tank/data" }))).toBe("NotAllowed/target-in-use");
       expect(await datasetNames()).toContain("tank/data");
     });
+  });
+});
+
+describe("a pool imported read-only", () => {
+  beforeEach(() => reopenReadOnly(fakes(), "tank"));
+
+  it("refuses a create, a property change, a rename and a destroy (pool-read-only), changing nothing", async () => {
+    const before = await datasetNames();
+    await expect(handlers()["dataset.create"]({ dataset: "tank/data/photos" }, call)).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(handlers()["dataset.setProperties"]({ dataset: "tank/data", changes: { accessTime: false } }, call)).rejects.toMatchObject(
+      readOnlyRefusal("tank"),
+    );
+    await expect(handlers()["dataset.rename"]({ dataset: "tank/other", newName: "tank/renamed" }, call)).rejects.toMatchObject(
+      readOnlyRefusal("tank"),
+    );
+    await expect(issue("tank/other")).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(destroy("tank/other", { id: crypto.randomUUID(), typed: "tank/other" })).rejects.toMatchObject(readOnlyRefusal("tank"));
+    expect(await datasetNames()).toEqual(before);
+  });
+
+  it("still reads a dataset's properties", async () => {
+    expect(await refusalOf(handlers()["dataset.getProperties"]({ dataset: "tank/data" }, call))).toBe("none");
   });
 });

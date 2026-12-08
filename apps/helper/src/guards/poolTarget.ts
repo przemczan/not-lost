@@ -1,6 +1,6 @@
 import type { FileSystemPort, ImportedPool, UsbDisk, UsbPort } from "@notlost/host";
 import { notAllowed, notFound } from "../failure.ts";
-import type { TargetGuard } from "../targets.ts";
+import { refuseReadOnlyPool, type TargetGuard } from "../targets.ts";
 import type { PreparingDisks } from "./preparingDisks.ts";
 
 export interface PoolTargetGuardOptions {
@@ -33,7 +33,7 @@ export class PoolTargetGuard {
   /**
    * `target-system` for a system pool, first, and for a pool with a device that resolves to neither a stored Disk nor
    * a disk being prepared, or a missing device whose vdev GUID isn't a stored member's. `NotFound` when it isn't
-   * imported; `NotAllowed` when its GUID isn't known.
+   * imported; `NotAllowed` when its GUID isn't known, and `pool-read-only` when it is imported read-only.
    */
   async poolTarget(name: string): Promise<PoolTarget> {
     const { fileSystem, guard, usb, preparingDisks, isStoredDisk } = this.options;
@@ -41,6 +41,7 @@ export class PoolTargetGuard {
     const pool = (await fileSystem.listImportedPools()).find((candidate) => candidate.name === name);
     if (pool === undefined) throw notFound(`Pool ${name} is not imported.`);
     if (!guard.isKnownPoolGuid(pool.guid)) throw notAllowed(`Pool ${name} is not a known disk's.`);
+    refuseReadOnlyPool(pool);
 
     const status = await fileSystem.poolStatus(name);
     const storedMembers = new Set(guard.storedPool(pool.guid)?.memberVdevGuids ?? []);

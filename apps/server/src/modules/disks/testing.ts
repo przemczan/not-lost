@@ -157,6 +157,7 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
     ...prepare.handlers,
     "pool.import": async (args) => fileSystem.importPool(text(args, "guid")).then(() => ({})),
     "pool.importForce": async (args) => fileSystem.importPool(text(args, "guid"), { force: true }).then(() => ({})),
+    "pool.importReadOnly": async (args) => fileSystem.importPool(text(args, "guid"), { readOnly: true }).then(() => ({})),
     "pool.export": async (args) => fileSystem.exportPool(text(args, "pool")).then(() => ({})),
     "pool.status": poolStatus,
     "pool.scrub": poolScrub,
@@ -357,6 +358,8 @@ function asHelperError(error: unknown): unknown {
     });
   }
   if (error instanceof ZfsOperationFailed) {
+    // The helper refuses a write to a read-only pool before ZFS does (devices 0012).
+    if (error.reason === "read-only") return new HelperError("NotAllowed", error.message, { reason: "pool-read-only" });
     // As the helper maps ZFS's reasons.
     const code = error.reason === "busy" ? "Busy" : error.reason === "not-found" ? "NotFound" : "CommandFailed";
     return new HelperError(code, error.message);

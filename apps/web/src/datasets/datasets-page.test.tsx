@@ -63,6 +63,23 @@ describe("Pool › Datasets", () => {
     ]);
   });
 
+  it("disables New dataset and every change in the menus while the Pool is open read-only, saying why", async () => {
+    serve(makePoolDetail({ state: "imported", readOnly: { otherDiskFound: false } }));
+    renderApp("/pools/p1/datasets");
+
+    const create = await screen.findByRole<HTMLButtonElement>("button", { name: "New dataset" });
+    expect(create.disabled).toBe(true);
+    expect(screen.getAllByRole("tooltip", { hidden: true }).map((tip) => tip.textContent)).toContain("The pool is open read-only");
+    const items = await openMenu("tank/backups");
+    expect(within(screen.getByRole("menu")).getByText("The pool is open read-only")).toBeTruthy();
+    expect(items.map((item) => [item.textContent, item.hasAttribute("disabled")])).toEqual([
+      ["Properties", false],
+      ["New dataset inside", true],
+      ["Rename", true],
+      ["Destroy", true],
+    ]);
+  });
+
   it("says when the Pool has only its root dataset", async () => {
     serve(imported, datasets.slice(0, 1));
     renderApp("/pools/p1/datasets");

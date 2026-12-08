@@ -6,7 +6,7 @@ import { CommandNotFound } from "@notlost/host";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HelperFailure } from "../failure.ts";
 import { controllableRun } from "../testing/controllableRun.ts";
-import { createTestHost, type TestHost } from "../testing/context.ts";
+import { createTestHost, readOnlyRefusal, reopenReadOnly, type TestHost } from "../testing/context.ts";
 import type { CallContext, ManagedRun, RunEvent } from "../types.ts";
 import { rsyncHandlers } from "./rsync.ts";
 
@@ -342,5 +342,14 @@ describe("rsync.attach, rsync.cancel and rsync.list", () => {
     await tick();
     expect(host.context.runs.activeCount()).toBe(0);
     expect(controls.map((control) => control.cancelCalls())).toEqual([1, 1]);
+  });
+});
+
+describe("rsync.start to a pool imported read-only", () => {
+  it("refuses it (pool-read-only), starting no rsync", async () => {
+    await reopenReadOnly(host.fakes, "tank");
+    await expect(handlers["rsync.start"](baseArguments, call())).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(handlers["rsync.start"]({ ...baseArguments, dryRun: true }, call())).rejects.toMatchObject(readOnlyRefusal("tank"));
+    expect(requests).toEqual([]);
   });
 });

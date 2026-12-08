@@ -518,7 +518,11 @@ export function MirrorDiskPage({ mode }: { readonly mode: MirrorDiskMode }) {
   } else if (change === undefined) {
     if (
       start.isError &&
-      (startBlock === "asleep" || startBlock === "run-active" || startBlock === "resilvering" || startBlock === "wrong-layout")
+      (startBlock === "asleep" ||
+        startBlock === "read-only" ||
+        startBlock === "run-active" ||
+        startBlock === "resilvering" ||
+        startBlock === "wrong-layout")
     ) {
       card = <BlockedCard place={placeOf(current, mode)} block={startBlock} mode={mode} pool={pool} backOut={backOut} />;
     } else if (start.isError) {

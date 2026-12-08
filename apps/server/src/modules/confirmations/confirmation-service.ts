@@ -17,6 +17,7 @@ export type ConfirmationErrorCode =
   | "busy"
   | "not-found"
   | "asleep"
+  | "read-only"
   | "already-added"
   | "not-prepared"
   | "invalid-request"
@@ -154,6 +155,7 @@ function toConfirmationError(error: unknown, pool: string | null): unknown {
   if (pool !== null && isPoolGone(error, pool)) return new ConfirmationError("asleep", `Pool ${pool} is not imported.`, options);
   switch (error.code) {
     case "NotAllowed":
+      if (error.reason === "pool-read-only") return new ConfirmationError("read-only", error.message, options);
       // Without a reason: a Pool the helper doesn't take as a known disk's, or a system pool.
       return new ConfirmationError(isTargetReason(error.reason) ? error.reason : "target-system", error.message, options);
     case "Busy":

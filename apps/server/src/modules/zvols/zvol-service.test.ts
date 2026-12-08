@@ -393,3 +393,25 @@ describe("destroying a zvol", () => {
     expect(h.client.callsTo("zvol.destroy")).toEqual([]);
   });
 });
+
+describe("a Pool open read-only", () => {
+  it("refuses every zvol change with read-only before any host command", async () => {
+    const disk = h.add({ poolName: "tank", imported: true, readOnly: true, datasets: [{ name: "vm", type: "zvol", sizeBytes: 8 * MiB }] });
+    await h.disks.ready;
+    const readOnly = { code: "read-only", message: "Pool tank is open read-only." };
+
+    await expect(zvols().create(disk.poolId, { name: "tank/disk", sizeBytes: MiB, sparse: false })).rejects.toMatchObject(readOnly);
+    await expect(zvols().resize(disk.poolId, { zvol: "tank/vm", sizeBytes: 16 * MiB })).rejects.toMatchObject(readOnly);
+    await expect(zvols().destroy(disk.poolId, { zvol: "tank/vm", confirmation: CONFIRMATION })).rejects.toMatchObject(readOnly);
+    expect(h.client.calls.filter((call) => call.startsWith("zvol."))).toEqual([]);
+  });
+
+  it("answers read-only when the helper finds the pool open read-only", async () => {
+    const disk = await tank();
+    h.client.failNext("zvol.create", new HelperError("NotAllowed", "Pool tank is read-only.", { reason: "pool-read-only" }));
+
+    await expect(zvols().create(disk.poolId, { name: "tank/disk", sizeBytes: MiB, sparse: false })).rejects.toMatchObject({
+      code: "read-only",
+    });
+  });
+});

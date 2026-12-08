@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BlockTreeSeed } from "../testing/blockTree.ts";
+import { readOnlyRefusal, reopenReadOnly } from "../testing/context.ts";
 import { createDatasetHost, refusalOf, TANK_GUID, type DatasetHostOptions } from "../testing/datasetHost.ts";
 
 let directory: string;
@@ -37,6 +38,13 @@ const ownMounts = (root: string) => ({
 });
 
 describe("datasetTarget", () => {
+  it("refuses a dataset of a pool imported read-only (pool-read-only)", async () => {
+    const { guard, host } = guardWith();
+    await reopenReadOnly(host.fakes, "tank");
+    await expect(guard.datasetTarget("tank/data")).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(guard.zvolTarget("tank/data/vm")).rejects.toMatchObject(readOnlyRefusal("tank"));
+  });
+
   it("answers a known dataset with its pool and the pool's datasets", async () => {
     const { guard } = guardWith();
     const target = await guard.datasetTarget("tank/data");

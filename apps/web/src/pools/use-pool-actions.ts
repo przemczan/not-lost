@@ -3,7 +3,7 @@ import { poolUrl, useAskingWrite, useDiskWrite, type WriteAsk } from "../disks/i
 
 /**
  * The Pool's actions, shared by its header and its Overview so each has one busy state and one error: Wake pool,
- * Sleep pool and Export pool (which ask first while browsing or scrubbing), and Start or Stop scrub.
+ * Sleep pool and Export pool (which ask first while browsing or scrubbing), Close and wake, and Start or Stop scrub.
  */
 export function usePoolActions(pool: PoolDetail) {
   const runActive = pool.leases.some((lease) => lease.kind === "run");
@@ -15,6 +15,12 @@ export function usePoolActions(pool: PoolDetail) {
   const wake = useDiskWrite(() => ({ url: poolUrl(pool.id, "/wake") }));
   const sleepPool = useAskingWrite((flags) => ({ url: poolUrl(pool.id, "/sleep"), body: flags }), known);
   const exportPool = useAskingWrite((flags) => ({ url: poolUrl(pool.id, "/export"), body: flags }), known);
+  // Close and wake, for a Pool open read-only once its other Disk is found: the export, then the normal wake.
+  const closeAndWake = useAskingWrite(
+    (flags) => ({ url: poolUrl(pool.id, "/export"), body: flags }),
+    known,
+    () => wake.mutate(),
+  );
   const scrub = useDiskWrite((action: "start" | "stop") => ({ url: poolUrl(pool.id, "/scrub"), body: { action } }));
 
   const problemCode = pool.problem?.code;
@@ -28,9 +34,12 @@ export function usePoolActions(pool: PoolDetail) {
     wake,
     sleepPool,
     exportPool,
+    closeAndWake,
     scrub,
     runActive,
     resilvering,
+    /** Open read-only (devices 0012): writes to it are disabled with `READ_ONLY_REASON`. */
+    readOnly: pool.readOnly !== null,
     /** Why Sleep pool and Export pool are disabled, or null. */
     sleepReason,
     /**

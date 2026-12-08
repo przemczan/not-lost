@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { UsbDisk } from "@notlost/host";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeBlockTree } from "../testing/blockTree.ts";
-import { createFakes, createTestHost, type HelperFakes, type TestHost } from "../testing/context.ts";
+import { createFakes, createTestHost, readOnlyRefusal, type HelperFakes, type TestHost } from "../testing/context.ts";
 import { refusalOf } from "../testing/datasetHost.ts";
 
 const BUS_ID = "2-4";
@@ -44,6 +44,13 @@ describe("poolTarget", () => {
       pool: { guid: "10" },
       devices: [{ busId: BUS_ID }],
     });
+  });
+
+  it("refuses a stored pool imported read-only (pool-read-only)", async () => {
+    fakes.zfsHost.addPool({ name: "tank", guid: "10", imported: true, readOnly: true, members: [member("11", "sdx")] });
+    const host = hostWith();
+    host.seedDisk({ ...STORED, poolName: "tank", poolGuid: "10", vdevGuid: "11" });
+    await expect(host.context.poolTargets.poolTarget("tank")).rejects.toMatchObject(readOnlyRefusal("tank"));
   });
 
   it("takes a pool the helper imported on a disk being prepared", async () => {

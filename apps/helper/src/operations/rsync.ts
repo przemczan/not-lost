@@ -127,7 +127,7 @@ export function rsyncHandlers(context: HelperContext): Handlers<"rsync.start" | 
       const mountPoint = await liveMountPoint(context, args.mountId);
       const source = await sourceDirectory(mountPoint, args.sourceSubpath);
       if (args.mirror) await refuseEmptyMirrorSource(source);
-      const pool = await context.guard.knownImportedPool(args.pool);
+      const pool = await context.guard.writableImportedPool(args.pool);
       // One lock around check and claim, so two starts cannot both pass the "no run on this pool" check.
       return context.locks.run(poolLockKey(pool.guid), async () => {
         const destination = await destinationDirectory(context, pool.name, args.destinationPath);

@@ -1,5 +1,5 @@
 import type { JobSummary } from "@notlost/contracts";
-import { Badge, Button, Card, DataTable, EmptyState, PageHeader, type DataTableColumn } from "@notlost/design-system";
+import { Badge, Button, Card, DataTable, EmptyState, PageHeader, Tooltip, type DataTableColumn } from "@notlost/design-system";
 import { Link, useNavigate } from "react-router";
 import { formatTime, MISSING_VALUE, PageError, PageLoading } from "../ui/index.ts";
 import { JobMenu, jobPath, useJobActions } from "./job-actions.tsx";
@@ -11,13 +11,23 @@ import { useJobs } from "./sync-queries.ts";
 
 export const NEW_JOB_PATH = "/jobs/new";
 
-function JobRowActions({ job }: { readonly job: JobSummary }) {
+/** Run now, and the job's menu; with `runBlocked` (Pool › Sync jobs of a Pool open read-only) Run now is disabled with it. */
+function JobRowActions({ job, runBlocked = null }: { readonly job: JobSummary; readonly runBlocked?: string | null }) {
   const actions = useJobActions(job);
+  const runNow = (
+    <Button
+      variant="secondary"
+      size="sm"
+      aria-label={`Run ${job.name} now`}
+      disabled={runBlocked !== null}
+      onClick={() => actions.runNow()}
+    >
+      Run now
+    </Button>
+  );
   return (
     <span className="inline-flex items-center gap-1">
-      <Button variant="secondary" size="sm" aria-label={`Run ${job.name} now`} onClick={() => actions.runNow()}>
-        Run now
-      </Button>
+      {runBlocked === null ? runNow : <Tooltip content={runBlocked}>{runNow}</Tooltip>}
       <JobMenu job={job} items={actions.menuItems()} />
       {actions.dialogs}
     </span>
@@ -48,8 +58,8 @@ export function JobStatusCell({ job }: { readonly job: Pick<JobSummary, "enabled
   );
 }
 
-/** The columns of a jobs table, Sync jobs' and Pool › Sync jobs'. */
-export const jobColumns: DataTableColumn<JobSummary>[] = [
+/** The columns of a jobs table, Sync jobs' and Pool › Sync jobs', with Run now disabled with `runBlocked` when given. */
+export const jobColumnsFor = (runBlocked: string | null = null): DataTableColumn<JobSummary>[] => [
   {
     key: "job",
     header: "Job",
@@ -76,8 +86,15 @@ export const jobColumns: DataTableColumn<JobSummary>[] = [
   { key: "lastRun", header: "Last run", render: (job) => <LastRunCell job={job} /> },
   { key: "nextRun", header: "Next run", muted: true, render: (job) => formatTime(job.nextRunAt) },
   { key: "status", header: "Status", render: (job) => <JobStatusCell job={job} /> },
-  { key: "actions", header: <span className="sr-only">Actions</span>, align: "right", render: (job) => <JobRowActions job={job} /> },
+  {
+    key: "actions",
+    header: <span className="sr-only">Actions</span>,
+    align: "right",
+    render: (job) => <JobRowActions job={job} runBlocked={runBlocked} />,
+  },
 ];
+
+export const jobColumns = jobColumnsFor();
 
 /** `/jobs`: every sync job, with its last run and the run in progress, live from the runs stream. */
 export function JobsPage() {

@@ -1,7 +1,14 @@
-import { destroyPoolRoute, getPoolRoute, getPoolStatusRoute, type DestroyPoolBody, type PoolSummary } from "@notlost/contracts";
+import {
+  destroyPoolRoute,
+  getPoolRoute,
+  getPoolStatusRoute,
+  type DestroyPoolBody,
+  type OpenReadOnlyBody,
+  type PoolSummary,
+} from "@notlost/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchJson, sendJsonFor } from "../fetch-json.ts";
-import { disksQueryKey, poolQueryKey, poolsQueryKey, poolStatusQueryKey, poolUrl, usePollInterval } from "../disks/index.ts";
+import { disksQueryKey, poolQueryKey, poolsQueryKey, poolStatusQueryKey, poolUrl, useDiskWrite, usePollInterval } from "../disks/index.ts";
 import { runsQueryKey } from "../sync/index.ts";
 import { isPoolImported } from "./pool-labels.ts";
 
@@ -48,4 +55,12 @@ export function useDestroyPool(poolId: string) {
         queryClient.invalidateQueries({ queryKey: runsQueryKey }),
       ]),
   });
+}
+
+/**
+ * Open read-only (devices 0012): imports the stale side of a Mirror read-only. Afterwards every disk and pool query
+ * asks again, as Import anyway's does.
+ */
+export function useOpenReadOnly(poolId: string) {
+  return useDiskWrite(() => ({ url: poolUrl(poolId, "/open-read-only"), body: { confirmed: true } satisfies OpenReadOnlyBody }));
 }

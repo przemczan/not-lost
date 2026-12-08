@@ -143,7 +143,7 @@ describe("ZFS file system argv", () => {
     // A pool missing from the status, such as one exported in between, gets no devices.
     expect((await new ZfsFileSystem({ runner }).listImportedPools()).map((pool) => pool.devices)).toEqual([[], []]);
     expect(runner.argvs).toEqual([
-      ["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health"],
+      ["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health,readonly"],
       ["zpool", "status", "-P", "-L"],
     ]);
   });
@@ -151,16 +151,20 @@ describe("ZFS file system argv", () => {
   it("runs no zpool status when no pool is imported", async () => {
     const runner = new RecordingRunner().reply({ stdout: "" });
     expect(await new ZfsFileSystem({ runner }).listImportedPools()).toEqual([]);
-    expect(runner.argvs).toEqual([["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health"]]);
+    expect(runner.argvs).toEqual([["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health,readonly"]]);
   });
 
-  it("imports by GUID and forces only when asked", async () => {
+  it("imports by GUID, forces only when asked, and imports read-only never forced", async () => {
     const { runner, port } = fileSystemSetup();
     await port.importPool("123");
     await port.importPool("123", { force: true });
+    await port.importPool("123", { readOnly: true });
+    await new ZfsFileSystem({ runner, deviceDirectories: ["/tmp/pools"] }).importPool("123", { readOnly: true });
     expect(runner.argvs).toEqual([
       ["zpool", "import", "123"],
       ["zpool", "import", "-f", "123"],
+      ["zpool", "import", "-o", "readonly=on", "123"],
+      ["zpool", "import", "-o", "readonly=on", "-d", "/tmp/pools", "123"],
     ]);
   });
 
@@ -450,12 +454,12 @@ describe("ZFS file system argv", () => {
     it("creates with zpool create, ashift 12, lz4 and no atime, never -f, then reads the new pool back", async () => {
       const runner = new RecordingRunner()
         .reply({})
-        .reply({ stdout: "other\t1\t1000\t0\t1000\tONLINE\nvault\t4242\t1000\t10\t990\tONLINE\n" })
+        .reply({ stdout: "other\t1\t1000\t0\t1000\tONLINE\toff\nvault\t4242\t1000\t10\t990\tONLINE\toff\n" })
         .reply({ stdout: "" });
       const pool = await new ZfsFileSystem({ runner }).createPool({ name: "vault", layout: "single", devices: [device] });
       expect(runner.argvs).toEqual([
         createArgv("vault", device),
-        ["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health"],
+        ["zpool", "list", "-Hp", "-o", "name,guid,size,allocated,free,health,readonly"],
         ["zpool", "status", "-P", "-L"],
       ]);
       expect(runner.calls[0]?.options.timeoutMs).toBe(ZFS_POOL_TIMEOUT_MS);
@@ -465,7 +469,7 @@ describe("ZFS file system argv", () => {
 
     it("creates on a whole disk's by-id link as it is", async () => {
       const wholeDisk = "/dev/disk/by-id/usb-WD_Elements_1234-0:0";
-      const runner = new RecordingRunner().reply({}).reply({ stdout: "vault\t4242\t1000\t10\t990\tONLINE\n" }).reply({ stdout: "" });
+      const runner = new RecordingRunner().reply({}).reply({ stdout: "vault\t4242\t1000\t10\t990\tONLINE\toff\n" }).reply({ stdout: "" });
       await new ZfsFileSystem({ runner }).createPool({ name: "vault", layout: "single", devices: [wholeDisk] });
       expect(runner.argvs[0]).toEqual(createArgv("vault", wholeDisk));
       expect(forbidden(runner.argvs[0], ["f"])).toBe(false);

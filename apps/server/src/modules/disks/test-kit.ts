@@ -86,6 +86,8 @@ export interface KnownDiskSeed {
   readonly plugged?: boolean;
   readonly bound?: boolean;
   readonly imported?: boolean;
+  /** Imported read-only (devices 0012), as a stale Mirror side opened by hand. Default false. */
+  readonly readOnly?: boolean;
   /** The pool shows on the host. Default true; a test adds it later with `addPool()` to model a slow disk. */
   readonly poolPresent?: boolean;
   readonly heldElsewhere?: boolean;
@@ -214,6 +216,7 @@ export class DiskHarness {
         name: poolName,
         guid,
         imported: seed.imported ?? false,
+        readOnly: seed.readOnly ?? false,
         heldElsewhere: seed.heldElsewhere ?? false,
         devices: blockDevices,
         ...(seed.hostMembers === undefined ? {} : { members: seed.hostMembers }),

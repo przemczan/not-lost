@@ -30,6 +30,8 @@ export function toSnapshotError(error: unknown, pool: string | null): unknown {
   if (error instanceof HelperUnavailable) return new SnapshotError("helper-unavailable", "The helper cannot be reached.", { cause: error });
   if (error instanceof HelperError) {
     if (pool !== null && isPoolGone(error, pool)) return new SnapshotError("asleep", "The disk is asleep.", { cause: error });
+    // The helper checks again that the Pool is not open read-only (devices 0012).
+    if (error.reason === "pool-read-only") return new SnapshotError("read-only", error.message, { cause: error });
     if (error.code === "Busy")
       return new SnapshotError("disk-busy", "The disk is busy with another operation. Try again shortly.", { cause: error });
     return new SnapshotError("zfs-failed", error.message, { cause: error });

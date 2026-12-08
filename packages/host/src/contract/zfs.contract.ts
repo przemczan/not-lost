@@ -8,6 +8,8 @@ export interface ZfsHarness {
    * and no snapshot. Names are unique per call.
    */
   createImportedPool(): Promise<string>;
+  /** As `createImportedPool`, imported read-only (devices 0012). */
+  createReadOnlyPool(): Promise<string>;
   /** Clones `dataset@snapshot` to a new dataset in the same pool. Absent when the host cannot. */
   createClone?(snapshot: string, cloneName: string): Promise<void>;
   cleanup(): Promise<void>;
@@ -50,6 +52,12 @@ export function describeZfsContract(name: string, makeHarness: () => Promise<Zfs
         holdCount: 0,
       });
       expect(snapshots.find((snapshot) => snapshot.name === "notlost-auto-20260101T010000Z")?.label).toBeNull();
+    });
+
+    it("refuses a snapshot on a pool imported read-only", async () => {
+      const pool = await harness.createReadOnlyPool();
+      await expect(port.createSnapshot(pool, "refused")).rejects.toMatchObject({ reason: "read-only" });
+      expect(await port.listSnapshots(pool)).toEqual([]);
     });
 
     it("snapshots a child dataset and the datasets below it only", async () => {

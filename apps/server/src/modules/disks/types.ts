@@ -35,6 +35,8 @@ export type BrowseEndReason = "ended" | "timeout" | "sleep";
 export type DiskErrorCode =
   | DiskProblemCode
   | "asleep"
+  /** The Pool is open read-only, so nothing may write to it (devices 0012). */
+  | "read-only"
   | "unknown-disk"
   | "unknown-pool"
   | "unknown-addition"
@@ -128,6 +130,11 @@ export interface DatasetChangeOptions {
   readonly refusedBy: "nothing" | "runs" | "runs-and-browsing";
   /** Ends the Pool's browse sessions first instead of refusing with `browse-open`. */
   readonly endBrowsing?: boolean;
+  /**
+   * Only reads the Pool, so it runs while the Pool is open read-only; anything else is refused then with `read-only`
+   * (devices 0012).
+   */
+  readonly readsOnly?: true;
 }
 
 export interface AdditionRequest {
@@ -164,15 +171,26 @@ export interface DiskDevices {
   poolDiskIds(poolId: string): string[];
   /** Whether one of the Pool's Disks is waking now. Throws `DiskError("unknown-pool")`. */
   isPoolWaking(poolId: string): boolean;
-  /** Wakes the Pool if it isn't imported, and waits for it. Throws `DiskError(code, message)`. */
+  /**
+   * Wakes the Pool if it isn't imported, and waits for it. Throws `DiskError(code, message)`, `read-only` while it is
+   * open read-only (devices 0012).
+   */
   ensurePoolAwake(poolId: string, options?: { readonly signal?: AbortSignal }): Promise<AwakePool>;
   /** Never wakes. Throws `DiskError("asleep")`, `"not-found"` or `"unknown-pool"` when the Pool isn't usable now. */
   requirePoolAwake(poolId: string): AwakePool;
+  /**
+   * Throws `DiskError("read-only")` while the Pool is open read-only (devices 0012), so nothing may write to it, or
+   * `"unknown-pool"`. It doesn't check that the Pool is imported.
+   */
+  requirePoolWritable(poolId: string): void;
   readonly leases: PoolLeases;
   /** Ends every browse lease of the Pool with `onEnd("sleep")`. */
   endBrowsing(poolId: string): void;
 
-  /** Manual wake of a Pool: takes or touches its `hand` lease, then wakes. Resolves when the wake ended; failures are in the state. */
+  /**
+   * Manual wake of a Pool: takes or touches its `hand` lease, then wakes. Resolves when the wake ended; failures are in
+   * the state. Throws `DiskError("read-only")` while it is open read-only.
+   */
   wakePool(poolId: string): Promise<void>;
   /**
    * Manual sleep of a Pool: exports it, then sleeps each of its Disks no other leased Pool holds. Throws
@@ -190,21 +208,28 @@ export interface DiskDevices {
    * which is never read. Throws `DiskError("unknown-pool")`.
    */
   poolStatus(poolId: string): Promise<PoolStatusView | null>;
-  /** Starts or stops a scrub. Throws `DiskError("asleep" | "resilvering" | "unknown-pool")`. */
+  /** Starts or stops a scrub. Throws `DiskError("asleep" | "read-only" | "resilvering" | "unknown-pool")`. */
   scrubPool(poolId: string, action: "start" | "stop"): Promise<void>;
   /** Called when a status read shows a Pool's scrub or resilver ended. Returns the unsubscribe. */
   onScanEnded(listener: (poolId: string, scan: PoolScan) => void): () => void;
   /**
    * Runs a change to the Pool's datasets (devices 0008) on the Pool's operation queue, with the Pool imported; touches
-   * its hand lease. Throws `DiskError("asleep" | "not-found" | "unknown-pool")`, and `DiskError("run-active" |
-   * "browse-open")` as its `refusedBy` says, as a manual sleep does, except that a queued run doesn't count.
+   * its hand lease. Throws `DiskError("asleep" | "not-found" | "unknown-pool")`, `DiskError("read-only")` unless it
+   * `readsOnly`, and `DiskError("run-active" | "browse-open")` as its `refusedBy` says, as a manual sleep does, except
+   * that a queued run doesn't count.
    */
   changePoolDatasets<T>(poolId: string, options: DatasetChangeOptions, work: (pool: AwakePool) => Promise<T>): Promise<T>;
   /** Only with the Pool's problem `pool-in-use-elsewhere`; writes the `pool-import-anyway` audit entry. */
   importAnyway(poolId: string, options: { readonly confirmed: boolean }): Promise<void>;
   /**
+   * Opens a Mirror's stale side alone read-only and holds it by hand (devices 0012). Throws `DiskError("not-applicable"
+   * | "run-active" | "unknown-pool")` before any host command; once the helper was called, writes the
+   * `pool-open-read-only` audit entry and resolves, a failure in the state.
+   */
+  openPoolReadOnly(poolId: string, options: { readonly confirmed: boolean }): Promise<void>;
+  /**
    * Destroys an added, imported Pool with its typed confirmation (devices 0011) and forgets each of its Disks left with no
-   * Pool. Throws `DiskError("unknown-pool")`, or `PoolDestroyError`: `asleep`, `has-jobs` and `run-active` before any
+   * Pool. Throws `DiskError("unknown-pool")`, or `PoolDestroyError`: `asleep`, `read-only`, `has-jobs` and `run-active` before any
    * host command, `destroy-failed` once the host's command failed, after the failed audit entry.
    */
   destroyPool(poolId: string, confirmation: ConfirmationArgument): Promise<DestroyPoolResponse>;

@@ -3,7 +3,8 @@ import { confirmationArgument } from "./helper/confirmation.ts";
 import { datasetNameSchema, zvolSizeBytesSchema } from "./helper/names.ts";
 
 /**
- * Why a zvol change was refused (devices 0010). `asleep`: the Pool isn't imported. `run-active`: a run uses the Pool.
+ * Why a zvol change was refused (devices 0010). `asleep`: the Pool isn't imported. `read-only`: the Pool is open
+ * read-only (devices 0012). `run-active`: a run uses the Pool.
  * `browse-open`: the Pool is browsed and the request didn't end browsing. `busy`: the helper found the Pool in use.
  * `name-taken` and `not-found` as their names say; `not-a-zvol`: the target is a filesystem. `invalid-size`: not a
  * whole number of MiB of at least 1 MiB. `same-size`: a resize to the size it has. The target and confirmation reasons
@@ -11,6 +12,7 @@ import { datasetNameSchema, zvolSizeBytesSchema } from "./helper/names.ts";
  */
 export const zvolErrorCodes = [
   "asleep",
+  "read-only",
   "run-active",
   "browse-open",
   "busy",

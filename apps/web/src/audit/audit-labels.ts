@@ -16,4 +16,5 @@ export const auditActionLabels: Record<AuditAction, string> = {
   "pool-destroy": "Destroy pool",
   "mirror-disk-replace": "Replace mirror disk",
   "mirror-disk-lost": "Mark mirror disk lost",
+  "pool-open-read-only": "Open stale disk read-only",
 };

@@ -6,6 +6,7 @@ export const SLOW_UNARY_TIMEOUT_MS = 5 * 60_000;
 const SLOW_OPERATIONS: ReadonlySet<HelperOperationName> = new Set<HelperOperationName>([
   "pool.import",
   "pool.importForce",
+  "pool.importReadOnly",
   "pool.export",
   "zfs.destroySnapshots",
   "dataset.destroy",

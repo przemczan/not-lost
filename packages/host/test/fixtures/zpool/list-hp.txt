@@ -1,4 +1,4 @@
-# source: `zpool list -Hp -o name,guid,size,allocated,free,health`
+# source: `zpool list -Hp -o name,guid,size,allocated,free,health,readonly`
 # Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
-tank	12345678901234567890	4000787030016	1500000000000	2500787030016	ONLINE
-scratch	77	1000000	0	1000000	DEGRADED
+tank	12345678901234567890	4000787030016	1500000000000	2500787030016	ONLINE	off
+scratch	77	1000000	0	1000000	DEGRADED	on

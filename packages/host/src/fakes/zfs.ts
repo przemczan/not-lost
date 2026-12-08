@@ -45,6 +45,7 @@ export class FakeZfsPort implements ZfsPort {
   /** Recursive below `dataset`, all or nothing, as `zfs snapshot -r` is. */
   async createSnapshot(dataset: string, name: string, { label }: { readonly label?: string } = {}): Promise<void> {
     this.failures.check("createSnapshot");
+    this.state.refuseIfReadOnly(poolOf(dataset), `cannot create snapshot '${dataset}@${name}'`);
     if (this.state.findDataset(dataset) === undefined) throw failure("not-found", `cannot open '${dataset}': dataset does not exist`);
     const datasets = [...(this.state.pools.get(poolOf(dataset))?.datasets.keys() ?? [])].filter(
       (candidate) => candidate === dataset || candidate.startsWith(`${dataset}/`),
@@ -68,6 +69,7 @@ export class FakeZfsPort implements ZfsPort {
   }
   async hold(dataset: string, name: string): Promise<void> {
     this.failures.check("hold");
+    this.state.refuseIfReadOnly(poolOf(dataset), `cannot hold snapshot '${dataset}@${name}'`);
     const snapshot = this.state.findSnapshot(dataset, name);
     if (snapshot === undefined) throw failure("not-found", `cannot hold snapshot '${dataset}@${name}': dataset does not exist`);
     if (snapshot.holds.has(HOLD_TAG))
@@ -76,6 +78,7 @@ export class FakeZfsPort implements ZfsPort {
   }
   async release(dataset: string, name: string): Promise<void> {
     this.failures.check("release");
+    this.state.refuseIfReadOnly(poolOf(dataset), `cannot release hold from snapshot '${dataset}@${name}'`);
     const snapshot = this.state.findSnapshot(dataset, name);
     if (snapshot === undefined) {
       throw failure("not-found", `cannot release hold from snapshot '${dataset}@${name}': dataset does not exist`);
@@ -113,6 +116,8 @@ export class FakeZfsPort implements ZfsPort {
       );
     }
     if (dryRun) return { dataset, name, ok: true, message: null, reason: null, candidates: [origin], reclaimBytes: target.usedBytes };
+    if (this.state.pools.get(poolOf(dataset))?.readOnly === true)
+      return fail("read-only", `cannot destroy snapshot ${origin}: pool is read-only`);
     if (target.holds.size > 0) return fail("busy", `cannot destroy snapshot ${origin}: dataset is busy`);
     this.state.snapshots.splice(this.state.snapshots.indexOf(target), 1);
     return { dataset, name, ok: true, message: null, reason: null, candidates: [], reclaimBytes: 0 };

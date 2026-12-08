@@ -11,7 +11,7 @@ import {
   type PropertySource,
 } from "../../ports/fileSystem.ts";
 import type { Snapshot, SnapshotHold, ZfsVersion } from "../../ports/zfs.ts";
-import { parseCount, required, tabRows } from "./text.ts";
+import { parseCount, parseOnOff, required, tabRows } from "./text.ts";
 
 export const DATASET_TYPES = "filesystem,volume";
 export const DATASET_COLUMNS =
@@ -42,11 +42,6 @@ function parseSize(text: string): number | null {
   if (text === "none") return null;
   const bytes = parseCount(text);
   return bytes === 0 ? null : bytes;
-}
-
-function parseOnOff(text: string): boolean {
-  if (text === "on" || text === "off") return text === "on";
-  throw new Error(`Not on or off: ${text}`);
 }
 
 /**

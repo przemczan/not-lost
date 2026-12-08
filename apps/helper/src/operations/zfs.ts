@@ -1,6 +1,6 @@
 import type { DatasetSnapshot, ImportablePool } from "@notlost/host";
 import type { HelperContext } from "../context.ts";
-import { busy, invalidArguments, notAllowed, notFound } from "../failure.ts";
+import { busy, HelperFailure, invalidArguments, notAllowed, notFound } from "../failure.ts";
 import { poolLockKey } from "../locks.ts";
 import { poolOfDataset } from "../targets.ts";
 import type { Handlers } from "../types.ts";
@@ -11,6 +11,7 @@ type ZfsOperationName =
   | "zfs.version"
   | "pool.import"
   | "pool.importForce"
+  | "pool.importReadOnly"
   | "pool.export"
   | "pool.status"
   | "pool.scrub"
@@ -57,7 +58,7 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
   // Any valid snapshot name, Other ones included: the server is the gate (snapshots 0005). The hold tag is the
   // port's own (`notlost`) and the port never passes `-r`; no argument chooses either.
   async function holdOrRelease(target: DatasetSnapshot, holding: boolean): Promise<Record<string, never>> {
-    const { pool } = await guard.knownDataset(target.dataset);
+    const { pool } = await guard.knownDataset(target.dataset, { write: true });
     await requireSnapshot(pool.name, target);
     const { dataset, name } = target;
     await locks.run(poolLockKey(pool.guid), () => (holding ? zfs.hold(dataset, name) : zfs.release(dataset, name)));
@@ -74,6 +75,35 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
     return {};
   }
 
+  /**
+   * `pool.importReadOnly` (devices 0012): under the pool's lock, a stored two-way Mirror with exactly one side present,
+   * that side and the absent one both stored members of it, is imported with `readonly=on`, never forced. Which side
+   * is out of date is the server's to know (`missing_since`); the helper checks only what the labels and the stored
+   * Pool tell.
+   */
+  async function importReadOnly(guid: string): Promise<Record<string, never>> {
+    await locks.run(poolLockKey(guid), async () => {
+      const pool = await importablePool(guid);
+      const stored = guard.storedPool(guid);
+      if (stored === undefined) throw notAllowed(`Pool ${pool.name} is not a stored Pool.`);
+      if (pool.layout !== "mirror") {
+        throw notAllowed(`Pool ${pool.name} has a ${pool.layout} layout: only a two-way Mirror opens read-only.`, "unsupported-layout");
+      }
+      const [present, ...others] = pool.members;
+      const [absent, ...moreAbsent] = pool.absentMembers;
+      if (present === undefined || absent === undefined || others.length > 0 || moreAbsent.length > 0) {
+        throw notAllowed(`Pool ${pool.name} doesn't have exactly one side present: only a lone side opens read-only.`);
+      }
+      const members = new Set(stored.memberVdevGuids);
+      const unknown = [present.vdevGuid, absent].find((vdevGuid) => !members.has(vdevGuid));
+      if (unknown !== undefined) throw notAllowed(`Pool ${pool.name} has a side ${unknown}, which isn't a stored member of it.`);
+      if (pool.heldElsewhere) throw new HelperFailure("PoolInUseElsewhere", `Pool ${pool.name} is in use by another system.`);
+      await fileSystem.importPool(guid, { readOnly: true });
+      guard.noteImported(guid);
+    });
+    return {};
+  }
+
   return {
     // Layout and members come from the pools' labels (devices 0006); the port lists them with each pool.
     "pool.listImportable": async () => ({ pools: await fileSystem.listImportablePools() }),
@@ -82,6 +112,7 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
 
     "pool.import": ({ guid }) => importKnownPool(guid, false),
     "pool.importForce": ({ guid }) => importKnownPool(guid, true),
+    "pool.importReadOnly": ({ guid }) => importReadOnly(guid),
 
     "pool.export": async ({ pool }) => {
       const found = await guard.knownImportedPool(pool);
@@ -98,9 +129,10 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
       return { status: await fileSystem.poolStatus(pool) };
     },
 
-    // A system pool is refused by the guard. Starting a running scrub and stopping none both succeed.
+    // A system pool is refused by the guard, and so is a pool imported read-only, as a scrub writes its repairs.
+    // Starting a running scrub and stopping none both succeed.
     "pool.scrub": async ({ pool, action }) => {
-      const found = await guard.knownImportedPool(pool);
+      const found = await guard.writableImportedPool(pool);
       await locks.run(poolLockKey(found.guid), () => (action === "start" ? fileSystem.startScrub(pool) : fileSystem.stopScrub(pool)));
       return {};
     },
@@ -124,7 +156,7 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
 
     // Recursive below the dataset, a filesystem or a zvol (both are listed); allowed while a run uses the pool.
     "zfs.snapshot": async ({ dataset, name, label }) => {
-      const { pool } = await guard.knownDataset(dataset);
+      const { pool } = await guard.knownDataset(dataset, { write: true });
       await locks.run(poolLockKey(pool.guid), () => zfs.createSnapshot(dataset, name, label === undefined ? undefined : { label }));
       return {};
     },
@@ -138,7 +170,8 @@ export function zfsHandlers(context: HelperContext): Handlers<ZfsOperationName> 
       if (pools.size > 1) throw invalidArguments("The targets are on more than one pool.");
       const [first] = unique;
       if (first === undefined) throw invalidArguments("No target to destroy.");
-      const { pool, datasets } = await guard.knownDataset(first.dataset);
+      // A dry run writes nothing, so it may plan on a pool imported read-only.
+      const { pool, datasets } = await guard.knownDataset(first.dataset, { write: !dryRun });
       const known = new Set(datasets.map((dataset) => dataset.name));
       const unknown = unique.find((target) => !known.has(target.dataset));
       if (unknown !== undefined) throw notFound(`Dataset ${unknown.dataset} does not exist.`);

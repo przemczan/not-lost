@@ -59,6 +59,8 @@ export function toPoolDestroyError(error: unknown): unknown {
     case "NotAllowed": {
       const reason = error.reason;
       if (reason === "target-in-use") return new PoolDestroyError("target-in-use", error.message, options);
+      // The helper checks again that the Pool is not open read-only (devices 0012).
+      if (reason === "pool-read-only") return new PoolDestroyError("read-only", error.message, options);
       const confirmationReason = confirmationReasons.find((candidate) => candidate === reason);
       if (confirmationReason !== undefined) return new PoolDestroyError(confirmationReason, error.message, options);
       // A system pool, or one the helper doesn't take as on a known disk.

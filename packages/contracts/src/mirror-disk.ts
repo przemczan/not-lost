@@ -17,10 +17,10 @@ export type MirrorDiskStep = z.infer<typeof mirrorDiskStepSchema>;
 
 /**
  * Why Add a mirror disk or Replace can't go on now, in the order the server checks them: `asleep`, the Pool isn't
- * imported ("Wake the pool first"); `run-active`; `resilvering`; `wrong-layout`, Add on a Mirror or Replace on a
- * Single Pool.
+ * imported ("Wake the pool first"); `read-only`, the Pool is open read-only (devices 0012); `run-active`;
+ * `resilvering`; `wrong-layout`, Add on a Mirror or Replace on a Single Pool.
  */
-export const mirrorDiskBlockSchema = z.enum(["asleep", "run-active", "resilvering", "wrong-layout"]);
+export const mirrorDiskBlockSchema = z.enum(["asleep", "read-only", "run-active", "resilvering", "wrong-layout"]);
 export type MirrorDiskBlock = z.infer<typeof mirrorDiskBlockSchema>;
 
 /** What becomes of the Disk of a side that leaves once the resilver ends (devices 0011's rule for a Disk with no Pool). */

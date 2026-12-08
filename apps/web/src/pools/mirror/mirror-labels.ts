@@ -39,6 +39,11 @@ export function blockText(block: MirrorDiskBlock, mode: MirrorDiskMode): { title
   switch (block) {
     case "asleep":
       return { title: "Wake the pool first", text: "The pool isn't imported. Wake it, and this page goes on once it is awake." };
+    case "read-only":
+      return {
+        title: "The pool is open read-only",
+        text: "Close it from the pool's page, then wake it with both disks connected.",
+      };
     case "run-active":
       return { title: "A sync run is using the pool", text: "Wait until the run ends, then try again." };
     case "resilvering":

@@ -67,6 +67,8 @@ export function toDiskError(error: unknown): DiskError {
   if (error instanceof HelperError && error.code === "PoolInUseElsewhere") {
     return new DiskError("pool-in-use-elsewhere", error.message, { cause: error });
   }
+  // The helper checks again that the Pool is not open read-only (devices 0012).
+  if (error instanceof HelperError && error.reason === "pool-read-only") return new DiskError("read-only", error.message, { cause: error });
   const message = error instanceof Error ? error.message : String(error);
   return new DiskError("failed", message, { cause: error });
 }

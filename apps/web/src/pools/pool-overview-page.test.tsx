@@ -698,4 +698,153 @@ describe("Pool › Overview", () => {
       expect(router.state.location.pathname).toBe("/pools/p1");
     });
   });
+
+  describe("Open a stale mirror disk read-only", () => {
+    const missingSince = "2026-12-03T08:00:00.000Z";
+    const [first] = makePoolDetail().members;
+    // Backup B is the stale side, present and missing since; Backup A, the up-to-date side, is away.
+    const staleMembers = [
+      { ...first!, vdevGuid: "1" },
+      { ...first!, diskId: "d2", diskLabel: "Backup B", vdevGuid: "2", missingSince },
+    ];
+    const stale = {
+      code: "stale-mirror-disk",
+      message: "Backup B missed the changes made while it was away. Connect Backup A to wake this pool.",
+      at: "2026-12-07T10:00:00.000Z",
+    } as const;
+    const stalePool = (overrides: Partial<PoolDetail> = {}) =>
+      makePoolDetail({ layout: "mirror", members: staleMembers, problem: stale, ...overrides });
+    const readOnlyStatus = makePoolStatus({
+      state: "degraded",
+      members: [
+        statusMember({ vdevGuid: "1", device: null, state: "unavailable" }),
+        statusMember({ vdevGuid: "2", diskId: "d2", diskLabel: "Backup B", device: "sdc", missingSince }),
+      ],
+    });
+    const readOnlyPool = (otherDiskFound = false) => stalePool({ state: "degraded", readOnly: { otherDiskFound } });
+
+    it("offers Open read-only… on the stale alert, says what it means, and opens it once confirmed", async () => {
+      const calls = serve(stalePool(), null, { "POST /api/pools/p1/open-read-only": accepted });
+      renderApp("/pools/p1");
+
+      await header();
+      expect(screen.getByText(stale.message)).toBeTruthy();
+      fireEvent.click(button("Open read-only…"));
+      const dialog = within(await screen.findByRole("dialog", { name: "Open Backup B read-only?" }));
+      expect(
+        dialog.getByText(`Backup B missed the changes made since ${formatTime(missingSince)}: you see an older copy of the pool.`),
+      ).toBeTruthy();
+      expect(dialog.getByText(/Nothing is written to it: no runs, snapshots or scrubs\./)).toBeTruthy();
+      expect(dialog.getByText(/Close it before you connect Backup A/)).toBeTruthy();
+      expect(dialog.getByText(/audit log/)).toBeTruthy();
+
+      fireEvent.click(dialog.getByRole("button", { name: "Open read-only" }));
+      await waitFor(() => expect(sentTo(calls, "/api/pools/p1/open-read-only").map((call) => call.body)).toEqual(['{"confirmed":true}']));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("shows a refused open inside its dialog, and sends nothing on Cancel", async () => {
+      const calls = serve(stalePool(), null, {
+        "POST /api/pools/p1/open-read-only": () =>
+          Response.json({ code: "not-applicable", message: "Backup A is connected: wake the pool instead." }, { status: 409 }),
+      });
+      renderApp("/pools/p1");
+
+      fireEvent.click(await screen.findByRole("button", { name: "Open read-only…" }));
+      let dialog = within(await screen.findByRole("dialog", { name: "Open Backup B read-only?" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(sentTo(calls, "/api/pools/p1/open-read-only")).toEqual([]);
+
+      fireEvent.click(button("Open read-only…"));
+      dialog = within(await screen.findByRole("dialog", { name: "Open Backup B read-only?" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Open read-only" }));
+      expect(await dialog.findByText("Couldn't open the pool read-only")).toBeTruthy();
+      expect(dialog.getByText("Backup A is connected: wake the pool instead.")).toBeTruthy();
+    });
+
+    it("offers no Open read-only… on a Mirror whose stale side isn't known", async () => {
+      serve(stalePool({ members: staleMembers.map((member) => ({ ...member, missingSince: null })) }));
+      renderApp("/pools/p1");
+      await header();
+      expect(screen.getByText(stale.message)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Open read-only…" })).toBeNull();
+    });
+
+    it("says it is open read-only instead of the stale alert, with the Read-only badge, Sleep pool and Close (export)", async () => {
+      serve(readOnlyPool(), readOnlyStatus);
+      renderApp("/pools/p1");
+
+      await header();
+      expect(screen.getByText("Opened read-only")).toBeTruthy();
+      expect(screen.getByText("An older copy from Backup B. Runs wait until Backup A is back.")).toBeTruthy();
+      expect(screen.queryByText(stale.message)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Open read-only…" })).toBeNull();
+      expect(screen.getByText("Read-only")).toBeTruthy();
+      expect(button("Sleep pool")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Wake pool" })).toBeNull();
+
+      fireEvent.click(button("More actions for tank"));
+      expect(await screen.findByRole("menuitem", { name: "Close (export)" })).toBeTruthy();
+      expect(screen.queryByRole("menuitem", { name: "Export pool" })).toBeNull();
+      expect(screen.queryByRole("menuitem", { name: "Start scrub" })).toBeNull();
+    });
+
+    it("hides Start scrub and disables Replace while open read-only, saying why", async () => {
+      serve(readOnlyPool(), readOnlyStatus);
+      renderApp("/pools/p1");
+
+      const scrub = within(await screen.findByRole("region", { name: "Scrub" }));
+      expect(await scrub.findByText(/^Last scrub|Not scrubbed yet\.$/)).toBeTruthy();
+      expect(scrub.queryByRole("button", { name: "Start scrub" })).toBeNull();
+      const card = within(screen.getByRole("region", { name: "Status" }));
+      const replace = await card.findByRole<HTMLButtonElement>("button", { name: "Replace Backup B" });
+      expect(replace.disabled).toBe(true);
+      expect(replace.getAttribute("aria-describedby")).toBe(card.getByText("The pool is open read-only.").id);
+    });
+
+    it("disables Add a mirror disk on a Single pool open read-only", async () => {
+      serve(makePoolDetail({ ...imported, readOnly: { otherDiskFound: false } }), makePoolStatus());
+      renderApp("/pools/p1");
+      const card = within(await screen.findByRole("region", { name: "Status" }));
+      expect(card.getByRole<HTMLButtonElement>("button", { name: "Add a mirror disk" }).disabled).toBe(true);
+      expect(card.getByText("The pool is open read-only.")).toBeTruthy();
+    });
+
+    it("says the other disk is connected, and Close and wake exports, asking to end browsing, then wakes", async () => {
+      let answer = refuse("browse-open");
+      const calls = serve(readOnlyPool(true), readOnlyStatus, {
+        "POST /api/pools/p1/export": () => answer(),
+        "POST /api/pools/p1/wake": accepted,
+      });
+      renderApp("/pools/p1");
+
+      await header();
+      expect(screen.getByText("Backup A is connected")).toBeTruthy();
+      expect(screen.queryByText("Opened read-only")).toBeNull();
+      fireEvent.click(button("Close and wake"));
+      expect(await screen.findByRole("dialog", { name: "End browsing and close?" })).toBeTruthy();
+      expect(screen.queryByText("Couldn't close the pool")).toBeNull();
+      expect(sentTo(calls, "/api/pools/p1/wake")).toEqual([]);
+
+      answer = accepted;
+      fireEvent.click(button("End browsing and close"));
+      await waitFor(() => expect(sentTo(calls, "/api/pools/p1/export").map((call) => call.body)).toEqual(["{}", '{"endBrowsing":true}']));
+      await waitFor(() => expect(sentTo(calls, "/api/pools/p1/wake")).toHaveLength(1));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("doesn't wake when Close and wake's export fails, and says why", async () => {
+      const calls = serve(readOnlyPool(true), readOnlyStatus, {
+        "POST /api/pools/p1/export": refuse("run-active"),
+        "POST /api/pools/p1/wake": accepted,
+      });
+      renderApp("/pools/p1");
+
+      fireEvent.click(await screen.findByRole("button", { name: "Close and wake" }));
+      expect(await screen.findByText("Couldn't close the pool")).toBeTruthy();
+      expect(screen.getByText("Refused: run-active.")).toBeTruthy();
+      expect(sentTo(calls, "/api/pools/p1/wake")).toEqual([]);
+    });
+  });
 });

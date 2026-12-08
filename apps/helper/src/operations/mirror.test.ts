@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CONFIRMATION_LIFETIME_MS } from "../confirmations.ts";
 import { poolLockKey, usbLockKey } from "../locks.ts";
 import { writeBlockTree } from "../testing/blockTree.ts";
-import { createFakes, createTestHost, type HelperFakes, type TestHost } from "../testing/context.ts";
+import { createFakes, createTestHost, readOnlyRefusal, reopenReadOnly, type HelperFakes, type TestHost } from "../testing/context.ts";
 import { refusalOf } from "../testing/datasetHost.ts";
 import { confirmationHandlers } from "./confirmation.ts";
 import { mirrorHandlers } from "./mirror.ts";
@@ -185,6 +185,14 @@ describe("pool.attachMirrorDisk", () => {
     expect(await leaves()).toEqual(["11@sdb"]);
   });
 
+  it("refuses a pool imported read-only (pool-read-only)", async () => {
+    single();
+    await prepared();
+    await reopenReadOnly(fakes, "tank");
+    await expect(attach()).rejects.toMatchObject(readOnlyRefusal("tank"));
+    expect(await leaves()).toEqual(["11@sdb"]);
+  });
+
   it("is Busy while the pool or the disk is locked", async () => {
     single();
     await prepared();
@@ -211,6 +219,14 @@ describe("pool.attachMirrorDisk", () => {
 });
 
 describe("pool.replaceMirrorDisk", () => {
+  it("refuses a pool imported read-only (pool-read-only), issuing no confirmation", async () => {
+    mirror({ missingA: true });
+    await prepared();
+    await reopenReadOnly(fakes, "tank");
+    await expect(issue()).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(replace({ id: crypto.randomUUID(), typed: "tank" })).rejects.toMatchObject(readOnlyRefusal("tank"));
+  });
+
   it("replaces a present side after its confirmation, the pool still a target mid-replace", async () => {
     mirror();
     await prepared();

@@ -8,7 +8,7 @@ import { errorMessage, partitionLabel, poolQueryKey } from "../disks/index.ts";
 import { listOfNames, RetentionSummary } from "../snapshots/index.ts";
 import { diskPath } from "../sync/index.ts";
 import { MISSING_VALUE } from "../ui/index.ts";
-import { layoutLabels, poolPath } from "./pool-labels.ts";
+import { layoutLabels, poolPath, READ_ONLY_REASON } from "./pool-labels.ts";
 import { usePool } from "./pool-layout.tsx";
 import { useDestroyPool } from "./pool-queries.ts";
 import type { PoolActions } from "./use-pool-actions.ts";
@@ -37,7 +37,10 @@ function PoolDisks({ pool }: { readonly pool: PoolDetail }) {
 
 const syncJobsText = (count: number) => (count === 1 ? "1 sync job" : `${count} sync jobs`);
 
-/** Why Destroy pool is disabled, with what to do about it: Wake pool, or a link to the Pool's Sync jobs. */
+/**
+ * Why Destroy pool is disabled, with what to do about it: Wake pool, close the Pool open read-only, or a link to the
+ * Pool's Sync jobs.
+ */
 function DestroyBlockedReason({
   pool,
   block,
@@ -72,6 +75,13 @@ function DestroyBlockedReason({
           </Alert>
         )}
       </div>
+    );
+  }
+  if (block === "read-only") {
+    return (
+      <p id={id} className="m-0 type-body text-fg-2">
+        {READ_ONLY_REASON}. Close it first.
+      </p>
     );
   }
   if (block === "has-jobs") {

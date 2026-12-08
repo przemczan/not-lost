@@ -87,12 +87,19 @@ export class TargetGuard {
     return pool;
   }
 
+  /** As `knownImportedPool`, for an operation that writes to the pool: one imported read-only is refused (`pool-read-only`). */
+  async writableImportedPool(name: string): Promise<ImportedPool> {
+    return refuseReadOnlyPool(await this.knownImportedPool(name));
+  }
+
   /**
    * A known dataset (helper-spec): its pool, the first component of its name, is a known imported pool, and
-   * `listDatasets` of that pool lists it, so a name that only looks like the pool's is refused (`NotFound`).
+   * `listDatasets` of that pool lists it, so a name that only looks like the pool's is refused (`NotFound`). With
+   * `write`, for an operation that writes to it, a pool imported read-only is refused (`pool-read-only`).
    */
-  async knownDataset(name: string): Promise<KnownDataset> {
-    const pool = await this.knownImportedPool(poolOfDataset(name));
+  async knownDataset(name: string, options: { readonly write?: boolean } = {}): Promise<KnownDataset> {
+    const poolName = poolOfDataset(name);
+    const pool = options.write === true ? await this.writableImportedPool(poolName) : await this.knownImportedPool(poolName);
     const datasets = await this.options.fileSystem.listDatasets(pool.name);
     const dataset = datasets.find((candidate) => candidate.name === name);
     if (dataset === undefined) throw notFound(`Dataset ${name} does not exist.`);
@@ -105,6 +112,12 @@ export interface KnownDataset {
   readonly dataset: Dataset;
   /** Every dataset of the pool, as `listDatasets` answered. */
   readonly datasets: readonly Dataset[];
+}
+
+/** The pool, unless it is imported read-only (devices 0012): nothing may write to it then (`pool-read-only`). */
+export function refuseReadOnlyPool(pool: ImportedPool): ImportedPool {
+  if (pool.readOnly) throw notAllowed(`Pool ${pool.name} is open read-only.`, "pool-read-only");
+  return pool;
 }
 
 /** The pool of a dataset: the first component of its name. */

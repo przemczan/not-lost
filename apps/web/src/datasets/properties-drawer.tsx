@@ -127,6 +127,11 @@ export interface PropertiesDrawerProps {
   readonly dataset: string;
   /** Someone is browsing the Pool: ending the session is asked before a new mountpoint is sent. */
   readonly browsing: boolean;
+  /**
+   * Why nothing can be changed now, such as a Pool open read-only (devices 0012): the values show, and the controls and
+   * Save changes are disabled.
+   */
+  readonly saveBlocked?: string | null;
   /** Called once the changes are saved. */
   readonly onSaved: () => void;
   readonly onClose: () => void;
@@ -136,7 +141,7 @@ export interface PropertiesDrawerProps {
  * The Properties drawer: one row per property that applies, each with its control, its source and Inherit while it
  * is set here. Save changes sends only what changed; a refusal about one property shows on its field.
  */
-export function PropertiesDrawer({ poolId, dataset, browsing, onSaved, onClose }: PropertiesDrawerProps) {
+export function PropertiesDrawer({ poolId, dataset, browsing, saveBlocked = null, onSaved, onClose }: PropertiesDrawerProps) {
   const query = useDatasetProperties(poolId, dataset);
   const save = useSetDatasetProperties(poolId);
   const ask = useEndBrowsingAsk();
@@ -203,7 +208,7 @@ export function PropertiesDrawer({ poolId, dataset, browsing, onSaved, onClose }
               Cancel
             </Button>
             <Button
-              disabled={query.data === undefined || !changed || hasProblem}
+              disabled={saveBlocked !== null || query.data === undefined || !changed || hasProblem}
               loading={save.isPending && !ask.asking}
               onClick={() => send(false)}
             >
@@ -221,6 +226,7 @@ export function PropertiesDrawer({ poolId, dataset, browsing, onSaved, onClose }
           <PageError title="Couldn't load the properties" error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           <div className="flex flex-col gap-5">
+            {saveBlocked !== null && <Alert tone="info">{`${saveBlocked}: its properties show, but can't be changed now.`}</Alert>}
             {save.isError && refusedRow === undefined && (
               <Alert tone="danger" title="Couldn't save the properties">
                 {datasetErrorText(save.error)}
@@ -235,7 +241,7 @@ export function PropertiesDrawer({ poolId, dataset, browsing, onSaved, onClose }
               root={parent === null}
               errorOf={errorOf}
               edit={edit}
-              disabled={save.isPending}
+              disabled={saveBlocked !== null || save.isPending}
             />
           </div>
         )}

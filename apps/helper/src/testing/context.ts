@@ -1,6 +1,16 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { addDisk, generateSecretKey, migrate, openDatabase, smbShares, encryptSecret, loadSecretKey, type SecretKey } from "@notlost/core";
+import {
+  addDisk,
+  addPoolMember,
+  generateSecretKey,
+  migrate,
+  openDatabase,
+  smbShares,
+  encryptSecret,
+  loadSecretKey,
+  type SecretKey,
+} from "@notlost/core";
 import type { FileSystemPort, ZfsPort } from "@notlost/host";
 import {
   FakeDiskPreparation,
@@ -96,6 +106,8 @@ export interface TestHost {
   readonly key: SecretKey;
   /** A stored Disk, with one Pool when a pool GUID is given: what the helper's known-target checks read. */
   seedDisk(disk: SeedDisk): SeededDisk;
+  /** One more member of a stored Pool, such as a Mirror's other side, on a stored Disk or on none. */
+  seedPoolMember(poolId: string, vdevGuid: string, diskId?: string | null): void;
   seedShare(share: SeedShare): void;
 }
 
@@ -177,12 +189,30 @@ export function createTestHost(options: TestHostOptions): TestHost {
       );
       return { diskId: id, poolId };
     },
+    seedPoolMember(poolId, vdevGuid, diskId = null) {
+      addPoolMember(writer.db, poolId, { diskId, vdevGuid, partitionUuid: null, partitionNumber: null, wholeDisk: true });
+    },
     seedShare({ id, address, username, password }) {
       const encryptedPassword = encryptSecret(key, password, { id, address, username });
       writer.db.insert(smbShares).values({ id, address, username, encryptedPassword, createdAt: NOW, updatedAt: NOW }).run();
     },
   };
 }
+
+/** Exports an imported pool and imports it again read-only, as `pool.importReadOnly` leaves it (devices 0012). */
+export async function reopenReadOnly(fakes: HelperFakes, pool: string): Promise<void> {
+  const found = (await fakes.fileSystem.listImportedPools()).find((candidate) => candidate.name === pool);
+  if (found === undefined) throw new Error(`${pool} is not imported.`);
+  await fakes.fileSystem.exportPool(pool);
+  await fakes.fileSystem.importPool(found.guid, { readOnly: true });
+}
+
+/** What every operation that writes to a pool answers for one imported read-only, before any host command. */
+export const readOnlyRefusal = (pool: string) => ({
+  code: "NotAllowed",
+  reason: "pool-read-only",
+  message: `Pool ${pool} is open read-only.`,
+});
 
 /**
  * The fake file system reports `/<dataset>` as mount point; this points each dataset that has one at `<root>/<dataset>`

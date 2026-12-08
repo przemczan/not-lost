@@ -17,6 +17,7 @@ import {
   type FileSystemPort,
   type ImportablePool,
   type ImportedPool,
+  type ImportPoolOptions,
   type MemberRef,
   type NewPool,
   type PoolLayout,
@@ -200,8 +201,8 @@ export class ZfsFileSystem implements FileSystemPort {
     }
   }
 
-  async importPool(guid: string, { force = false }: { readonly force?: boolean } = {}): Promise<void> {
-    await this.execute(["zpool", "import", ...(force ? ["-f"] : []), ...this.searchArgs(), guid], ZFS_POOL_TIMEOUT_MS);
+  async importPool(guid: string, options?: ImportPoolOptions): Promise<void> {
+    await this.execute(["zpool", "import", ...importPoolArguments(options), ...this.searchArgs(), guid], ZFS_POOL_TIMEOUT_MS);
   }
 
   async exportPool(pool: string): Promise<void> {
@@ -419,4 +420,10 @@ export class ZfsFileSystem implements FileSystemPort {
     assertDeviceRef(device);
     await this.execute(["zpool", "labelclear", "-f", device]);
   }
+}
+
+/** `zpool import`'s options: `-f` when forced, `-o readonly=on` when read-only, never both (devices 0012). */
+export function importPoolArguments(options?: ImportPoolOptions): string[] {
+  if (options === undefined) return [];
+  return "readOnly" in options ? ["-o", "readonly=on"] : ["-f"];
 }

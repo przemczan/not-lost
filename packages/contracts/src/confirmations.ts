@@ -27,7 +27,8 @@ export type ConfirmationRefusalCode = z.infer<typeof confirmationRefusalCodeSche
 /**
  * `POST /api/confirmations`: 200 with the issued confirmation; 409 `target-in-use`, `target-system`, `root-dataset`
  * or `busy`, and for a zvol `not-a-zvol`, `invalid-size`, `same-size` or `not-a-shrink` (a resize that isn't a
- * shrink); 404 `not-found`; 409 `asleep` when the target's Pool isn't imported. `disk.wipe` takes a USB disk that
+ * shrink); 404 `not-found`; 409 `asleep` when the target's Pool isn't imported, `read-only` while it is open
+ * read-only (devices 0012). `disk.wipe` takes a USB disk that
  * isn't added (409 `already-added`), so needs no Pool of NotLost's. `pool.destroy` takes one of NotLost's Pools while
  * it is imported (devices 0011), or a pool a preparation created that has no Pool yet. `pool.replaceMirrorDisk`
  * takes an imported Mirror Pool, the stored member that leaves (404 `not-found` otherwise) and a USB disk being

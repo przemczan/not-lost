@@ -55,6 +55,7 @@ beforeEach(async () => {
       requirePoolAwake: () => {
         throw new DiskError("asleep", "Only the hook runs here.");
       },
+      requirePoolWritable: () => undefined,
       leases: { touchHand: () => undefined },
     },
     audit: { record: (entry) => void harness.audit.push(entry) },

@@ -29,7 +29,7 @@ export function zvolHandlers(context: HelperContext): Handlers<ZvolOperationName
     "zvol.create": async ({ zvol, sizeBytes, sparse }) => {
       if (parentOf(zvol) === null) throw invalidArguments(`${zvol} is a pool's name: a new zvol goes inside a pool.`);
       requireZvolSize(sizeBytes);
-      const pool = await guard.knownImportedPool(poolOfDataset(zvol));
+      const pool = await guard.writableImportedPool(poolOfDataset(zvol));
       await locks.run(poolLockKey(pool.guid), async () => {
         const datasets = await fileSystem.listDatasets(pool.name);
         if (datasets.some((candidate) => candidate.name === zvol)) throw notAllowed(`${zvol} already exists.`, "name-taken");

@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { helperOperations } from "@notlost/contracts";
+import { ZfsOperationFailed } from "@notlost/host";
 import { RealZfsPort, ZfsFileSystem, type CommandResult, type CommandRunner, type StreamHandle } from "@notlost/host/real";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HelperFailure, toHelperFailure } from "../failure.ts";
-import { createTestHost, type TestHost, type TestHostOptions } from "../testing/context.ts";
+import { poolLockKey } from "../locks.ts";
+import { createTestHost, readOnlyRefusal, reopenReadOnly, type TestHost, type TestHostOptions } from "../testing/context.ts";
 import { zfsHandlers } from "./zfs.ts";
 
 const call = { signal: new AbortController().signal };
@@ -226,6 +228,89 @@ describe("pool.import and pool.importForce", () => {
     expect(await codeOf(handlers()["pool.import"]({ guid: "777" }, call))).toBe("Busy");
     release();
     await first;
+  });
+});
+
+const side = (vdevGuid: string, disk: string) => ({ vdevGuid, disk, partitionUuid: null, partitionNumber: null, wholeDisk: true });
+const importReadOnly = (guid = "777") => handlers()["pool.importReadOnly"]({ guid }, call);
+const importedNames = async () => (await host.fakes.fileSystem.listImportedPools()).map((pool) => pool.name);
+
+/** A stored two-way Mirror `backup` on leaves 21 and 22; the pool as the labels show it is `seed`'s. */
+function storedMirror(seed: { members?: ReturnType<typeof side>[]; absentMembers?: string[]; heldElsewhere?: boolean } = {}): void {
+  const { members = [side("21", "sdb")], absentMembers = ["22"], heldElsewhere = false } = seed;
+  host.fakes.zfsHost.addPool({ name: "backup", guid: "777", members, absentMembers, heldElsewhere });
+  const { poolId } = host.seedDisk({ poolName: "backup", poolGuid: "777", vdevGuid: "21" });
+  if (poolId !== null) host.seedPoolMember(poolId, "22");
+}
+
+describe("pool.importReadOnly", () => {
+  it("imports a stored Mirror's lone side read-only and notes it as the helper's", async () => {
+    storedMirror();
+    expect(await importReadOnly()).toEqual({});
+    const imported = await handlers()["pool.listImported"]({}, call);
+    expect(imported.pools.find((pool) => pool.name === "backup")).toMatchObject({ readOnly: true, absentMembers: ["22"] });
+    expect(helperOperations["pool.listImported"].result.safeParse(imported).success).toBe(true);
+    expect(host.context.guard.isKnownPoolGuid("777")).toBe(true);
+  });
+
+  it("refuses a GUID that isn't importable, such as a pool imported already", async () => {
+    expect(await codeOf(importReadOnly("999"))).toBe("NotFound");
+    expect(await codeOf(importReadOnly(tankGuid))).toBe("NotFound");
+  });
+
+  it("refuses a system pool before looking at the disks table", async () => {
+    setUp({ protectedPools: ["backup"] });
+    storedMirror();
+    await expect(importReadOnly()).rejects.toMatchObject({ code: "NotAllowed", message: "backup is a system pool." });
+    expect(await importedNames()).not.toContain("backup");
+  });
+
+  it("refuses a pool that isn't a stored Pool, even one the helper imported before", async () => {
+    host.fakes.zfsHost.addPool({ name: "backup", guid: "777", members: [side("21", "sdb")], absentMembers: ["22"] });
+    host.context.guard.noteImported("777");
+    await expect(importReadOnly()).rejects.toMatchObject({ code: "NotAllowed", message: "Pool backup is not a stored Pool." });
+  });
+
+  it("refuses a pool that isn't a two-way Mirror", async () => {
+    host.fakes.zfsHost.addPool({ name: "single", guid: "777", members: [side("21", "sdb")] });
+    host.seedDisk({ poolName: "single", poolGuid: "777", vdevGuid: "21" });
+    await expect(importReadOnly()).rejects.toMatchObject({ code: "NotAllowed", reason: "unsupported-layout" });
+    expect(await importedNames()).not.toContain("single");
+  });
+
+  it("refuses a Mirror with both sides present: it is imported as usual", async () => {
+    storedMirror({ members: [side("21", "sdb"), side("22", "sdc")], absentMembers: [] });
+    await expect(importReadOnly()).rejects.toMatchObject({
+      code: "NotAllowed",
+      message: "Pool backup doesn't have exactly one side present: only a lone side opens read-only.",
+    });
+    expect(await importedNames()).not.toContain("backup");
+  });
+
+  it("refuses a side that isn't a stored member, present or absent", async () => {
+    storedMirror({ members: [side("23", "sdb")], absentMembers: ["22"] });
+    await expect(importReadOnly()).rejects.toMatchObject({
+      code: "NotAllowed",
+      message: "Pool backup has a side 23, which isn't a stored member of it.",
+    });
+    setUp();
+    storedMirror({ members: [side("21", "sdb")], absentMembers: ["24"] });
+    expect(await codeOf(importReadOnly())).toBe("NotAllowed");
+    expect(await importedNames()).not.toContain("backup");
+  });
+
+  it("never forces: a pool held elsewhere is PoolInUseElsewhere and stays unimported", async () => {
+    storedMirror({ heldElsewhere: true });
+    expect(await codeOf(importReadOnly())).toBe("PoolInUseElsewhere");
+    expect(await importedNames()).not.toContain("backup");
+  });
+
+  it("answers Busy while the pool's lock is held", async () => {
+    storedMirror();
+    await host.context.locks.run(poolLockKey("777"), async () => {
+      expect(await codeOf(importReadOnly())).toBe("Busy");
+    });
+    expect(await importedNames()).not.toContain("backup");
   });
 });
 
@@ -560,7 +645,7 @@ class ScriptedZfsHost implements CommandRunner {
 
   private answer(argv: readonly string[]): string {
     const joined = argv.join(" ");
-    if (joined.startsWith("zpool list")) return "tank\t111\t1000\t10\t990\tONLINE\nstranger\t333\t1000\t10\t990\tONLINE\n";
+    if (joined.startsWith("zpool list")) return "tank\t111\t1000\t10\t990\tONLINE\toff\nstranger\t333\t1000\t10\t990\tONLINE\toff\n";
     if (joined.startsWith("zfs list -Hp -r -t filesystem,volume")) {
       const pool = argv.at(-1) ?? "";
       return [
@@ -581,6 +666,42 @@ class ScriptedZfsHost implements CommandRunner {
     return "";
   }
 }
+
+describe("a pool imported read-only", () => {
+  beforeEach(async () => {
+    host.fakes.zfsHost.addSnapshot({ dataset: "tank/data", name: SNAPSHOT });
+    await reopenReadOnly(host.fakes, "tank");
+  });
+
+  it("refuses a scrub, a snapshot, a hold and a release, before any host command", async () => {
+    await expect(handlers()["pool.scrub"]({ pool: "tank", action: "start" }, call)).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(handlers()["zfs.snapshot"]({ dataset: "tank/data", name: "notlost-manual-20260102T000000Z" }, call)).rejects.toMatchObject(
+      readOnlyRefusal("tank"),
+    );
+    await expect(handlers()["zfs.hold"]({ dataset: "tank/data", name: SNAPSHOT }, call)).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(handlers()["zfs.release"]({ dataset: "tank/data", name: SNAPSHOT }, call)).rejects.toMatchObject(readOnlyRefusal("tank"));
+    expect(await snapshotNames()).toEqual([SNAPSHOT]);
+  });
+
+  it("refuses a destroy of snapshots but plans a dry run", async () => {
+    const targets = [target("tank/data", SNAPSHOT)];
+    await expect(handlers()["zfs.destroySnapshots"]({ targets, dryRun: false }, call)).rejects.toMatchObject(readOnlyRefusal("tank"));
+    const { results } = await handlers()["zfs.destroySnapshots"]({ targets, dryRun: true }, call);
+    expect(results).toEqual([expect.objectContaining({ ok: true })]);
+    expect(await snapshotNames()).toEqual([SNAPSHOT]);
+  });
+
+  it("still reads it: its datasets, snapshots and status", async () => {
+    expect((await handlers()["dataset.list"]({ pool: "tank" }, call)).datasets.length).toBeGreaterThan(0);
+    expect((await handlers()["zfs.listSnapshots"]({ pool: "tank" }, call)).snapshots).toHaveLength(1);
+    expect((await handlers()["pool.status"]({ pool: "tank" }, call)).status.state).toBe("online");
+  });
+
+  it("answers the host's own refusal of a write as pool-read-only too", () => {
+    const failure = toHelperFailure(new ZfsOperationFailed("read-only", "cannot create 'tank/x': pool is read-only"));
+    expect(failure).toMatchObject({ code: "NotAllowed", reason: "pool-read-only" });
+  });
+});
 
 describe("host argv of the snapshot operations", () => {
   let runner: ScriptedZfsHost;

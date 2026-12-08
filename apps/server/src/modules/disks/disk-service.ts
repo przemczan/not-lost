@@ -155,6 +155,10 @@ class DevicesService implements DiskDevices {
     return this.#pools.requireAwake(poolId);
   }
 
+  requirePoolWritable(poolId: string): void {
+    this.#pools.requireWritable(poolId);
+  }
+
   endBrowsing(poolId: string): void {
     this.#core.leases.endKinds(poolId, ["browse"], "sleep");
   }
@@ -190,6 +194,10 @@ class DevicesService implements DiskDevices {
 
   async importAnyway(poolId: string, options: { readonly confirmed: boolean }): Promise<void> {
     await this.#pools.importAnyway(poolId, options.confirmed);
+  }
+
+  async openPoolReadOnly(poolId: string, options: { readonly confirmed: boolean }): Promise<void> {
+    await this.#pools.openReadOnly(poolId, options.confirmed);
   }
 
   destroyPool(poolId: string, confirmation: ConfirmationArgument): Promise<DestroyPoolResponse> {

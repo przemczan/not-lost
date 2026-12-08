@@ -17,6 +17,7 @@ import {
   type FileSystemPort,
   type ImportablePool,
   type ImportedPool,
+  type ImportPoolOptions,
   type MemberRef,
   type NewPool,
   type PoolMember,
@@ -82,15 +83,17 @@ export class FakeFileSystem implements FileSystemPort {
     this.failures.check("listImportedPools");
     return [...this.state.pools.values()].filter((pool) => pool.imported).map(importedPoolOf);
   }
-  async importPool(guid: string, { force = false }: { readonly force?: boolean } = {}): Promise<void> {
+  async importPool(guid: string, options?: ImportPoolOptions): Promise<void> {
     this.failures.check("importPool");
     const pool = [...this.state.pools.values()].find((candidate) => candidate.guid === guid && !candidate.imported);
     if (!pool) throw failure("not-found", `cannot import '${guid}': no such pool available`);
+    const force = options !== undefined && "force" in options;
     if (pool.heldElsewhere && !force) {
       throw new PoolInUseElsewhere(`cannot import '${pool.name}': pool was previously in use from another system.`);
     }
     pool.heldElsewhere = false;
     pool.imported = true;
+    pool.readOnly = options !== undefined && "readOnly" in options;
     for (const [name, dataset] of pool.datasets) dataset.mounted = mountsOnImport(pool.datasets, name);
   }
   async exportPool(name: string): Promise<void> {
@@ -98,6 +101,7 @@ export class FakeFileSystem implements FileSystemPort {
     const pool = this.state.requireImportedPool(name);
     for (const dataset of pool.datasets.values()) dataset.mounted = false;
     pool.imported = false;
+    pool.readOnly = false;
   }
   /**
    * An imported Single pool on the device, its root with `compression=lz4` and `atime=off`, and the device marked a
@@ -123,6 +127,7 @@ export class FakeFileSystem implements FileSystemPort {
       name,
       guid: this.state.nextGuid(),
       imported: true,
+      readOnly: false,
       heldElsewhere: false,
       devices: [disk],
       layout: "single",
@@ -153,6 +158,7 @@ export class FakeFileSystem implements FileSystemPort {
   async destroyPool(name: string): Promise<void> {
     assertExistingPoolName(name);
     this.failures.check("destroyPool");
+    this.state.refuseIfReadOnly(name, `cannot destroy '${name}'`);
     this.state.requireImportedPool(name);
     this.state.pools.delete(name);
     for (const snapshot of this.state.snapshotsOf(name)) this.state.snapshots.splice(this.state.snapshots.indexOf(snapshot), 1);
@@ -170,6 +176,7 @@ export class FakeFileSystem implements FileSystemPort {
     assertMemberRef(existingMember);
     assertDeviceRef(newDevice);
     this.failures.check("attachMirrorDevice");
+    this.state.refuseIfReadOnly(name, `cannot attach ${newDevice} to ${existingMember}`);
     const pool = this.state.requireImportedPool(name);
     const command = `cannot attach ${newDevice} to ${existingMember}`;
     if (!pool.members.some((member) => member.vdevGuid === existingMember)) {
@@ -197,6 +204,7 @@ export class FakeFileSystem implements FileSystemPort {
     assertMemberRef(oldMember);
     assertDeviceRef(newDevice);
     this.failures.check("replaceMirrorDevice");
+    this.state.refuseIfReadOnly(name, `cannot replace ${oldMember} with ${newDevice}`);
     const pool = this.state.requireImportedPool(name);
     const present = pool.members.some((member) => member.vdevGuid === oldMember);
     const missing = pool.absentMembers.includes(oldMember);
@@ -272,6 +280,7 @@ export class FakeFileSystem implements FileSystemPort {
   }
   async startScrub(name: string): Promise<void> {
     this.failures.check("startScrub");
+    this.state.refuseIfReadOnly(name, `cannot scrub ${name}`);
     const pool = this.state.requireImportedPool(name);
     if (pool.scan?.state === "running") {
       if (pool.scan.kind === "resilver") throw failure("busy", `cannot scrub ${name}: currently resilvering`);
@@ -331,6 +340,7 @@ export class FakeFileSystem implements FileSystemPort {
   async createDataset(name: string, properties: DatasetPropertyChanges = {}): Promise<void> {
     assertPropertyValues(name, properties);
     this.failures.check("createDataset");
+    this.state.refuseIfReadOnly(poolOf(name), `cannot create '${name}'`);
     const invalid = invalidDatasetName(name);
     if (invalid !== null) throw failure("unknown", `cannot create '${name}': ${invalid}`);
     const pool = this.state.pools.get(poolOf(name));
@@ -362,6 +372,7 @@ export class FakeFileSystem implements FileSystemPort {
   async createZvol(name: string, sizeBytes: number, { sparse }: { readonly sparse: boolean }): Promise<void> {
     assertZvolSize(name, sizeBytes);
     this.failures.check("createZvol");
+    this.state.refuseIfReadOnly(poolOf(name), `cannot create '${name}'`);
     const invalid = invalidDatasetName(name);
     if (invalid !== null) throw failure("unknown", `cannot create '${name}': ${invalid}`);
     const pool = this.state.pools.get(poolOf(name));
@@ -389,6 +400,7 @@ export class FakeFileSystem implements FileSystemPort {
   async resizeZvol(name: string, sizeBytes: number): Promise<void> {
     assertZvolSize(name, sizeBytes);
     this.failures.check("resizeZvol");
+    this.state.refuseIfReadOnly(poolOf(name), `cannot set property for '${name}'`);
     const zvol = this.state.findDataset(name);
     if (zvol === undefined) throw failure("not-found", `cannot open '${name}': dataset does not exist`);
     if (zvol.type !== "zvol" || zvol.sizeBytes === null) throw new InvalidDatasetTarget(name, "is not a zvol");
@@ -415,6 +427,7 @@ export class FakeFileSystem implements FileSystemPort {
   async setProperties(name: string, changes: DatasetPropertyChanges): Promise<void> {
     assertPropertyValues(name, changes);
     this.failures.check("setProperties");
+    this.state.refuseIfReadOnly(poolOf(name), `cannot set property for '${name}'`);
     const pool = this.state.pools.get(poolOf(name));
     const dataset = this.state.findDataset(name);
     if (pool === undefined || dataset === undefined) throw failure("not-found", `cannot open '${name}': dataset does not exist`);
@@ -441,6 +454,7 @@ export class FakeFileSystem implements FileSystemPort {
    */
   async renameDataset(name: string, newName: string): Promise<void> {
     this.failures.check("renameDataset");
+    this.state.refuseIfReadOnly(poolOf(name), `cannot rename '${name}'`);
     const pool = this.state.pools.get(poolOf(name));
     const source = this.state.findDataset(name);
     if (pool === undefined || source === undefined) throw failure("not-found", `cannot open '${name}': dataset does not exist`);
@@ -483,6 +497,7 @@ export class FakeFileSystem implements FileSystemPort {
   async destroy(name: string, { dryRun }: { readonly dryRun: boolean }): Promise<DestroyOutcome> {
     assertDestroyTarget(name);
     this.failures.check("destroy");
+    if (!dryRun) this.state.refuseIfReadOnly(poolOf(name), `cannot destroy '${name}'`);
     const pool = this.state.pools.get(poolOf(name));
     if (pool === undefined || this.state.findDataset(name) === undefined)
       return failedDestroy(`cannot open '${name}': dataset does not exist`);
@@ -546,10 +561,11 @@ const isReplacing = (pool: FakePool, vdevGuid: string) =>
 const isDegraded = (pool: FakePool) => pool.absentMembers.length > 0 || pool.replacements.some((replacement) => replacement.oldMissing);
 
 function importedPoolOf(pool: FakePool): ImportedPool {
-  const { name, guid, devices, layout, members, absentMembers } = pool;
+  const { name, guid, devices, layout, members, absentMembers, readOnly } = pool;
   return {
     name,
     guid,
+    readOnly,
     devices,
     layout,
     members: [...members],

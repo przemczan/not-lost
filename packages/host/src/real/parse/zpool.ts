@@ -1,5 +1,5 @@
 import type { ImportablePool, ImportedPool } from "../../ports/fileSystem.ts";
-import { parseCount, required, tabRows } from "./text.ts";
+import { parseCount, parseOnOff, required, tabRows } from "./text.ts";
 
 const VDEV_LINE = /^\t(\s*)(\S.*?)\s+(ONLINE|DEGRADED|FAULTED|OFFLINE|UNAVAIL|REMOVED|AVAIL|INUSE)\b(.*)$/;
 
@@ -108,16 +108,17 @@ export function parsePoolStatusVdevs(output: string): Map<string, ParsedPoolTree
   );
 }
 
-export const ZPOOL_LIST_COLUMNS = "name,guid,size,allocated,free,health";
+export const ZPOOL_LIST_COLUMNS = "name,guid,size,allocated,free,health,readonly";
 
-/** Parses `zpool list -Hp -o name,guid,size,allocated,free,health`. */
+/** Parses `zpool list -Hp -o name,guid,size,allocated,free,health,readonly`. */
 export function parseImportedPools(output: string): Omit<ImportedPool, "devices" | "layout" | "members" | "absentMembers">[] {
-  return tabRows(output, 6).map(([name, guid, size, allocated, free, health]) => ({
+  return tabRows(output, 7).map(([name, guid, size, allocated, free, health, readOnly]) => ({
     name: required(name),
     guid: required(guid),
     sizeBytes: parseCount(required(size)),
     allocatedBytes: parseCount(required(allocated)),
     freeBytes: parseCount(required(free)),
     health: required(health),
+    readOnly: parseOnOff(required(readOnly)),
   }));
 }

@@ -242,6 +242,7 @@ export type RetentionPreview = z.infer<typeof retentionPreviewSchema>;
  * The `code` of a snapshot request's error answer. Besides these, a disk that isn't usable answers its problem
  * code (such as `locked`) with 409, and an unknown disk 404 `not-found`.
  * - `asleep`: the pool isn't imported, also when it was exported between the check and the `zfs` call.
+ * - `read-only`: the pool is open read-only, so no snapshot is taken, removed, protected or pruned (devices 0012).
  * - `disk-busy`: the helper is busy with another operation on the pool.
  * - `zfs-failed`: `zfs` refused; the message is its own.
  * - `confirmation-required`: a retention save lowers a count without `confirmLowering`, or a request touches an
@@ -251,6 +252,7 @@ export type RetentionPreview = z.infer<typeof retentionPreviewSchema>;
  */
 export const snapshotErrorCodes = [
   "asleep",
+  "read-only",
   "disk-busy",
   "zfs-failed",
   "helper-unavailable",

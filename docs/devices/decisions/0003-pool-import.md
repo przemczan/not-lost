@@ -18,6 +18,7 @@ The pool is imported without force. If another system holds it, the run fails, a
 - If ZFS reports the pool in use by another system, the wake fails with that message and the runs fail with it.
 - The disk shows "Import anyway". It asks for confirmation, writes an audit-log entry, and imports with force once. Later scheduled runs then work without it.
 - Import anyway takes or touches the `hand` lease ([0004](0004-operation-queue-and-leases.md)). It is allowed only while the disk's problem is "pool in use elsewhere", and only with `confirmed: true`.
+- A read-only import of a stale Mirror Disk is never forced ([0012](0012-opening-a-stale-mirror-disk-read-only.md)). If another system holds the pool, it fails with the same "pool in use elsewhere" problem.
 - The audit entry `pool-import-anyway` is written on success and on failure. It holds the pool name, the GUID and ZFS's message.
 
 ## Consequences

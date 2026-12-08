@@ -71,6 +71,17 @@ describe("Properties drawer", () => {
     expect(save().disabled).toBe(true);
   });
 
+  it("shows the properties of a Pool open read-only, with every control and Save changes disabled", async () => {
+    await openDrawer({}, "tank/backups", { ...imported, readOnly: { otherDiskFound: false } });
+
+    expect(drawer().getByText("The pool is open read-only: its properties show, but can't be changed now.")).toBeTruthy();
+    expect(select("Compression").value).toBe("lz4");
+    expect(select("Compression").disabled).toBe(true);
+    expect(textbox("Mountpoint").disabled).toBe(true);
+    expect(control("switch", "Access time").disabled).toBe(true);
+    expect(save().disabled).toBe(true);
+  });
+
   it("shows loading, then the error with Try again, which loads again", async () => {
     let count = 0;
     let release: ((response: Response) => void) | undefined;

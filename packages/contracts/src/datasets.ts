@@ -4,7 +4,8 @@ import { datasetNameSchema } from "./helper/names.ts";
 import { datasetPropertiesSchema, newDatasetPropertiesSchema, someDatasetPropertyChangesSchema } from "./helper/properties.ts";
 
 /**
- * Why a dataset change was refused (devices 0008). `asleep`: the Pool isn't imported. `run-active`: a run uses the
+ * Why a dataset change was refused (devices 0008). `asleep`: the Pool isn't imported. `read-only`: the Pool is open
+ * read-only (devices 0012). `run-active`: a run uses the
  * Pool. `browse-open`: the Pool is browsed and the request didn't end browsing. `busy`: the helper found the Pool in
  * use. `name-taken`, `folder-not-empty`, `not-found` and `root-dataset` as their names say; `invalid-name`: a name
  * outside the Pool or below itself. `root-mountpoint`, `mountpoint-not-allowed` and `property-not-applicable` are
@@ -13,6 +14,7 @@ import { datasetPropertiesSchema, newDatasetPropertiesSchema, someDatasetPropert
  */
 export const datasetErrorCodes = [
   "asleep",
+  "read-only",
   "run-active",
   "browse-open",
   "busy",

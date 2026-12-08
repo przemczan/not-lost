@@ -44,7 +44,7 @@ import { SnapshotError, type RetentionService, type SnapshotService, type Viewed
 export interface SnapshotServiceOptions {
   readonly database: Database;
   readonly helper: HelperClient;
-  readonly disks: Pick<DiskDevices, "requirePoolAwake"> & { readonly leases: Pick<PoolLeases, "touchHand"> };
+  readonly disks: Pick<DiskDevices, "requirePoolAwake" | "requirePoolWritable"> & { readonly leases: Pick<PoolLeases, "touchHand"> };
   readonly audit: Pick<AuditLog, "record">;
   readonly clock: Clock;
   /** The run engine the after-run snapshot and prune register on; none in tests of the manual actions alone. */
@@ -127,7 +127,7 @@ class Snapshots implements SnapshotService {
 
   async create(poolId: string, body: CreateSnapshotBody): Promise<SnapshotSummary> {
     const label = checkedLabel(body.label);
-    return await this.#act(poolId, { touch: true }, async (pool) => {
+    return await this.#act(poolId, { touch: true, writes: true }, async (pool) => {
       existingPath(await readPoolDatasets(this.#env.helper, pool.pool), pool.pool, body.dataset);
       const name = snapshotName("manual", this.#env.clock());
       await this.#env.helper.call("zfs.snapshot", { dataset: body.dataset, name, ...(label === null ? {} : { label }) });
@@ -142,15 +142,15 @@ class Snapshots implements SnapshotService {
   }
 
   remove(poolId: string, request: SnapshotNamesBody): ReturnType<SnapshotService["remove"]> {
-    return this.#act(poolId, { touch: true }, (pool) => removeSnapshots(this.#env, pool, request));
+    return this.#act(poolId, { touch: true, writes: true }, (pool) => removeSnapshots(this.#env, pool, request));
   }
 
   protect(poolId: string, request: SnapshotNamesBody): ReturnType<SnapshotService["protect"]> {
-    return this.#act(poolId, { touch: true }, (pool) => setProtection(this.#env, pool, request, true));
+    return this.#act(poolId, { touch: true, writes: true }, (pool) => setProtection(this.#env, pool, request, true));
   }
 
   unprotect(poolId: string, request: SnapshotNamesBody): ReturnType<SnapshotService["unprotect"]> {
-    return this.#act(poolId, { touch: true }, (pool) => setProtection(this.#env, pool, request, false));
+    return this.#act(poolId, { touch: true, writes: true }, (pool) => setProtection(this.#env, pool, request, false));
   }
 
   registerViewedProvider(provider: ViewedProvider): () => void {
@@ -182,13 +182,19 @@ class Snapshots implements SnapshotService {
 
   /**
    * A request on an imported Pool: it touches the hand lease when asked, and its helper calls run under the Pool's mutex.
-   * Whatever it throws comes out as a `SnapshotError`.
+   * One that `writes` is refused while the Pool is open read-only (devices 0012). Whatever it throws comes out as a
+   * `SnapshotError`.
    */
-  async #act<T>(poolId: string, options: { readonly touch: boolean }, work: (pool: ImportedPool) => Promise<T>): Promise<T> {
+  async #act<T>(
+    poolId: string,
+    options: { readonly touch: boolean; readonly writes?: true },
+    work: (pool: ImportedPool) => Promise<T>,
+  ): Promise<T> {
     let name: string | null = null;
     try {
       const pool: ImportedPool = { poolId, pool: this.#disks.requirePoolAwake(poolId).poolName };
       name = pool.pool;
+      if (options.writes === true) this.#disks.requirePoolWritable(poolId);
       if (options.touch) this.#disks.leases.touchHand(poolId);
       return await this.#env.mutex.run(poolId, () => work(pool));
     } catch (error) {

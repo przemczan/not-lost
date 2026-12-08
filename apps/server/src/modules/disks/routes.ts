@@ -34,6 +34,7 @@ import {
   importAnywayRoute,
   listDisksRoute,
   listUsbDisksRoute,
+  openReadOnlyRoute,
   poolIdParamsSchema,
   scrubPoolRoute,
   sleepDiskRoute,
@@ -78,6 +79,7 @@ const refusalStatus: Partial<Record<DiskErrorCode, 400 | 404 | 409>> = {
   "scrub-running": 409,
   resilvering: 409,
   asleep: 409,
+  "read-only": 409,
   "not-applicable": 409,
   "unknown-disk": 404,
   "unknown-pool": 404,
@@ -500,6 +502,23 @@ export function registerDiskRoutes(app: FastifyInstance, disks: DiskDevices, opt
     handler: async (request, reply) => {
       try {
         await startInBackground(app, disks.importAnyway(request.params.poolId, request.body));
+        void reply.code(202).send(undefined);
+        return undefined;
+      } catch (error) {
+        refuse(reply, error);
+        return undefined;
+      }
+    },
+  });
+
+  typed.route({
+    method: openReadOnlyRoute.method,
+    url: openReadOnlyRoute.path,
+    schema: { params: poolIdParamsSchema, body: openReadOnlyRoute.body, response: acceptedSchemas },
+    errorHandler: answerValidation,
+    handler: async (request, reply) => {
+      try {
+        await startInBackground(app, disks.openPoolReadOnly(request.params.poolId, request.body));
         void reply.code(202).send(undefined);
         return undefined;
       } catch (error) {

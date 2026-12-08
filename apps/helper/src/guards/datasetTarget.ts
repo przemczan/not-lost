@@ -26,11 +26,12 @@ export class DatasetTargetGuard {
   }
 
   /**
-   * A [known dataset](helper-spec) that isn't the root dataset (`root-dataset`). `Busy` while the pool has a run or
-   * a file stream; `target-in-use` when it or anything below it is mounted elsewhere or a zvol below it is in use.
+   * A [known dataset](helper-spec) on a pool not imported read-only (`pool-read-only`) that isn't the root dataset
+   * (`root-dataset`). `Busy` while the pool has a run or a file stream; `target-in-use` when it or anything below it is
+   * mounted elsewhere or a zvol below it is in use.
    */
   async datasetTarget(name: string): Promise<KnownDataset> {
-    const known = await this.options.guard.knownDataset(name);
+    const known = await this.options.guard.knownDataset(name, { write: true });
     if (parentOf(name) === null) {
       throw notAllowed(`${name} is the pool's root dataset: only destroying the pool removes it.`, "root-dataset");
     }

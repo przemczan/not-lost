@@ -63,8 +63,15 @@ const poolStateBadges: Record<PoolState, PoolBadgeContent> = {
   "not-imported": { label: "Not imported", tone: "neutral" },
 };
 
-/** The Pool's state badge: its problem, else Resilvering, Degraded, Imported or Not imported. */
-export function poolStateBadge(pool: Pick<PoolSummary, "problem" | "scan" | "state">): PoolBadgeContent {
+/** Why a write to a Pool open read-only is disabled (devices 0012). */
+export const READ_ONLY_REASON = "The pool is open read-only";
+
+/**
+ * The Pool's state badge: Read-only while it is open read-only (its `stale-mirror-disk` stays meanwhile), else its
+ * problem, else Resilvering, Degraded, Imported or Not imported.
+ */
+export function poolStateBadge(pool: Pick<PoolSummary, "problem" | "readOnly" | "scan" | "state">): PoolBadgeContent {
+  if (pool.readOnly !== null) return { label: "Read-only", tone: "info" };
   if (pool.problem !== null) {
     const code = pool.problem.code;
     return { label: poolProblemLabels[code] ?? problemLabels[code], tone: poolProblemTones[code] ?? "danger" };

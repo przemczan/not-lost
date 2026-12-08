@@ -58,7 +58,7 @@ class Datasets implements DatasetService {
   }
 
   getProperties(poolId: string, dataset: string): Promise<DatasetPropertiesResponse> {
-    return this.#change(poolId, { refusedBy: "nothing" }, (pool) => this.#readProperties(pool, dataset));
+    return this.#change(poolId, { refusedBy: "nothing", readsOnly: true }, (pool) => this.#readProperties(pool, dataset));
   }
 
   setProperties(poolId: string, body: SetDatasetPropertiesBody): Promise<DatasetPropertiesResponse> {

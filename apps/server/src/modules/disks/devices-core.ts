@@ -16,7 +16,7 @@ import {
 import type { Clock } from "../../clock.ts";
 import type { HelperClient } from "../../helper/index.ts";
 import type { AuditLog } from "../audit/audit-log.ts";
-import { deriveDiskState, derivePool, toDetail } from "./disk-state.ts";
+import { deriveDiskState, derivePool, findInSnapshot, toDetail } from "./disk-state.ts";
 import { isPersistedProblem } from "./errors.ts";
 import { LeaseBook } from "./leases.ts";
 import { disksOfPool, poolsOfDisk } from "./links.ts";
@@ -93,11 +93,16 @@ export class DevicesCore {
   }
 
   pool(pool: PoolRow): PoolSummary {
-    const members = listPoolMembers(this.db, pool.id).map((member) => ({
-      ...member,
-      diskLabel: member.diskId === null ? null : (getDisk(this.db, member.diskId)?.label ?? null),
-    }));
-    return derivePool({ pool, members, snapshot: this.presence.snapshot, leases: this.leases, scan: this.scans.get(pool.id) ?? null });
+    const { snapshot } = this.presence;
+    const members = listPoolMembers(this.db, pool.id).map((member) => {
+      const disk = member.diskId === null ? undefined : getDisk(this.db, member.diskId);
+      return {
+        ...member,
+        diskLabel: disk?.label ?? null,
+        diskFound: disk !== undefined && findInSnapshot(disk, snapshot).kind !== "notFound",
+      };
+    });
+    return derivePool({ pool, members, snapshot, leases: this.leases, scan: this.scans.get(pool.id) ?? null });
   }
 
   disk(disk: DiskRow): DiskDetail {

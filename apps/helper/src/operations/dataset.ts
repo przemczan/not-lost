@@ -66,7 +66,7 @@ export function datasetHandlers(context: HelperContext): Handlers<DatasetOperati
       const { dataset } = args;
       const properties = portChanges(args.properties ?? {});
       if (parentOf(dataset) === null) throw invalidArguments(`${dataset} is a pool's name: a new dataset goes inside a pool.`);
-      const pool = await guard.knownImportedPool(poolOfDataset(dataset));
+      const pool = await guard.writableImportedPool(poolOfDataset(dataset));
       requireOfferedCompression(properties.compression, fileSystem.compressionAlgorithms());
       const { mountpoint } = properties;
       const given = mountpoint !== undefined && mountpoint !== "inherit";
@@ -93,7 +93,7 @@ export function datasetHandlers(context: HelperContext): Handlers<DatasetOperati
       const changes = portChanges(args.changes);
       const pool = await guard.knownImportedPool(poolOfDataset(dataset));
       await locks.run(poolLockKey(pool.guid), async () => {
-        const known = await guard.knownDataset(dataset);
+        const known = await guard.knownDataset(dataset, { write: true });
         const entries = propertyChangeEntries(changes);
         for (const [property] of entries) {
           if (!propertyAppliesTo(property, known.dataset.type)) {

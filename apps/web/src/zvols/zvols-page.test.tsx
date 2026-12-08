@@ -53,6 +53,23 @@ describe("Pool › Zvols", () => {
     expect((await openMenu(ZVOL)).map((item) => item.textContent)).toEqual(["Properties", "Resize", "Rename", "Destroy"]);
   });
 
+  it("disables New zvol and every change in the menus while the Pool is open read-only, saying why", async () => {
+    serve(makePoolDetail({ state: "imported", readOnly: { otherDiskFound: false } }), withZvols);
+    renderApp("/pools/p1/zvols");
+
+    const create = await screen.findByRole<HTMLButtonElement>("button", { name: "New zvol" });
+    expect(create.disabled).toBe(true);
+    expect(screen.getAllByRole("tooltip", { hidden: true }).map((tip) => tip.textContent)).toContain("The pool is open read-only");
+    const items = await openMenu(ZVOL);
+    expect(within(screen.getByRole("menu")).getByText("The pool is open read-only")).toBeTruthy();
+    expect(items.map((item) => [item.textContent, item.hasAttribute("disabled")])).toEqual([
+      ["Properties", false],
+      ["Resize", true],
+      ["Rename", true],
+      ["Destroy", true],
+    ]);
+  });
+
   it("says when the Pool has no zvols, with New zvol", async () => {
     serve(imported, filesystems);
     renderApp("/pools/p1/zvols");

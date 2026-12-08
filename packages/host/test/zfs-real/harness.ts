@@ -159,6 +159,11 @@ export async function realZfsHarness(): Promise<ZfsHarness> {
       await pools.fileSystem.importPool(guid);
       return name;
     },
+    async createReadOnlyPool() {
+      const { name, guid } = await pools.createExportedPool();
+      await pools.fileSystem.importPool(guid, { readOnly: true });
+      return name;
+    },
     createClone: pools.createClone,
     cleanup: pools.cleanup,
   };

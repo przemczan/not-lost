@@ -118,6 +118,8 @@ export const importedPoolSchema = z.strictObject({
   members: z.array(hostPoolMemberSchema).readonly(),
   /** The vdev GUIDs of the leaves in the label's top-level mirror that have no device present (devices 0007). */
   absentMembers: z.array(z.string()).readonly(),
+  /** The pool's `readonly` property: imported with `readonly=on` (devices 0012). */
+  readOnly: z.boolean(),
 });
 
 /** A pool's or a member's state, in ZFS's words (platform 0015). */
@@ -382,7 +384,9 @@ const destroyResultSchema = z.strictObject({
   name: z.string(),
   ok: z.boolean(),
   message: z.string().nullable(),
-  reason: z.enum(["busy", "dependent-clones", "exists", "held", "no-such-hold", "not-found", "in-use-elsewhere", "unknown"]).nullable(),
+  reason: z
+    .enum(["busy", "dependent-clones", "exists", "held", "no-such-hold", "not-found", "in-use-elsewhere", "read-only", "unknown"])
+    .nullable(),
   candidates: z.array(z.string()),
   reclaimBytes: z.number(),
 });
@@ -502,6 +506,11 @@ export const helperOperations = {
     z.strictObject({ ok: z.boolean(), message: z.string().nullable(), vdevGuid: z.string().nullable() }),
   ),
   "pool.importForce": operation("unary", true, guid, nothing),
+  /**
+   * `zpool import -o readonly=on`, never `-f`, of a stored two-way Mirror with only one stored side present and the
+   * other absent (helper spec, pool.importReadOnly; devices 0012).
+   */
+  "pool.importReadOnly": operation("unary", true, guid, nothing),
   "pool.export": operation("unary", true, pool, nothing),
   /** Reads only, so it never wakes a disk; an imported pool only (helper spec, pool.status). */
   "pool.status": operation("unary", false, pool, z.strictObject({ status: hostPoolStatusSchema })),

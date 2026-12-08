@@ -22,3 +22,8 @@ export function required(value: string | undefined): string {
   if (value === undefined) throw new Error("Missing value in parsed output");
   return value;
 }
+
+export function parseOnOff(text: string): boolean {
+  if (text === "on" || text === "off") return text === "on";
+  throw new Error(`Not on or off: ${text}`);
+}

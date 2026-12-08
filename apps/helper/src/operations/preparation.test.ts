@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CONFIRMATION_LIFETIME_MS } from "../confirmations.ts";
 import { usbLockKey } from "../locks.ts";
 import { writeBlockTree, type BlockTreeSeed } from "../testing/blockTree.ts";
-import { createFakes, createTestHost, type HelperFakes, type TestHost } from "../testing/context.ts";
+import { createFakes, createTestHost, readOnlyRefusal, reopenReadOnly, type HelperFakes, type TestHost } from "../testing/context.ts";
 import { refusalOf } from "../testing/datasetHost.ts";
 import { confirmationHandlers } from "./confirmation.ts";
 import { preparationHandlers } from "./preparation.ts";
@@ -450,6 +450,15 @@ describe("pool.destroy", () => {
     const guid = fakes.zfsHost.addPool({ name: "tank", imported: true, devices: ["sdx", "sda"] });
     host.seedDisk({ ...USB, poolName: "tank", poolGuid: guid });
     expect(await refusalOf(destroyPool("tank", { id: crypto.randomUUID(), typed: "tank" }))).toBe("NotAllowed/target-system");
+  });
+
+  it("refuses a known pool imported read-only (pool-read-only), issuing nothing", async () => {
+    const guid = fakes.zfsHost.addPool({ name: "tank", imported: true, devices: ["sdx"] });
+    host.seedDisk({ ...USB, poolName: "tank", poolGuid: guid });
+    await reopenReadOnly(fakes, "tank");
+    await expect(issue("pool.destroy", "tank")).rejects.toMatchObject(readOnlyRefusal("tank"));
+    await expect(destroyPool("tank", { id: crypto.randomUUID(), typed: "tank" })).rejects.toMatchObject(readOnlyRefusal("tank"));
+    expect((await fakes.fileSystem.listImportedPools()).map((pool) => pool.name)).toEqual(["tank"]);
   });
 
   it("is Busy while a run or a file stream uses the pool", async () => {

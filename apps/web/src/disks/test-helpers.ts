@@ -147,6 +147,7 @@ export function makePool(overrides: Partial<PoolSummary> = {}): PoolSummary {
     space: null,
     leases: [],
     scan: null,
+    readOnly: null,
     ...overrides,
   };
 }

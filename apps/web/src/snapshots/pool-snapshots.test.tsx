@@ -201,6 +201,19 @@ describe("Pool › Snapshots", () => {
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Select all snapshots" }).indeterminate).toBe(true);
   });
 
+  it("disables Take, Remove, Protect and Unprotect while the pool is open read-only, keeping Browse and Edit retention", async () => {
+    api({}, makePoolDetail({ state: "imported", readOnly: { otherDiskFound: false } }));
+    renderApp("/pools/p1/snapshots");
+    await screen.findByRole("table", { name: "Snapshots" });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all snapshots" }));
+    for (const name of ["Take snapshot", "Remove selected", "Protect selected", `Protect ${auto.name}`, `Unprotect ${held.name}`])
+      expect(button(name).disabled).toBe(true);
+    expect(screen.getAllByRole("tooltip", { hidden: true }).map((tip) => tip.textContent)).toContain("The pool is open read-only");
+    expect(rowOf(auto.name).getByRole("link", { name: `Browse ${auto.name}` })).toBeTruthy();
+    expect(button("Edit retention").disabled).toBe(false);
+  });
+
   it("offers the whole pool and every dataset by its path in the Scope picker", async () => {
     api();
     renderApp("/pools/p1/snapshots");

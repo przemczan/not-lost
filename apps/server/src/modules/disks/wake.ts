@@ -2,7 +2,7 @@ import type { HostPoolMember } from "@notlost/contracts";
 import type { DiskRow, NewPoolMember, PoolMemberRow, PoolRow } from "@notlost/core";
 import { HelperError } from "../../helper/index.ts";
 import { toDiskError } from "./errors.ts";
-import { incompleteMessage, staleMessage, unknownMemberMessage } from "./mirror-problems.ts";
+import { incompleteMessage, NOT_STALE_ALONE_MESSAGE, staleMessage, staleSideAlone, unknownMemberMessage } from "./mirror-problems.ts";
 import type { WakeEnv } from "./operations.ts";
 import type { ImportedPool } from "./presence.ts";
 import { findDisk, memberOnDevice, type UsbDevice } from "./recognition.ts";
@@ -36,9 +36,14 @@ export interface WakeResult extends Omit<AwakePool, "poolId"> {
   readonly missing: readonly string[];
 }
 
+/**
+ * How the Pool is imported: `force`, the user confirmed the pool is not in use elsewhere (devices 0003); `read-only`, a
+ * Mirror's stale side alone, opened by hand so its files can be read (devices 0012).
+ */
+export type WakeMode = "normal" | "force" | "read-only";
+
 export interface WakeOptions {
-  /** Imports with force: the user confirmed the pool is not in use elsewhere (devices 0003). */
-  readonly force: boolean;
+  readonly mode: WakeMode;
 }
 
 interface FoundDisk {
@@ -51,17 +56,21 @@ interface FoundDisk {
  * Wakes a Pool (devices 0002, 0007): find each of its Disks, bind each one that isn't bound, wait until the Pool's GUID
  * is listed (a Mirror's with both members, up to the wake limit), fill its members' unknown facts, check its layout and
  * members, import it, degraded when a Mirror's member is missing, and mount its own datasets. Only this Pool is
- * imported. It saves nothing itself; a failure is a `DiskError` and the Disks stay as far along as they got.
+ * imported. Read-only, it binds only the stale side's Disk, never waits for the other, and imports nothing else
+ * (devices 0012). It saves nothing itself; a failure is a `DiskError` and the Disks stay as far along as they got.
  */
-export async function performPoolWake(env: PoolWakeEnv, { pool, disks }: WakeTarget, { force }: WakeOptions): Promise<WakeResult> {
+export async function performPoolWake(env: PoolWakeEnv, { pool, disks }: WakeTarget, { mode }: WakeOptions): Promise<WakeResult> {
   if (disks.length === 0) throw new DiskError("failed", `Pool ${pool.name} is on no added disk.`);
   env.step("finding");
   const [{ devices }, { pools: imported }] = await Promise.all([env.helper.call("usb.list", {}), env.helper.call("pool.listImported", {})]);
   const listed = imported.find((candidate) => candidate.guid === pool.guid);
+  const readOnly = mode === "read-only";
+  if (readOnly && listed !== undefined) throw new DiskError("not-applicable", `Pool ${pool.name} is imported already.`);
   // Devices 0007: a Mirror with a side on no added Disk is never woken, so nothing is bound for it. One imported
   // already, as while Add a mirror disk waits for Add disk, goes on being used (devices spec).
   if (listed === undefined && env.storedMembers().some(isWaiting)) throw new DiskError("pool-incomplete", incompleteMessage(pool.name));
   const found = locateAll(pool, disks, devices);
+  if (readOnly) requireStaleSideAlone(pool, env.storedMembers(), new Set(found.map((entry) => entry.disk.id)));
   let missing: readonly string[];
   if (listed === undefined) {
     const unbound = found.filter((entry) => !entry.device.bound);
@@ -69,12 +78,12 @@ export async function performPoolWake(env: PoolWakeEnv, { pool, disks }: WakeTar
     for (const entry of unbound) await bind(env, entry.busId);
     env.step("waiting-for-pool");
     // A Mirror waits for the member of each Disk found; one whose Disk isn't plugged in isn't waited for.
-    const importable = await waitForPool(env, pool.guid, force, pool.layout === "mirror" ? found.length : 0);
-    missing = await checkListing(env, pool, importable, { imported: false });
+    const importable = await waitForPool(env, pool.guid, mode === "force", pool.layout === "mirror" ? found.length : 0);
+    missing = await checkListing(env, pool, importable, { imported: false, readOnly });
     env.step("importing");
-    await importPool(env, pool.guid, force);
+    await importPool(env, pool.guid, mode);
   } else {
-    missing = await checkListing(env, pool, listed, { imported: true });
+    missing = await checkListing(env, pool, listed, { imported: true, readOnly: false });
   }
   env.step("mounting");
   return { ...(await mountOwnDatasets(env, pool.guid, found)), missing };
@@ -114,13 +123,13 @@ interface PoolListing {
  * What the host lists of the Pool, before it is imported or mounted (devices 0006, 0007): each Disk's member fills the
  * stored one's unknown facts; a migrated Single Pool that is a Mirror is stored as one; a layout NotLost doesn't manage,
  * a member it doesn't know or a stale Mirror Disk alone stops the wake. Returns the vdev GUIDs of the Mirror's members
- * that are missing, so the Pool imports degraded.
+ * that are missing, so the Pool imports degraded; none read-only, where the stale side must be the only one listed.
  */
 async function checkListing(
   env: PoolWakeEnv,
   pool: PoolRow,
   listing: PoolListing,
-  { imported }: { readonly imported: boolean },
+  { imported, readOnly }: { readonly imported: boolean; readonly readOnly: boolean },
 ): Promise<readonly string[]> {
   // Bound since the first look: the devices list their block devices now.
   const { devices } = await env.helper.call("usb.list", {});
@@ -147,7 +156,25 @@ async function checkListing(
   // A stored Mirror listed as anything else was changed outside NotLost.
   if (layout !== listing.layout) throw new DiskError("unknown-member", unknownMemberMessage(listing.name));
   checkMembers(listing, stored, disks, devices);
+  if (readOnly) {
+    requireStaleListedAlone(listing, stored);
+    return [];
+  }
   return layout === "mirror" ? missingMembers(listing, stored, disks) : [];
+}
+
+/** Read-only (devices 0012): the Disk of a stored Mirror's stale side is the only one of its Disks found. */
+function requireStaleSideAlone(pool: PoolRow, stored: readonly PoolMemberRow[], found: ReadonlySet<string>): void {
+  const alone = pool.layout === "mirror" && staleSideAlone(stored, (diskId) => found.has(diskId)) !== undefined;
+  if (!alone) throw new DiskError("not-applicable", NOT_STALE_ALONE_MESSAGE);
+}
+
+/** Read-only (devices 0012): the host lists the stale side's member alone, as present. */
+function requireStaleListedAlone(listing: PoolListing, stored: readonly PoolMemberRow[]): void {
+  const listed = new Set(listing.members.map((member) => member.vdevGuid));
+  const present = stored.filter((member) => member.vdevGuid !== null && listed.has(member.vdevGuid));
+  const [stale] = present;
+  if (present.length !== 1 || stale?.missingSince === null) throw new DiskError("not-applicable", NOT_STALE_ALONE_MESSAGE);
 }
 
 /**
@@ -253,9 +280,11 @@ async function waitForPool(env: PoolWakeEnv, poolGuid: string, force: boolean, e
   }
 }
 
-async function importPool(env: PoolWakeEnv, guid: string, force: boolean): Promise<void> {
+const importOperations = { normal: "pool.import", force: "pool.importForce", "read-only": "pool.importReadOnly" } as const;
+
+async function importPool(env: PoolWakeEnv, guid: string, mode: WakeMode): Promise<void> {
   try {
-    await env.mutate(() => env.helper.call(force ? "pool.importForce" : "pool.import", { guid }));
+    await env.mutate(() => env.helper.call(importOperations[mode], { guid }));
   } catch (error) {
     throw toDiskError(error);
   }

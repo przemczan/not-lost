@@ -178,6 +178,18 @@ describe("Pool › Sync jobs", () => {
     expect(within(table).getByRole("button", { name: "Run Music now" })).toBeTruthy();
   });
 
+  it("disables Run now while the pool is open read-only, saying why", async () => {
+    api({
+      "GET /api/pools/p1": () => Response.json(makePoolDetail({ state: "imported", readOnly: { otherDiskFound: false } })),
+      "GET /api/jobs": jobs(makeJob()),
+    });
+    renderApp("/pools/p1/jobs");
+
+    const table = within(await screen.findByRole("table", { name: "Sync jobs to this pool" }));
+    expect(table.getByRole<HTMLButtonElement>("button", { name: "Run Photos now" }).disabled).toBe(true);
+    expect(table.getByRole("tooltip", { hidden: true }).textContent).toBe("The pool is open read-only");
+  });
+
   it("shows the pool's Schedule above its jobs: one lane, without lane labels, on Week", async () => {
     const calls = api({ "GET /api/jobs": jobs(makeJob()) });
     renderApp("/pools/p1/jobs");
