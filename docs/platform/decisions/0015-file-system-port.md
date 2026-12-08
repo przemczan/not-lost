@@ -1,0 +1,152 @@
+# 0015: File-system port
+
+Storage work goes through a file-system-neutral `FileSystemPort` in `packages/host`, covering pools, datasets, zvols, their properties, pool status and scrub. ZFS is its only implementation. Wiping a disk and writing its partition table go through a separate `DiskPreparationPort`. Snapshots, holds, user properties and anything else only ZFS has stay on `ZfsPort`. The existing `ZfsPort` moves onto the new port in three steps, not in one rewrite. Decided for the Manage disk Initiative on 8 December 2026.
+
+This supersedes in part [0014](0014-host-adapters-and-testing.md) (its list of ports, and the ZFS port holding pools and datasets). The guards on the destructive operations below are in [0016](0016-guards-for-destructive-operations.md). The terms Disk, Partition, Pool, Dataset and Zvol are those of [devices 0006](../../devices/decisions/0006-disks-pools-and-partitions.md).
+
+## Context
+
+Today one `ZfsPort` ([0014](0014-host-adapters-and-testing.md)) holds everything ZFS: pool listing, import and export (the `zpool` commands), dataset listing, mount and unmount, and snapshots and holds (the `zfs` commands). `RealZfsPort` runs both CLIs and parses their output in `real/parse/zfs.ts` and `real/parse/zpool.ts`. `FakeZfsPort` keeps pools, datasets and snapshots in one in-memory state, and `contract/zfs.contract.ts` runs against both.
+
+Only the helper calls the port (`apps/helper`). `TargetGuard` (`targets.ts`) lists imported pools and datasets. `operations/zfs.ts` serves the `zpool.*` and `zfs.*` operations. `operations/rsync.ts` and `files/viewResolution.ts` list datasets and snapshots. The server reaches all of them through the helper socket ([0013](0013-helper-protocol.md)) and its tests use `FakeZfsPort` behind a test helper.
+
+The Manage disk Initiative adds creating and destroying pools, scrub, pool status, mirror disks, creating, renaming and destroying datasets, their properties, and zvols. It also asks for a file-system-neutral port, so that another file system can be added later without reworking the app. Preparing a disk adds wiping it and writing a partition table, which aren't about any file system.
+
+## Options weighed
+
+- Where the new operations go: grow `ZfsPort`; a neutral `FileSystemPort` for what any pooled file system has, with `ZfsPort` kept for what only ZFS has; a neutral port per area (`PoolPort`, `DatasetPort`, `ZvolPort`).
+- Disk preparation: methods on the file-system port; methods on `UsbPort`; a port of its own.
+- Properties: a neutral property set with typed values; ZFS property names and strings passed through.
+- Moving the callers: all at once; in steps, with the old methods removed as each caller moves; an adapter that wraps `ZfsPort` behind the new interface, kept for good.
+- The name of a ZFS volume in the port: `Volume`; `Zvol`, the UI's word.
+
+## Decision
+
+### Two new ports, one ZFS port
+
+| Port                  | What it covers                                                                                                              | Implementation                                                                     |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `FileSystemPort`      | Pools, Datasets, Zvols, their properties, pool status and scrub, mirror disks, mounting.                                    | `ZfsFileSystem` in `real/`, `FakeFileSystem` in `fakes/`                           |
+| `DiskPreparationPort` | Reading a Disk's partitions and signatures, wiping a Disk, writing its partition table.                                     | `RealDiskPreparationPort` in `real/` (util-linux and `sgdisk`), a fake in `fakes/` |
+| `ZfsPort`             | What only ZFS has: snapshots, holds, the `notlost:label` user property, ZFS-only properties, `zfs version`, label clearing. | `RealZfsPort`, `FakeZfsPort`, as now, without the pool and dataset methods         |
+
+- One neutral `FileSystemPort` rather than one per area: a pool, its datasets and its zvols share one name space and one lock in the helper (`pool:<guid>`), and one adapter answers for all of them. A split by area would give three interfaces with one implementation each and no boundary to show for it.
+- `DiskPreparationPort` is its own port: wiping and partitioning are about a block device, whatever file system goes on it later, and they run other tools (`wipefs`, `sgdisk`) than the file system does. `UsbPort` stays about USB power and identity.
+- ZFS is the only implementation. A pool's file system isn't stored: every Pool is ZFS. When a second file system comes, `pools` gains a file-system column with `zfs` as its default, and the helper wires one `FileSystemPort` per file system.
+
+### `FileSystemPort`
+
+The shape the port Task builds. Names follow [devices 0006](../../devices/decisions/0006-disks-pools-and-partitions.md): a Dataset is a file system in a Pool, a Zvol a block device in a Pool, and neither word is ZFS's wider "dataset".
+
+```ts
+interface FileSystemPort {
+  // Pools
+  listImportablePools(): Promise<ImportablePool[]>;
+  listImportedPools(): Promise<ImportedPool[]>;
+  importPool(guid: string, options?: { readonly force?: boolean }): Promise<void>;
+  exportPool(pool: string): Promise<void>;
+  createPool(pool: NewPool): Promise<ImportedPool>;
+  destroyPool(pool: string): Promise<void>;
+  poolStatus(pool: string): Promise<PoolStatus>;
+  startScrub(pool: string): Promise<void>;
+  stopScrub(pool: string): Promise<void>;
+  /** Makes a Single pool a Mirror, or gives a Mirror whose other side was lost a new one. */
+  attachMirrorDevice(pool: string, existingMember: DeviceRef, newDevice: DeviceRef): Promise<void>;
+  replaceMirrorDevice(pool: string, oldMember: MemberRef, newDevice: DeviceRef): Promise<void>;
+
+  // Datasets and Zvols
+  listDatasets(pool: string): Promise<(Dataset | Zvol)[]>;
+  mountDataset(name: string): Promise<void>;
+  unmountDataset(name: string): Promise<void>;
+  createDataset(name: string, properties?: DatasetPropertyChanges): Promise<void>;
+  renameDataset(name: string, newName: string): Promise<void>;
+  createZvol(name: string, sizeBytes: number, options?: { readonly sparse?: boolean }): Promise<void>;
+  resizeZvol(name: string, sizeBytes: number): Promise<void>;
+  /** A Dataset or a Zvol and everything below it. A dry run answers what would go and changes nothing. */
+  destroy(name: string, options: { readonly dryRun: boolean }): Promise<DestroyOutcome>;
+
+  // Properties
+  getProperties(name: string): Promise<DatasetProperties>;
+  setProperties(name: string, changes: DatasetPropertyChanges): Promise<void>;
+  compressionAlgorithms(): readonly string[];
+
+  // Before a Disk is wiped: the file system's own labels on a device, which a generic wipe can miss.
+  clearLabels(device: DeviceRef): Promise<void>;
+  /** The GPT partition type a Partition made for this file system gets. */
+  readonly partitionType: string;
+}
+```
+
+- **Pools.** `NewPool` is `{ name, layout: "single" | "mirror", devices: DeviceRef[] (1 or 2), properties?: DatasetPropertyChanges }`; the properties are the root dataset's. The ZFS adapter creates a pool with `ashift=12`, `compression=lz4` and `atime=off` unless the properties say otherwise: 4 KiB sectors suit every current USB disk, and the two others are the usual defaults for a backup pool. `ImportablePool` and `ImportedPool` keep today's fields; `ImportedPool` gains `layout`. `importPool`, `exportPool` and both listings move here from `ZfsPort` unchanged.
+- **`PoolStatus`**: `state` (`online`, `degraded`, `faulted`, `offline`, `unavailable`, `removed`, `suspended`); `members[]` with each one's `device` (kernel name, or `null` when missing), `vdevGuid`, `state` and its `readErrors`, `writeErrors` and `checksumErrors`; `scan`, the last or running scrub or resilver (`kind`, `state`, `progress` from 0 to 1, `startedAt`, `finishedAt`, `bytesRepaired`, `errors`), or `null`; `dataErrors`, the count of damaged files; `message`, the host's own explanation, or `null`. The states are ZFS's words. Another file system maps onto them; they are the states the UI needs to tell apart.
+- **`DeviceRef`** is a stable device path the helper built: `/dev/disk/by-partuuid/<uuid>` for a Partition, `/dev/disk/by-id/<id>` for a Whole disk. The port refuses any other path (`InvalidBlockDevice`) before it runs anything, as `UsbPort.spinDown` does for a kernel name. Stable paths, so a pool doesn't record `sdb`, which changes when a disk is plugged in again. `MemberRef` is a member's vdev GUID, so a missing member can be named.
+- **`destroy`** works on a Dataset or a Zvol, never on a pool's root dataset (that is `destroyPool`). It takes everything below the target with it: Datasets, Zvols and snapshots. `DestroyOutcome` is `{ candidates: { name, type: "filesystem" | "zvol" | "snapshot" }[], reclaimBytes, ok, message }`. A dry run fills `candidates`, the preview [0016](0016-guards-for-destructive-operations.md) confirms.
+- **`resizeZvol`** grows or shrinks; shrinking loses the data past the new end, so [0016](0016-guards-for-destructive-operations.md) confirms it. A Zvol is `{ name, type: "zvol", sizeBytes, sparse }`. The `type: "volume"` of today's `Dataset` becomes `"zvol"`, as [snapshots 0006](../../snapshots/decisions/0006-snapshots-on-a-pool.md) says.
+- **Mounting** moves here from `ZfsPort` unchanged.
+
+### Properties
+
+A neutral, typed property set rather than ZFS's names and strings, so callers and the UI don't parse ZFS values and a second file system can map the same set.
+
+| Property           | Type                    | ZFS                          | Notes                                                 |
+| ------------------ | ----------------------- | ---------------------------- | ----------------------------------------------------- |
+| `compression`      | `"off"` or an algorithm | `compression`                | Algorithms from `compressionAlgorithms()`.            |
+| `quotaBytes`       | number or `null` (none) | `quota`                      | Datasets only.                                        |
+| `reservationBytes` | number or `null` (none) | `reservation`                | Datasets only.                                        |
+| `mountpoint`       | absolute path or `null` | `mountpoint` (`none` = null) | Datasets only. `legacy` is read as `null`, never set. |
+| `readOnly`         | boolean                 | `readonly`                   |                                                       |
+| `accessTime`       | boolean                 | `atime`                      | Datasets only.                                        |
+
+- `getProperties` answers each one as `{ value, source: "local" | "inherited" | "default" }`, so the UI can show where a value comes from.
+- `DatasetPropertyChanges` sets a value, or `"inherit"` to drop the local value (`zfs inherit`). A property that doesn't apply (a quota on a Zvol) is refused before anything runs.
+- The Initiative's "and the like" grows this table, one row per property, when a Task needs it. A property with no meaning outside ZFS (`recordsize`, `volblocksize`, `copies`, `dedup`, `sync`, `snapdir`, `xattr`, `acltype`, encryption) goes on `ZfsPort` instead.
+
+### What stays ZFS-specific
+
+- **Snapshots and holds**: `listSnapshots`, `createSnapshot`, `destroySnapshots`, `hold`, `release` and `listHolds` stay on `ZfsPort`, as do their helper operations `zfs.snapshot`, `zfs.destroySnapshots` and the rest. Snapshots are a ZFS feature in NotLost ([snapshots 0001](../../snapshots/decisions/0001-engine-creation-and-naming.md)); a neutral snapshot would only be guessed at from one file system.
+- **Send and receive**: NotLost doesn't use them. If a later Task does, they go on `ZfsPort`.
+- **User properties** (`notlost:label`), **ZFS-only properties**, **encryption and keys** ([browse 0005](../../browse/decisions/0005-encrypted-disks-and-snapshot-view.md)), **`zfs version`** and the OpenZFS 2.1 check stay on `ZfsPort`.
+- **Label clearing** is ZFS's own (`zpool labelclear`), reached through `FileSystemPort.clearLabels`, so the wipe flow doesn't name ZFS.
+- **How callers reach them**: the helper wires both ports (`ports.fileSystem`, `ports.zfs`) and an operation uses the one it needs. Server features that are ZFS-only by nature (Snapshots, Browse's snapshot view) keep calling `zfs.*` operations. With a second file system, those features would be offered only on ZFS Pools, read from the Pool's file-system column.
+
+### `DiskPreparationPort`
+
+```ts
+interface DiskPreparationPort {
+  /** Partitions and signatures of a whole disk, by kernel name (`sdb`). */
+  readLayout(disk: string): Promise<DiskLayout>;
+  /** Removes every signature from each partition and the disk, then both GPT copies and the protective MBR. */
+  wipe(disk: string): Promise<void>;
+  /** Writes a new GPT on a disk with none. Answers each Partition's number and unique id. */
+  writePartitionTable(disk: string, partitions: readonly NewPartition[]): Promise<Partition[]>;
+}
+```
+
+- `disk` is a kernel name matching `^sd[a-z]+$` (`KERNEL_DISK_NAME`), refused otherwise, as for `spinDown`. The helper finds it from a USB bus id itself ([0016](0016-guards-for-destructive-operations.md)).
+- `DiskLayout` is `{ sizeBytes, tableType: "gpt" | "dos" | null, partitions: Partition[], signatures: { device, type }[] }`. A `Partition` is `{ number, uuid, typeGuid, sizeBytes, fileSystem }`. `signatures` is everything `wipefs` finds on the disk and its partitions.
+- `NewPartition` is `{ sizeBytes | "rest", typeGuid }`, aligned to 1 MiB. The type comes from `FileSystemPort.partitionType`. ZFS's is `6A898CC3-1DD2-11B2-99A6-080020736631`, the type `zpool create` gives its own partitions.
+- A Pool on a Whole disk needs no partition table from NotLost: `zpool create` writes its own.
+- A wipe removes signatures and the partition table, not the data blocks. The data can't be used any more, but recovery tools could still read it. It isn't a secure erase, and the UI must not call it one.
+
+### Moving the callers
+
+In three steps, each a Task that leaves `pnpm test` green and the wire working.
+
+1. **Host package and helper internals**, in "Add the file-system port and the disk-preparation port to the host package and helper". Add `FileSystemPort`, `DiskPreparationPort`, their real adapters, fakes and contract suites. `ZfsFileSystem` and `RealZfsPort` are two classes on the same runner and the same `real/parse/*` parsers. One `FakeZfsHost` holds the in-memory state, pools, datasets and snapshots together, and hands out its two views, `.fileSystem` and `.zfs`, so the fakes can't disagree. Move `listImportablePools`, `listImportedPools`, `importPool`, `exportPool`, `listDatasets`, `mountDataset` and `unmountDataset` to `FileSystemPort`, and remove them from `ZfsPort` in the same Task. Switch every helper caller: `TargetGuard`, `operations/zfs.ts` (pool and mount operations), `operations/rsync.ts` and `files/viewResolution.ts`. `HostPorts` and `createRealHost` gain `fileSystem` and `diskPreparation`. No wire name changes yet, so the server is untouched apart from its test helpers' fakes.
+2. **Wire names and contract types**, in "Move disks, pools, runs and snapshots onto the new storage model", which already touches every server caller. Rename the helper operations, keeping their arguments and rules: `zpool.listImportable` → `pool.listImportable`, `zpool.listImported` → `pool.listImported`, `zpool.import` and `zpool.importForce` → `pool.import` and `pool.importForce`, `zpool.export` → `pool.export`, `zfs.listDatasets` → `dataset.list`, `zfs.mount` and `zfs.unmount` → `dataset.mount` and `dataset.unmount`. The contracts' `type: "volume"` becomes `"zvol"`. Server and helper ship in one release, so there is no period with both names. `helper.status` reports protocol 2.
+3. **New operations**, each in the feature Task that uses it: Prepare a disk, the datasets, properties and zvols Tasks, pool status and scrub, and mirror disks. Each adds its port methods, the adapter, the fake, contract tests and its helper operation, as [0014](0014-host-adapters-and-testing.md) says. The operations, their rules and their host commands are listed in the [helper spec](../helper-spec.md#storage-operations).
+
+No adapter wraps the old `ZfsPort` behind the new interface: each method moves once and the old one goes in the same Task, so there is never a second way in.
+
+### Naming
+
+- The port and its types use the UI's words ([devices 0006](../../devices/decisions/0006-disks-pools-and-partitions.md)): `Pool`, `Dataset`, `Zvol`, `Partition`, `Disk`. The storage model chose **Zvol**, not "volume", in the UI and the code, so the port says `Zvol` too. A second file system's block volume would map onto it; the word only shows on ZFS Pools while ZFS is the only one.
+- Helper operations take the neutral prefixes `pool.`, `dataset.`, `zvol.` and `disk.`. `zfs.` stays for what is ZFS-only.
+
+## Consequences
+
+- Storage code in the helper and the server talks about Pools, Datasets and Zvols, not `zpool` and `zfs`. A second file system needs one adapter, a column on `pools` and its own label-clearing and partition type, and no rework of the callers.
+- `ZfsPort` shrinks to snapshots, holds and ZFS-only properties, and gets a sibling port on the same parsers.
+- The contract suite for `FileSystemPort` runs against `FakeFileSystem` and, in the real ZFS tests, against `ZfsFileSystem` on file-backed pools. `DiskPreparationPort` can't run on file-backed pools: its real adapter is checked with recorded `lsblk`, `wipefs` and `sgdisk` output as fixtures, in the opt-in real tests on loop devices (`losetup`, root only, never in `pnpm test`; only the tests build the adapter to accept `loop<n>` names), and on a USB disk in the acceptance checklist.
+- `pnpm test` still runs without root, ZFS or a USB disk.
+- Step 2 renames wire operations, so the helper-spec allow-list and the server's typed client change in that Task, and the protocol goes to 2.
