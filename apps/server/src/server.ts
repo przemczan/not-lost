@@ -16,6 +16,8 @@ import {
   type SessionsService,
   type SignInService,
 } from "./modules/auth/index.ts";
+import { createConfirmationService, registerConfirmationRoutes, type ConfirmationService } from "./modules/confirmations/index.ts";
+import { createDatasetService, registerDatasetRoutes, type DatasetService } from "./modules/datasets/index.ts";
 import { createBrowseService, registerBrowseRoutes, type BrowseService } from "./modules/browse/index.ts";
 import { registerDiskRoutes } from "./modules/disks/routes.ts";
 import { createDiskDevices, type DiskDevices, type DiskTimings } from "./modules/disks/index.ts";
@@ -64,6 +66,8 @@ export interface ServerOptions {
 export interface Services {
   readonly audit: AuditLog;
   readonly browse: BrowseService;
+  readonly confirmations: ConfirmationService;
+  readonly datasets: DatasetService;
   readonly disks: DiskDevices;
   readonly notices: NoticeRegistry;
   readonly schedules: ScheduleService;
@@ -126,6 +130,8 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     app.addHook("onClose", () => {
       browse.close();
     });
+    const datasets = createDatasetService({ database, helper, disks, audit, clock });
+    const confirmations = createConfirmationService({ database, helper, disks });
     const scheduler = startScheduler({
       sync,
       jobs: sync.jobs,
@@ -136,7 +142,20 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     });
     // After the sync's hook, so it runs before it: no scheduled run starts while the workers stop.
     app.addHook("onClose", () => scheduler.stop());
-    const services: Services = { audit, browse, disks, notices, schedules, scheduler, sessions, signIn, snapshots, sync };
+    const services: Services = {
+      audit,
+      browse,
+      confirmations,
+      datasets,
+      disks,
+      notices,
+      schedules,
+      scheduler,
+      sessions,
+      signIn,
+      snapshots,
+      sync,
+    };
     app.decorate("services", services);
     registerApiGuard(app, sessions);
     registerHealthRoute(app);
@@ -155,6 +174,8 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     });
     registerSnapshotRoutes(app, services.snapshots);
     registerBrowseRoutes(app, services.browse);
+    registerDatasetRoutes(app, services.datasets);
+    registerConfirmationRoutes(app, services.confirmations);
     await registerWebAndNotFound(app, options.webRoot);
     return app;
   } catch (error) {

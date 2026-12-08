@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   addDisk,
   clearPoolProblem,
+  deleteDatasetRetention,
   disks,
   fillPoolMember,
   getDisk,
@@ -14,6 +15,7 @@ import {
   listPools,
   listPoolsOnDisk,
   migrate,
+  moveDatasetRetention,
   openDatabase,
   poolDiskLabels,
   pools,
@@ -324,5 +326,75 @@ describe("dataset retention", () => {
 
     database.db.delete(pools).run();
     expect(listDatasetRetention(database.db, "p1")).toEqual([]);
+  });
+});
+
+describe("moving and deleting dataset retention", () => {
+  const daily = { days: 1, weeks: 0, months: 0, years: 0 };
+  const weekly = { days: 0, weeks: 1, months: 0, years: 0 };
+  const monthly = { days: 0, weeks: 0, months: 1, years: 0 };
+  const yearly = { days: 0, weeks: 0, months: 0, years: 1 };
+
+  beforeEach(() => {
+    addTwoDisks();
+    saveDatasetRetention(database.db, "p1", "docs", daily, NOW);
+    saveDatasetRetention(database.db, "p1", "docs/a", weekly, NOW);
+    saveDatasetRetention(database.db, "p1", "docs/a/b", monthly, NOW);
+    saveDatasetRetention(database.db, "p1", "docs-old", yearly, NOW);
+    saveDatasetRetention(database.db, "p1", "docsx/a", yearly, NOW);
+    saveDatasetRetention(database.db, "p2", "docs", yearly, NOW);
+  });
+
+  it("moves the dataset's rows and its children's to the new path, leaving a sibling that starts the same", () => {
+    expect(moveDatasetRetention(database.db, "p1", "docs", "papers/docs", LATER)).toBe(3);
+    expect(listDatasetRetention(database.db, "p1")).toEqual([
+      { datasetPath: "docs-old", policy: yearly },
+      { datasetPath: "docsx/a", policy: yearly },
+      { datasetPath: "papers/docs", policy: daily },
+      { datasetPath: "papers/docs/a", policy: weekly },
+      { datasetPath: "papers/docs/a/b", policy: monthly },
+    ]);
+    expect(listDatasetRetention(database.db, "p2")).toEqual([{ datasetPath: "docs", policy: yearly }]);
+  });
+
+  it("replaces stale rows at the target path and below it", () => {
+    saveDatasetRetention(database.db, "p1", "new", yearly, NOW);
+    saveDatasetRetention(database.db, "p1", "new/a", yearly, NOW);
+    saveDatasetRetention(database.db, "p1", "new/stale", yearly, NOW);
+    saveDatasetRetention(database.db, "p1", "newer", yearly, NOW);
+
+    moveDatasetRetention(database.db, "p1", "docs", "new", LATER);
+    expect(listDatasetRetention(database.db, "p1")).toEqual([
+      { datasetPath: "docs-old", policy: yearly },
+      { datasetPath: "docsx/a", policy: yearly },
+      { datasetPath: "new", policy: daily },
+      { datasetPath: "new/a", policy: weekly },
+      { datasetPath: "new/a/b", policy: monthly },
+      { datasetPath: "newer", policy: yearly },
+    ]);
+  });
+
+  it("moves a child alone, and treats LIKE wildcards as plain characters", () => {
+    saveDatasetRetention(database.db, "p1", "d_cs", yearly, NOW);
+    expect(moveDatasetRetention(database.db, "p1", "docs/a", "docs/z", LATER)).toBe(2);
+    expect(moveDatasetRetention(database.db, "p1", "d_cs", "e", LATER)).toBe(1);
+    expect(listDatasetRetention(database.db, "p1").map((row) => row.datasetPath)).toEqual([
+      "docs",
+      "docs-old",
+      "docs/z",
+      "docs/z/b",
+      "docsx/a",
+      "e",
+    ]);
+  });
+
+  it("deletes the dataset's rows and its children's, and nothing else", () => {
+    expect(deleteDatasetRetention(database.db, "p1", "docs")).toBe(3);
+    expect(listDatasetRetention(database.db, "p1")).toEqual([
+      { datasetPath: "docs-old", policy: yearly },
+      { datasetPath: "docsx/a", policy: yearly },
+    ]);
+    expect(listDatasetRetention(database.db, "p2")).toEqual([{ datasetPath: "docs", policy: yearly }]);
+    expect(deleteDatasetRetention(database.db, "p1", "d%")).toBe(0);
   });
 });

@@ -1,0 +1,5 @@
+# source: `zfs list -Hp -r -t filesystem,volume -o name,type tank/data`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS.
+tank/data	filesystem
+tank/data/child	filesystem
+tank/data/disk	volume

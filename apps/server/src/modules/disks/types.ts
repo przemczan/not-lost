@@ -71,6 +71,14 @@ export interface ManualSleepOptions {
   readonly stopScrub?: boolean;
 }
 
+/** How a change to a Pool's datasets by hand uses the Pool (devices 0008). */
+export interface DatasetChangeOptions {
+  /** Refused while a run copies into the Pool or a browse session is open (rename, destroy); a create isn't. */
+  readonly exclusive: boolean;
+  /** Ends the Pool's browse sessions first instead of refusing with `browse-open`. */
+  readonly endBrowsing?: boolean;
+}
+
 export interface AdditionRequest {
   readonly busId: string;
   readonly label: string;
@@ -131,6 +139,12 @@ export interface DiskDevices {
   scrubPool(poolId: string, action: "start" | "stop"): Promise<void>;
   /** Called when a status read shows a Pool's scrub or resilver ended. Returns the unsubscribe. */
   onScanEnded(listener: (poolId: string, scan: PoolScan) => void): () => void;
+  /**
+   * Runs a change to the Pool's datasets (devices 0008) on the Pool's operation queue, with the Pool imported; touches
+   * its hand lease. Throws `DiskError("asleep" | "not-found" | "unknown-pool")`, and for an `exclusive` change
+   * `DiskError("run-active" | "browse-open")` as a manual sleep does, except that a queued run doesn't count.
+   */
+  changePoolDatasets<T>(poolId: string, options: DatasetChangeOptions, work: (pool: AwakePool) => Promise<T>): Promise<T>;
   /** Only with the Pool's problem `pool-in-use-elsewhere`; writes the `pool-import-anyway` audit entry. */
   importAnyway(poolId: string, options: { readonly confirmed: boolean }): Promise<void>;
 

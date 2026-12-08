@@ -8,6 +8,8 @@ const SLOW_OPERATIONS: ReadonlySet<HelperOperationName> = new Set<HelperOperatio
   "pool.importForce",
   "pool.export",
   "zfs.destroySnapshots",
+  "dataset.destroy",
+  "confirmation.issue",
 ]);
 
 /**

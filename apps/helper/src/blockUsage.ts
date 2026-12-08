@@ -1,16 +1,21 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
 import { KERNEL_DISK_NAME } from "@notlost/host";
 import { errorCode } from "./errno.ts";
 import { notFound } from "./failure.ts";
-import { parseMountInfo } from "./mountinfo.ts";
+import { parseMountInfo, type MountEntry } from "./mountinfo.ts";
 
 export interface BlockUsageOptions {
   /** Default `/proc`. Tests point it at a tree of their own. */
   readonly procRoot?: string;
   /** Default `/sys`. */
   readonly sysRoot?: string;
+  /** Default `/dev`, where `zvol/<pool>/<name>` links to a zvol's device. */
+  readonly devRoot?: string;
 }
+
+/** A zvol's kernel device, such as `zd16`; its partitions are `zd16p1` and on. */
+const ZVOL_DEVICE_NAME = /^zd\d+$/;
 
 export interface BlockDevice {
   /** The kernel name, such as `sdb` or `sdb1`. */
@@ -35,22 +40,28 @@ export function isDiskInUse(use: DiskUse): boolean {
 export class BlockUsage {
   private readonly procRoot: string;
   private readonly sysRoot: string;
+  private readonly devRoot: string;
 
-  constructor({ procRoot = "/proc", sysRoot = "/sys" }: BlockUsageOptions = {}) {
+  constructor({ procRoot = "/proc", sysRoot = "/sys", devRoot = "/dev" }: BlockUsageOptions = {}) {
     this.procRoot = procRoot;
     this.sysRoot = sysRoot;
+    this.devRoot = devRoot;
   }
 
   /** The disk itself and then each of its partitions. `NotFound` when sysfs has no such disk. */
   async diskDevices(disk: string): Promise<BlockDevice[]> {
     // A name from `usb.listDisks()`, but checked anyway: it becomes a path.
     if (!KERNEL_DISK_NAME.test(disk)) throw notFound(`${disk} is not a disk.`);
-    const diskDirectory = this.blockDirectory(disk);
-    const diskMajorMinor = await readMajorMinor(diskDirectory).catch((error: unknown) => {
+    return this.devicesUnder(disk).catch((error: unknown) => {
       if (errorCode(error) === "ENOENT") throw notFound(`Disk ${disk} is not present.`);
       throw error;
     });
-    const devices: BlockDevice[] = [{ name: disk, majorMinor: diskMajorMinor }];
+  }
+
+  /** The block device and its partitions, as sysfs lists them. Rejects with `ENOENT` when sysfs has no such device. */
+  private async devicesUnder(disk: string): Promise<BlockDevice[]> {
+    const diskDirectory = this.blockDirectory(disk);
+    const devices: BlockDevice[] = [{ name: disk, majorMinor: await readMajorMinor(diskDirectory) }];
     for (const entry of (await readdir(diskDirectory)).toSorted()) {
       if (!entry.startsWith(disk) || !(await isPartition(path.join(diskDirectory, entry)))) continue;
       devices.push({ name: entry, majorMinor: await readMajorMinor(path.join(diskDirectory, entry)) });
@@ -59,7 +70,34 @@ export class BlockUsage {
   }
 
   async diskUse(disk: string): Promise<DiskUse> {
-    const devices = await this.diskDevices(disk);
+    return this.devicesUse(disk, await this.diskDevices(disk));
+  }
+
+  /**
+   * What uses a zvol's device or its partitions, the device found through the `/dev/zvol/<name>` link udev makes.
+   * Null when there is no link, as for a zvol with no device (`volmode=none`): nothing can use it.
+   */
+  async zvolUse(zvol: string): Promise<DiskUse | null> {
+    const link = await readlink(path.join(this.devRoot, "zvol", ...zvol.split("/"))).catch((error: unknown) => {
+      if (errorCode(error) === "ENOENT") return null;
+      throw error;
+    });
+    if (link === null) return null;
+    const device = path.basename(link);
+    if (!ZVOL_DEVICE_NAME.test(device)) throw notFound(`Zvol ${zvol} has no zvol device.`);
+    const devices = await this.devicesUnder(device).catch((error: unknown) => {
+      if (errorCode(error) === "ENOENT") return null;
+      throw error;
+    });
+    return devices === null ? null : this.devicesUse(device, devices);
+  }
+
+  /** Every entry of `/proc/self/mountinfo`. */
+  async mounts(): Promise<MountEntry[]> {
+    return parseMountInfo(await readFile(path.join(this.procRoot, "self/mountinfo"), "utf8"));
+  }
+
+  private async devicesUse(disk: string, devices: readonly BlockDevice[]): Promise<DiskUse> {
     const [mountedNumbers, swapPaths] = await Promise.all([this.mountedMajorMinors(), this.swapPaths()]);
     const held: string[] = [];
     for (const device of devices) {
@@ -77,8 +115,7 @@ export class BlockUsage {
   }
 
   private async mountedMajorMinors(): Promise<Set<string>> {
-    const entries = parseMountInfo(await readFile(path.join(this.procRoot, "self/mountinfo"), "utf8"));
-    return new Set(entries.map((entry) => entry.majorMinor));
+    return new Set((await this.mounts()).map((entry) => entry.majorMinor));
   }
 
   /** The paths `/proc/swaps` lists. The kernel prints a swap device by its resolved `/dev/<name>`. */

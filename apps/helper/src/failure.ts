@@ -33,6 +33,18 @@ export const notAllowed = (message: string, reason?: HelperErrorReason): HelperF
   new HelperFailure("NotAllowed", message, reason === undefined ? undefined : { reason });
 export const busy = (message: string): HelperFailure => new HelperFailure("Busy", message);
 
+/** Refusals are the caller's fault or a rule at work; everything else is a failure of the helper or the host. */
+const REFUSAL_CODES: ReadonlySet<HelperErrorCode> = new Set<HelperErrorCode>([
+  "UnknownOperation",
+  "InvalidArguments",
+  "NotFound",
+  "NotAllowed",
+  "Busy",
+  "PoolInUseElsewhere",
+]);
+
+export const isRefusal = (code: HelperErrorCode): boolean => REFUSAL_CODES.has(code);
+
 const ZFS_REASON_CODES: Partial<Record<ZfsOperationFailed["reason"], HelperErrorCode>> = {
   busy: "Busy",
   "not-found": "NotFound",

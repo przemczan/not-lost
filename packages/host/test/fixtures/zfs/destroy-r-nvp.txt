@@ -1,0 +1,10 @@
+# source: `zfs destroy -r -nvp tank/data`
+# Hand-written from the documented format; the Acceptance Task re-records it on the NAS. With `-r`, each snapshot,
+# child and zvol below the target, deepest first, then the target; one reclaim line for them all.
+destroy	tank/data/child@notlost-auto-20260101T000000Z
+destroy	tank/data/child
+destroy	tank/data/disk@autosnap_2026-01-01_00:00:00_daily
+destroy	tank/data/disk
+destroy	tank/data@notlost-auto-20260101T000000Z
+destroy	tank/data
+reclaim	5368721408

@@ -1,8 +1,11 @@
 import { Button, Dialog } from "@notlost/design-system";
 import type { AskingWrite } from "./use-disk-action.ts";
 
+/** What the dialog reads of an asking write; a screen with its own write gives the same shape. */
+export type AskDialogAction = Pick<AskingWrite, "ask" | "confirm" | "cancel"> & { readonly write: { readonly isPending: boolean } };
+
 export interface AskDialogProps {
-  readonly action: AskingWrite;
+  readonly action: AskDialogAction;
   /** The action in the ask's words: "sleep", "export". */
   readonly verb: string;
   /** What happens once the person agrees: "puts the disk to sleep". */

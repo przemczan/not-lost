@@ -14,6 +14,7 @@ What NotLost v1 does with USB backup disks and the pools on them. Read it for th
 ## Behaviour
 
 - **Model**: a disk has partitions or is used whole; a pool sits on one partition or whole disk (Single), or on one from each of two disks (Mirror). Disks and pools are linked many-to-many. Datasets and zvols live in a pool. Other layouts are refused with `unsupported-layout` ([0006](decisions/0006-disks-pools-and-partitions.md)).
+- **Datasets**: create takes a name only and refuses a folder that is a mount point or isn't empty; rename stays inside the pool; destroy needs a typed confirmation and is audit-logged. Sync jobs under a renamed or destroyed dataset are warned about and keep their folder ([0008](decisions/0008-datasets-create-rename-destroy.md)).
 - **Recognition**: a disk is found by `vendor:product:serial` at every wake. With no serial: vendor, product and last known port, then the GUID of one of its pools is checked; with several candidates the user confirms. A pool is found by its GUID, and each of its members by vdev GUID on its disk; a member NotLost doesn't know stops the pool with `unknown-member`.
 - **Adding**: every pool on the disk is added with it. A mirror pool whose other disk isn't added yet waits for it (`pool-incomplete`).
 - **Waking**: a pool is woken for use and only that pool is imported. Readiness polls every 2 s, up to 90 s, then fails with "disk not ready"; a mirror waits for both disks, unless one isn't there at all.

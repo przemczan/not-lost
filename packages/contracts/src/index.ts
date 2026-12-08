@@ -1,5 +1,7 @@
 export * from "./audit.ts";
 export * from "./browse.ts";
+export * from "./confirmations.ts";
+export * from "./datasets.ts";
 export * from "./disks.ts";
 export * from "./error.ts";
 export * from "./health.ts";

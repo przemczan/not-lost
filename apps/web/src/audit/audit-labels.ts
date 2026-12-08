@@ -9,4 +9,5 @@ export const auditActionLabels: Record<AuditAction, string> = {
   "pool-import-anyway": "Import anyway",
   "sync-job-delete": "Delete sync job",
   "mirror-delete": "Delete mirrored files",
+  "dataset-destroy": "Destroy dataset",
 };

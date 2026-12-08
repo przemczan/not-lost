@@ -13,6 +13,7 @@ import {
   uuidSchema,
 } from "./names.ts";
 import { smartReadingSchema } from "../smart.ts";
+import { confirmationArgument } from "./confirmation.ts";
 import { rsyncRunResultSchema, rsyncRunSummarySchema } from "./rsync.ts";
 
 export const HELPER_PROTOCOL_VERSION = 2;
@@ -153,7 +154,47 @@ const datasetSchema = z.strictObject({
   /** Null for a zvol. */
   canMount: z.enum(["on", "off", "noauto"]).nullable(),
   encrypted: z.boolean(),
+  usedBytes: z.number().nonnegative(),
+  availableBytes: z.number().nonnegative(),
 });
+
+/** Every Dataset, Zvol and snapshot a destroy takes, grouped by kind, each by its full name, the target included. */
+export const destroyGoesSchema = z.strictObject({
+  datasets: z.array(z.string()).readonly(),
+  zvols: z.array(z.string()).readonly(),
+  snapshots: z.array(z.string()).readonly(),
+});
+export type DestroyGoes = z.infer<typeof destroyGoesSchema>;
+
+/** The operations `confirmation.issue` issues for (platform 0016). Later Tasks add theirs here and a preview below. */
+export const confirmationOperationSchema = z.enum(["dataset.destroy"]);
+export type ConfirmationOperation = z.infer<typeof confirmationOperationSchema>;
+
+/** The target each confirmed operation takes, keyed by operation. */
+export const confirmationRequestSchema = z.discriminatedUnion("operation", [
+  z.strictObject({ operation: z.literal("dataset.destroy"), target: datasetNameSchema }),
+]);
+export type ConfirmationRequestArguments = z.infer<typeof confirmationRequestSchema>;
+
+export const datasetDestroyPreviewSchema = z.strictObject({
+  operation: z.literal("dataset.destroy"),
+  dataset: z.string(),
+  goes: destroyGoesSchema,
+  reclaimBytes: z.number().nonnegative(),
+});
+export type DatasetDestroyPreview = z.infer<typeof datasetDestroyPreviewSchema>;
+
+/** What the helper shows of a confirmed operation's target, keyed by operation. */
+export const confirmationPreviewSchema = z.discriminatedUnion("operation", [datasetDestroyPreviewSchema]);
+export type ConfirmationPreview = z.infer<typeof confirmationPreviewSchema>;
+
+export const issuedConfirmationSchema = z.strictObject({
+  confirmationId: z.uuid(),
+  phrase: z.string(),
+  preview: confirmationPreviewSchema,
+  expiresAt: z.iso.datetime(),
+});
+export type IssuedConfirmationResult = z.infer<typeof issuedConfirmationSchema>;
 
 const snapshotSchema = z.strictObject({
   fullName: z.string(),
@@ -231,6 +272,22 @@ export const helperOperations = {
   "zfs.listHolds": operation("unary", false, datasetSnapshot, z.strictObject({ holds: z.array(snapshotHoldSchema) })),
   "dataset.mount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
   "dataset.unmount": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
+  /** A filesystem with every property inherited; never `-p` (helper spec, dataset.create). */
+  "dataset.create": operation("unary", true, z.strictObject({ dataset: datasetNameSchema }), nothing),
+  /** Inside its pool only; never `-f`, `-r` or `-p` (helper spec, dataset.rename). */
+  "dataset.rename": operation("unary", true, z.strictObject({ dataset: datasetNameSchema, newName: datasetNameSchema }), nothing),
+  /**
+   * `zfs destroy -r`, after a typed confirmation (platform 0016). Answers once the command ran, `ok: false` with the
+   * host's message when it failed; a refusal before any command is an error instead.
+   */
+  "dataset.destroy": operation(
+    "unary",
+    true,
+    z.strictObject({ dataset: datasetNameSchema, confirmation: confirmationArgument.optional() }),
+    z.strictObject({ ok: z.boolean(), message: z.string().nullable(), goes: destroyGoesSchema, reclaimBytes: z.number().nonnegative() }),
+  ),
+  /** Runs the operation's target checks and a dry run, then issues a confirmation with its preview (platform 0016). */
+  "confirmation.issue": operation("unary", false, confirmationRequestSchema, issuedConfirmationSchema),
   "zfs.snapshot": operation(
     "unary",
     true,

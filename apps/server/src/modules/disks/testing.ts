@@ -1,5 +1,6 @@
 import type { HostPoolScan, HostPoolStatus } from "@notlost/contracts";
-import { PoolInUseElsewhere, UsbDeviceAbsent, ZfsOperationFailed, type SmartPort } from "@notlost/host";
+import { randomUUID } from "node:crypto";
+import { PoolInUseElsewhere, UsbDeviceAbsent, ZfsOperationFailed, type DestroyCandidate, type SmartPort } from "@notlost/host";
 import type { FakeUsbPort, FakeZfsHost } from "@notlost/host/fakes";
 import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
 
@@ -114,6 +115,29 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
     "dataset.list": async (args) => ({ datasets: await fileSystem.listDatasets(text(args, "pool")) }),
     "dataset.mount": async (args) => fileSystem.mountDataset(text(args, "dataset")).then(() => ({})),
     "dataset.unmount": async (args) => fileSystem.unmountDataset(text(args, "dataset")).then(() => ({})),
+    "dataset.create": async (args) => fileSystem.createDataset(text(args, "dataset")).then(() => ({})),
+    "dataset.rename": async (args) => fileSystem.renameDataset(text(args, "dataset"), text(args, "newName")).then(() => ({})),
+    // No guards and no confirmation check: `startTestHelper` runs the helper's own.
+    "dataset.destroy": async (args) => {
+      const dataset = text(args, "dataset");
+      const plan = await fileSystem.destroy(dataset, { dryRun: true });
+      const outcome = await fileSystem.destroy(dataset, { dryRun: false });
+      return outcome.ok
+        ? { ok: true, message: null, goes: destroyGoes(outcome.candidates), reclaimBytes: outcome.reclaimBytes }
+        : { ok: false, message: outcome.message, goes: destroyGoes(plan.candidates), reclaimBytes: 0 };
+    },
+    // A confirmation without the helper's target checks; the phrase is the full name, as the helper's.
+    "confirmation.issue": async (args) => {
+      const target = text(args, "target");
+      const plan = await fileSystem.destroy(target, { dryRun: true });
+      if (!plan.ok) throw new HelperError("CommandFailed", plan.message ?? `${target} can't be destroyed.`);
+      return {
+        confirmationId: randomUUID(),
+        phrase: target,
+        preview: { operation: "dataset.destroy", dataset: target, goes: destroyGoes(plan.candidates), reclaimBytes: plan.reclaimBytes },
+        expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      };
+    },
     "zfs.listSnapshots": async (args) => ({ snapshots: await zfs.listSnapshots(text(args, "pool")) }),
     "zfs.listHolds": async (args) => ({ holds: await zfs.listHolds(text(args, "dataset"), text(args, "name")) }),
     "zfs.snapshot": async (args) => {
@@ -185,6 +209,16 @@ export function createFakeHelperClient(ports: FakeHelperPorts): FakeHelperClient
     listFiles: unsupported,
     readFile: unsupported,
   };
+}
+
+/** A destroy's candidates by kind, each list sorted, as the helper answers them. */
+function destroyGoes(candidates: readonly DestroyCandidate[]): { datasets: string[]; zvols: string[]; snapshots: string[] } {
+  const named = (type: DestroyCandidate["type"]) =>
+    candidates
+      .filter((candidate) => candidate.type === type)
+      .map((candidate) => candidate.name)
+      .toSorted();
+  return { datasets: named("filesystem"), zvols: named("zvol"), snapshots: named("snapshot") };
 }
 
 function asHelperError(error: unknown): unknown {

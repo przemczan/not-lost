@@ -1,7 +1,10 @@
 import { PoolInUseElsewhere } from "../errors.ts";
 import {
+  assertDestroyTarget,
   assertDeviceRef,
   type Dataset,
+  type DestroyCandidate,
+  type DestroyOutcome,
   type DeviceRef,
   type FileSystemPort,
   type ImportablePool,
@@ -10,7 +13,24 @@ import {
 } from "../ports/fileSystem.ts";
 import { ZFS_PARTITION_TYPE } from "../ports/zfs.ts";
 import { FailureInjector } from "./failure.ts";
-import { failure, mountsOnImport, type FakeZfsState } from "./zfsState.ts";
+import {
+  FAKE_POOL_ALLOCATED_BYTES,
+  FAKE_POOL_FREE_BYTES,
+  FAKE_POOL_SIZE_BYTES,
+  failure,
+  fullName,
+  inheritedMountpoint,
+  invalidDatasetName,
+  isInTree,
+  mountsOnImport,
+  parentOf,
+  poolOf,
+  type FakeDataset,
+  type FakePool,
+  type FakeZfsState,
+} from "./zfsState.ts";
+
+const failedDestroy = (message: string): DestroyOutcome => ({ candidates: [], reclaimBytes: 0, ok: false, message });
 
 /** The `FileSystemPort` view of a `FakeZfsHost`: pools, datasets and mounting. */
 export class FakeFileSystem implements FileSystemPort {
@@ -48,9 +68,9 @@ export class FakeFileSystem implements FileSystemPort {
         devices,
         layout,
         members: [...members],
-        sizeBytes: 1 << 30,
-        allocatedBytes: 1 << 20,
-        freeBytes: (1 << 30) - (1 << 20),
+        sizeBytes: FAKE_POOL_SIZE_BYTES,
+        allocatedBytes: FAKE_POOL_ALLOCATED_BYTES,
+        freeBytes: FAKE_POOL_FREE_BYTES,
         health: "ONLINE",
       }));
   }
@@ -126,7 +146,130 @@ export class FakeFileSystem implements FileSystemPort {
         mountpoint: dataset.mountpoint,
         canMount: dataset.canMount,
         encrypted: dataset.encrypted,
+        usedBytes: this.usedBytesOf(pool, datasetName),
+        availableBytes: FAKE_POOL_FREE_BYTES,
       }));
+  }
+
+  /** `used`: the own bytes of the dataset and every dataset below it, and of their snapshots. */
+  private usedBytesOf(pool: FakePool, name: string): number {
+    let used = 0;
+    for (const [candidate, dataset] of pool.datasets) if (isInTree(candidate, name)) used += dataset.usedBytes;
+    for (const snapshot of this.state.snapshots) if (isInTree(snapshot.dataset, name)) used += snapshot.usedBytes;
+    return used;
+  }
+
+  /** A filesystem inheriting everything from its parent, which must exist; mounted when its mountpoint lets it. */
+  async createDataset(name: string): Promise<void> {
+    this.failures.check("createDataset");
+    const invalid = invalidDatasetName(name);
+    if (invalid !== null) throw failure("unknown", `cannot create '${name}': ${invalid}`);
+    const pool = this.state.pools.get(poolOf(name));
+    if (!pool?.imported) throw failure("not-found", `cannot create '${name}': no such pool '${poolOf(name)}'`);
+    const parentName = parentOf(name);
+    if (parentName === null) throw failure("unknown", `cannot create '${name}': missing dataset name`);
+    if (pool.datasets.has(name)) throw failure("exists", `cannot create '${name}': dataset already exists`);
+    const parent = pool.datasets.get(parentName);
+    if (parent === undefined) throw failure("not-found", `cannot create '${name}': parent does not exist`);
+    if (parent.type !== "filesystem") throw failure("unknown", `cannot create '${name}': parent is not a filesystem`);
+    const mountpoint = inheritedMountpoint(parent.mountpoint, name);
+    pool.datasets.set(name, {
+      type: "filesystem",
+      mounted: mountpoint !== null,
+      mountpoint,
+      mountpointInherited: true,
+      canMount: "on",
+      encrypted: parent.encrypted,
+      usedBytes: 0,
+    });
+  }
+
+  /**
+   * Moves the dataset, its children and their snapshots to the new name in the same pool; an inherited mountpoint
+   * follows the new name, and clones keep their origins. Refuses as ZFS does: a new name taken, a missing parent, a
+   * new name in another pool or below the dataset itself.
+   */
+  async renameDataset(name: string, newName: string): Promise<void> {
+    this.failures.check("renameDataset");
+    const pool = this.state.pools.get(poolOf(name));
+    const source = this.state.findDataset(name);
+    if (pool === undefined || source === undefined) throw failure("not-found", `cannot open '${name}': dataset does not exist`);
+    const invalid = invalidDatasetName(newName);
+    if (invalid !== null) throw failure("unknown", `cannot rename to '${newName}': ${invalid}`);
+    if (parentOf(name) === null || parentOf(newName) === null) {
+      throw failure("unknown", `cannot rename to '${newName}': a pool's root dataset can't be renamed`);
+    }
+    if (poolOf(newName) !== poolOf(name)) throw failure("unknown", `cannot rename to '${newName}': datasets must be within same pool`);
+    if (pool.datasets.has(newName)) throw failure("exists", `cannot rename to '${newName}': dataset already exists`);
+    if (isInTree(newName, name)) {
+      throw failure("unknown", `cannot rename to '${newName}': New dataset name cannot be a descendant of current dataset name`);
+    }
+    const newParent = pool.datasets.get(parentOf(newName) ?? "");
+    if (newParent === undefined) throw failure("not-found", `cannot rename to '${newName}': parent does not exist`);
+    if (newParent.type !== "filesystem") throw failure("unknown", `cannot rename to '${newName}': parent is not a filesystem`);
+
+    const renamed = (dataset: string) => (isInTree(dataset, name) ? `${newName}${dataset.slice(name.length)}` : dataset);
+    // Parents first, so a child's inherited mountpoint is taken from its parent's new one.
+    const moving = [...pool.datasets]
+      .filter(([candidate]) => isInTree(candidate, name))
+      .toSorted(([a], [b]) => a.split("/").length - b.split("/").length);
+    for (const [oldName] of moving) pool.datasets.delete(oldName);
+    for (const [oldName, dataset] of moving) {
+      const movedName = renamed(oldName);
+      if (dataset.type === "filesystem" && dataset.mountpointInherited) {
+        dataset.mountpoint = inheritedMountpoint(pool.datasets.get(parentOf(movedName) ?? "")?.mountpoint ?? null, movedName);
+        if (dataset.mountpoint === null) dataset.mounted = false;
+      }
+      pool.datasets.set(movedName, dataset);
+    }
+    for (const [index, snapshot] of this.state.snapshots.entries()) {
+      if (isInTree(snapshot.dataset, name)) this.state.snapshots[index] = { ...snapshot, dataset: renamed(snapshot.dataset) };
+    }
+    const clones = [...this.state.clones].map(([clone, origin]) => {
+      const at = origin.lastIndexOf("@");
+      return [renamed(clone), `${renamed(origin.slice(0, at))}${origin.slice(at)}`] as const;
+    });
+    this.state.clones.clear();
+    for (const [clone, origin] of clones) this.state.clones.set(clone, origin);
+  }
+
+  /**
+   * `zfs destroy -r`: the dataset or zvol, everything below it and their snapshots, deepest first. Fails, changing
+   * nothing, when a clone outside the tree depends on a snapshot in it (no `-R`), and, at the real destroy only, when a
+   * snapshot in it is held, as the kernel checks holds. `reclaimBytes` is the tree's `used`.
+   */
+  async destroy(name: string, { dryRun }: { readonly dryRun: boolean }): Promise<DestroyOutcome> {
+    assertDestroyTarget(name);
+    this.failures.check("destroy");
+    const pool = this.state.pools.get(poolOf(name));
+    if (pool === undefined || this.state.findDataset(name) === undefined)
+      return failedDestroy(`cannot open '${name}': dataset does not exist`);
+    const tree = [...pool.datasets]
+      .filter(([candidate]) => isInTree(candidate, name))
+      .toSorted(([a], [b]) => b.split("/").length - a.split("/").length || a.localeCompare(b));
+    const snapshots = this.state.snapshots.filter((snapshot) => isInTree(snapshot.dataset, name));
+    const dependents = [...this.state.clones]
+      .filter(([clone, origin]) => !isInTree(clone, name) && isInTree(origin.slice(0, origin.lastIndexOf("@")), name))
+      .map(([clone]) => clone);
+    if (dependents.length > 0) {
+      return failedDestroy(
+        `cannot destroy '${name}': filesystem has dependent clones\nuse '-R' to destroy the following datasets:\n${dependents.join("\n")}`,
+      );
+    }
+    const candidates: DestroyCandidate[] = tree.flatMap(([datasetName, dataset]: [string, FakeDataset]) => [
+      ...snapshots
+        .filter((snapshot) => snapshot.dataset === datasetName)
+        .map((snapshot): DestroyCandidate => ({ name: fullName(snapshot), type: "snapshot" })),
+      { name: datasetName, type: dataset.type },
+    ]);
+    const plan = { candidates, reclaimBytes: this.usedBytesOf(pool, name), ok: true, message: null };
+    if (dryRun) return plan;
+    const held = snapshots.find((snapshot) => snapshot.holds.size > 0);
+    if (held !== undefined) return failedDestroy(`cannot destroy snapshot ${fullName(held)}: dataset is busy`);
+    for (const [datasetName] of tree) pool.datasets.delete(datasetName);
+    for (const snapshot of snapshots) this.state.snapshots.splice(this.state.snapshots.indexOf(snapshot), 1);
+    for (const clone of this.state.clones.keys()) if (isInTree(clone, name)) this.state.clones.delete(clone);
+    return plan;
   }
   async mountDataset(name: string): Promise<void> {
     this.failures.check("mountDataset");

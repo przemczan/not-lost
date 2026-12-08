@@ -1,0 +1,101 @@
+import type { ConfirmationOperation, IssueConfirmationBody, IssuedConfirmation } from "@notlost/contracts";
+import { listPools, type Database, type Db } from "@notlost/core";
+import { HelperError, HelperUnavailable, type HelperClient } from "../../helper/index.ts";
+import { DiskError, type DiskDevices } from "../disks/index.ts";
+import { isPoolGone } from "../snapshots/errors.ts";
+
+/** Why a confirmation wasn't issued (platform 0016): the target's refusals, its Pool out of reach, or the host's. */
+export type ConfirmationErrorCode =
+  | "target-in-use"
+  | "target-system"
+  | "root-dataset"
+  | "busy"
+  | "not-found"
+  | "asleep"
+  | "invalid-request"
+  | "zfs-failed"
+  | "helper-unavailable";
+
+export class ConfirmationError extends Error {
+  override name = "ConfirmationError";
+  readonly code: ConfirmationErrorCode;
+
+  constructor(code: ConfirmationErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+  }
+}
+
+/** Typed confirmations of destructive operations (platform 0016), issued by the helper. Throws `ConfirmationError`. */
+export interface ConfirmationService {
+  issue(body: IssueConfirmationBody): Promise<IssuedConfirmation>;
+}
+
+export interface ConfirmationServiceOptions {
+  readonly database: Database;
+  readonly helper: HelperClient;
+  readonly disks: Pick<DiskDevices, "requirePoolAwake">;
+}
+
+/** The pool's name each operation's target is in, keyed by operation, as the helper's preview table is. */
+const poolOfTarget: { readonly [Operation in ConfirmationOperation]: (target: string) => string } = {
+  "dataset.destroy": (target) => target.split("/")[0] ?? target,
+};
+
+export function createConfirmationService(options: ConfirmationServiceOptions): ConfirmationService {
+  const db = options.database.db;
+  return {
+    async issue(body) {
+      const pool = poolOfTarget[body.operation](body.target);
+      requireImported(db, options.disks, pool);
+      try {
+        return await options.helper.call("confirmation.issue", body);
+      } catch (error) {
+        throw toConfirmationError(error, pool);
+      }
+    },
+  };
+}
+
+/** The target's Pool must be one of NotLost's, and imported now: a confirmation is never issued for a sleeping one. */
+function requireImported(db: Db, disks: ConfirmationServiceOptions["disks"], name: string): void {
+  const pools = listPools(db).filter((pool) => pool.name === name);
+  if (pools.length === 0) throw new ConfirmationError("not-found", `There is no pool ${name}.`);
+  for (const pool of pools) {
+    try {
+      disks.requirePoolAwake(pool.id);
+      return;
+    } catch (error) {
+      if (!(error instanceof DiskError)) throw error;
+    }
+  }
+  throw new ConfirmationError("asleep", `Pool ${name} is not imported.`);
+}
+
+const targetReasons = ["target-in-use", "target-system", "root-dataset"] as const;
+
+const isTargetReason = (reason: string | undefined): reason is (typeof targetReasons)[number] =>
+  targetReasons.some((candidate) => candidate === reason);
+
+function toConfirmationError(error: unknown, pool: string): unknown {
+  if (error instanceof HelperUnavailable) {
+    return new ConfirmationError("helper-unavailable", "The helper cannot be reached.", { cause: error });
+  }
+  if (!(error instanceof HelperError)) return error;
+  const options = { cause: error };
+  if (isPoolGone(error, pool)) return new ConfirmationError("asleep", `Pool ${pool} is not imported.`, options);
+  switch (error.code) {
+    case "NotAllowed":
+      // Without a reason: a Pool the helper doesn't take as a known disk's, or a system pool.
+      return new ConfirmationError(isTargetReason(error.reason) ? error.reason : "target-system", error.message, options);
+    case "Busy":
+      return new ConfirmationError("busy", error.message, options);
+    case "NotFound":
+      return new ConfirmationError("not-found", error.message, options);
+    case "InvalidArguments":
+      return new ConfirmationError("invalid-request", error.message, options);
+    default:
+      // The dry run failed, such as a clone outside the tree: the host's message says why.
+      return new ConfirmationError("zfs-failed", error.message, options);
+  }
+}

@@ -20,7 +20,16 @@ import { requireDisk, requirePool } from "./links.ts";
 import { PoolSide } from "./pool-side.ts";
 import { PoolStatusReads } from "./pool-status.ts";
 import { importedPool } from "./presence.ts";
-import type { AdditionRequest, AwakePool, BrowseEndReason, DiskDevices, LeaseId, ManualSleepOptions, PoolLeases } from "./types.ts";
+import type {
+  AdditionRequest,
+  AwakePool,
+  BrowseEndReason,
+  DatasetChangeOptions,
+  DiskDevices,
+  LeaseId,
+  ManualSleepOptions,
+  PoolLeases,
+} from "./types.ts";
 
 export type { DiskDevicesOptions } from "./devices-core.ts";
 
@@ -141,6 +150,10 @@ class DevicesService implements DiskDevices {
 
   async scrubPool(poolId: string, action: "start" | "stop"): Promise<void> {
     await this.#pools.scrub(poolId, action);
+  }
+
+  changePoolDatasets<T>(poolId: string, options: DatasetChangeOptions, work: (pool: AwakePool) => Promise<T>): Promise<T> {
+    return this.#pools.changeDatasets(poolId, options, work);
   }
 
   onScanEnded(listener: (poolId: string, scan: PoolScan) => void): () => void {

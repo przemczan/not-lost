@@ -12,6 +12,8 @@ export interface FakeDatasetSeed {
   /** A filesystem's; default `/<full name>`, null for `none` or `legacy`. Ignored for a zvol. */
   readonly mountpoint?: string | null;
   readonly encrypted?: boolean;
+  /** The bytes its own data takes, without its children and snapshots; default 0. */
+  readonly usedBytes?: number;
 }
 
 export interface FakePoolSeed {
@@ -48,10 +50,19 @@ export interface FakeSnapshotSeed {
 export interface FakeDataset {
   readonly type: DatasetType;
   mounted: boolean;
-  readonly mountpoint: string | null;
+  mountpoint: string | null;
+  /** Whether `mountpoint` is inherited, so a rename moves it with the dataset's new name. */
+  readonly mountpointInherited: boolean;
   readonly canMount: CanMount | null;
   readonly encrypted: boolean;
+  /** Its own data, without its children and snapshots. */
+  readonly usedBytes: number;
 }
+
+/** Every imported fake pool's size and space, as `listImportedPools` answers them; `available` is the free space. */
+export const FAKE_POOL_SIZE_BYTES = 1 << 30;
+export const FAKE_POOL_ALLOCATED_BYTES = 1 << 20;
+export const FAKE_POOL_FREE_BYTES = FAKE_POOL_SIZE_BYTES - FAKE_POOL_ALLOCATED_BYTES;
 
 export interface FakePool {
   readonly name: string;
@@ -76,6 +87,23 @@ export interface FakeSnapshot {
 }
 
 export const poolOf = (dataset: string) => dataset.split("/", 1)[0] ?? dataset;
+/** `pool/a/b` is `pool/a`'s; a pool's root has no parent. */
+export const parentOf = (dataset: string): string | null => (dataset.includes("/") ? dataset.slice(0, dataset.lastIndexOf("/")) : null);
+/** Whether `dataset` is `root` or below it. */
+export const isInTree = (dataset: string, root: string) => dataset === root || dataset.startsWith(`${root}/`);
+/** The mountpoint a dataset inherits from its parent's: the parent's with its own last name added; none for none. */
+export function inheritedMountpoint(parentMountpoint: string | null, dataset: string): string | null {
+  if (parentMountpoint === null) return null;
+  const leaf = dataset.slice(dataset.lastIndexOf("/") + 1);
+  return parentMountpoint.endsWith("/") ? `${parentMountpoint}${leaf}` : `${parentMountpoint}/${leaf}`;
+}
+/** ZFS's own refusal of a name that is not a dataset's, such as a snapshot's or one with an empty part. */
+export function invalidDatasetName(name: string): string | null {
+  if (name.includes("@")) return "snapshot delimiter '@' is not expected here";
+  if (name.includes("#")) return "bookmark delimiter '#' is not expected here";
+  if (name.startsWith("-") || name.split("/").includes("")) return "invalid character in name";
+  return null;
+}
 export const fullName = (snapshot: { readonly dataset: string; readonly name: string }) => `${snapshot.dataset}@${snapshot.name}`;
 /** Whether a filesystem mounts by itself on import. */
 export const mountsOnImport = (dataset: FakeDataset) =>

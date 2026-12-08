@@ -215,3 +215,50 @@ export function saveDatasetRetention(db: Db, poolId: string, datasetPath: string
     })
     .run();
 }
+
+/**
+ * The dataset at the path and those below it, matched by path parts: `docs` matches `docs` and `docs/a`, never
+ * `docs-old`. Compares the leading characters instead of LIKE, so `_` and `%` in a name are plain characters.
+ */
+function atOrBelow(path: string) {
+  const prefix = `${path}/`;
+  return sql`(${datasetRetention.datasetPath} = ${path} OR substr(${datasetRetention.datasetPath}, 1, length(${prefix})) = ${prefix})`;
+}
+
+/**
+ * Moves the policies of a renamed dataset and those below it to the new path (devices 0008). Any row already at the
+ * new path or below it is stale, as no dataset was there, and is replaced. Paths are below the pool. Returns how many
+ * rows moved.
+ */
+export function moveDatasetRetention(db: Db, poolId: string, fromPath: string, toPath: string, now: string): number {
+  if (fromPath === toPath) {
+    return 0;
+  }
+  return db.transaction((tx) => {
+    const moving = tx
+      .select()
+      .from(datasetRetention)
+      .where(and(eq(datasetRetention.poolId, poolId), atOrBelow(fromPath)))
+      .all();
+    tx.delete(datasetRetention)
+      .where(and(eq(datasetRetention.poolId, poolId), atOrBelow(fromPath)))
+      .run();
+    tx.delete(datasetRetention)
+      .where(and(eq(datasetRetention.poolId, poolId), atOrBelow(toPath)))
+      .run();
+    if (moving.length > 0) {
+      tx.insert(datasetRetention)
+        .values(moving.map((row) => ({ ...row, datasetPath: toPath + row.datasetPath.slice(fromPath.length), updatedAt: now })))
+        .run();
+    }
+    return moving.length;
+  });
+}
+
+/** Deletes the policies of a destroyed dataset and those below it (devices 0008). Returns how many went. */
+export function deleteDatasetRetention(db: Db, poolId: string, path: string): number {
+  return db
+    .delete(datasetRetention)
+    .where(and(eq(datasetRetention.poolId, poolId), atOrBelow(path)))
+    .run().changes;
+}

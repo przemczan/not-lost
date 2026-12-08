@@ -9,6 +9,7 @@ export const auditActionSchema = z.enum([
   "pool-import-anyway",
   "sync-job-delete",
   "mirror-delete",
+  "dataset-destroy",
 ]);
 
 export type AuditAction = z.infer<typeof auditActionSchema>;

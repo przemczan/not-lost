@@ -1,5 +1,5 @@
 // What other modules use of the disks module.
-export { AskDialog } from "./ask-dialog.tsx";
+export { AskDialog, type AskDialogAction } from "./ask-dialog.tsx";
 export { DiskAsleepCard } from "./disk-asleep-card.tsx";
 export {
   DiskConnectionContext,

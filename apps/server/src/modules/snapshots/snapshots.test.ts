@@ -241,6 +241,59 @@ describe("the dataset list", () => {
   });
 });
 
+const ids = (jobs: readonly { readonly id: string }[]): string[] => jobs.map((job) => job.id).toSorted();
+
+describe("the dataset list's space and the jobs copying into each dataset", () => {
+  it("gives each dataset's used and available bytes, and the jobs whose folder falls in it or below it, by path parts", async () => {
+    const disk = await s.awakeDisk({
+      datasets: [
+        { name: "data", usedBytes: 100 },
+        { name: "data/child", usedBytes: 50 },
+        { name: "data-old", usedBytes: 7 },
+        { name: "vol", type: "zvol", usedBytes: 25 },
+      ],
+    });
+    const pool = disk.poolName;
+    s.seedOn([`${pool}/data/child`], { name: "notlost-manual-20260309T120000Z", createdAt: "2026-03-09T12:00:00Z", usedBytes: 5 });
+    const now = new Date().toISOString();
+    for (const [id, destinationPath] of [
+      ["j1", "data/x"],
+      ["j2", "data/child/y"],
+      ["j3", "data-old/z"],
+      ["j4", "photos"],
+    ] as const) {
+      insertSyncJob(s.h.database.db, {
+        share: { id: `share-${id}`, address: "//nas/a", username: "me", encryptedPassword: "x", createdAt: now, updatedAt: now },
+        job: {
+          id,
+          name: `Job ${id}`,
+          shareId: `share-${id}`,
+          sourceSubpath: "",
+          poolId: disk.poolId,
+          destinationPath,
+          mirror: false,
+          excludes: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+
+    const datasets = await s.snapshots.listDatasets(disk.poolId);
+
+    expect(datasets.map((dataset) => [dataset.path, dataset.usedBytes, ids(dataset.jobsCopyingInto)])).toEqual([
+      ["", 187, ["j1", "j2", "j3", "j4"]],
+      ["data", 155, ["j1", "j2"]],
+      ["data-old", 7, ["j3"]],
+      ["data/child", 55, ["j2"]],
+      ["vol", 25, []],
+    ]);
+    expect(new Set(datasets.map((dataset) => dataset.availableBytes)).size).toBe(1);
+    expect(datasets[0]?.availableBytes).toBeGreaterThan(0);
+    expect(datasets[1]?.jobsCopyingInto).toContainEqual({ id: "j1", name: "Job j1" });
+  });
+});
+
 describe("a manual snapshot", () => {
   it("is taken on the chosen dataset and those below it, named by the UTC time, and comes back in that dataset's scope", async () => {
     const disk = await nestedDisk();

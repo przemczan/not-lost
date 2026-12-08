@@ -6,6 +6,7 @@ import { FakeSmbPort } from "../src/fakes/smb.ts";
 import { FakeUsbPort } from "../src/fakes/usb.ts";
 import { FakeDiskPreparation } from "../src/fakes/diskPreparation.ts";
 import { FakeZfsHost } from "../src/fakes/zfsHost.ts";
+import { FAKE_POOL_FREE_BYTES } from "../src/fakes/zfsState.ts";
 import type { RsyncEvent } from "../src/ports/rsync.ts";
 
 describe("FakeRsyncPort", () => {
@@ -163,12 +164,21 @@ describe("FakeZfsHost", () => {
     });
     host.addDataset("tank", { name: "legacy", mountpoint: null });
     host.addSnapshot({ dataset: "tank/data/child", name: "autosnap_2026-01-01_00:00:00_daily", createdAtEpochSeconds: 1767225600 });
+    const space = { usedBytes: 0, availableBytes: FAKE_POOL_FREE_BYTES };
     expect(await fileSystem.listDatasets("tank")).toEqual([
-      { name: "tank", type: "filesystem", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false },
-      { name: "tank/data", type: "filesystem", mounted: true, mountpoint: "/srv/data", canMount: "on", encrypted: false },
-      { name: "tank/data/child", type: "filesystem", mounted: true, mountpoint: "/tank/data/child", canMount: "on", encrypted: false },
-      { name: "tank/legacy", type: "filesystem", mounted: false, mountpoint: null, canMount: "on", encrypted: false },
-      { name: "tank/vm", type: "zvol", mounted: false, mountpoint: null, canMount: null, encrypted: false },
+      { name: "tank", type: "filesystem", mounted: true, mountpoint: "/tank", canMount: "on", encrypted: false, ...space },
+      { name: "tank/data", type: "filesystem", mounted: true, mountpoint: "/srv/data", canMount: "on", encrypted: false, ...space },
+      {
+        name: "tank/data/child",
+        type: "filesystem",
+        mounted: true,
+        mountpoint: "/tank/data/child",
+        canMount: "on",
+        encrypted: false,
+        ...space,
+      },
+      { name: "tank/legacy", type: "filesystem", mounted: false, mountpoint: null, canMount: "on", encrypted: false, ...space },
+      { name: "tank/vm", type: "zvol", mounted: false, mountpoint: null, canMount: null, encrypted: false, ...space },
     ]);
     expect(await zfs.listSnapshots("tank")).toEqual([
       expect.objectContaining({
@@ -230,6 +240,114 @@ describe("FakeZfsHost", () => {
     await expect(fileSystem.startScrub("tank")).rejects.toMatchObject({ name: "ZfsOperationFailed", reason: "busy" });
     await expect(fileSystem.stopScrub("tank")).rejects.toMatchObject({ name: "ZfsOperationFailed", reason: "busy" });
     expect((await fileSystem.poolStatus("tank")).scan).toEqual(resilver);
+  });
+});
+
+async function seeded() {
+  const host = new FakeZfsHost();
+  host.addPool({
+    name: "tank",
+    imported: true,
+    datasets: [
+      { name: "data", usedBytes: 100 },
+      { name: "data/child", usedBytes: 10 },
+      { name: "data/disk", type: "zvol", usedBytes: 1000 },
+      { name: "pinned", mountpoint: "/srv/pinned" },
+      { name: "pinned/inner" },
+      { name: "vault", encrypted: true },
+      { name: "vm", type: "zvol" },
+    ],
+  });
+  host.addSnapshot({ dataset: "tank/data/child", name: "s", usedBytes: 5 });
+  host.addSnapshot({ dataset: "tank/data", name: "s", usedBytes: 7 });
+  return { host, fileSystem: host.fileSystem, zfs: host.zfs };
+}
+const listed = async (fileSystem: FakeZfsHost["fileSystem"]) =>
+  new Map((await fileSystem.listDatasets("tank")).map((dataset) => [dataset.name, dataset]));
+
+describe("FakeFileSystem datasets", () => {
+  it("lists used as the bytes of the dataset, everything below it and their snapshots, and available as the pool's free space", async () => {
+    const { fileSystem } = await seeded();
+    const datasets = await listed(fileSystem);
+    expect(datasets.get("tank/data")?.usedBytes).toBe(1122);
+    expect(datasets.get("tank/data/child")?.usedBytes).toBe(15);
+    expect(datasets.get("tank")?.usedBytes).toBe(1122);
+    expect(datasets.get("tank/vm")?.availableBytes).toBe(FAKE_POOL_FREE_BYTES);
+  });
+
+  it("creates a dataset that inherits its parent's mountpoint and encryption, under a filesystem only", async () => {
+    const { fileSystem } = await seeded();
+    await fileSystem.createDataset("tank/pinned/new");
+    await fileSystem.createDataset("tank/vault/secret");
+    const datasets = await listed(fileSystem);
+    expect(datasets.get("tank/pinned/new")).toMatchObject({ mountpoint: "/srv/pinned/new", mounted: true, encrypted: false });
+    expect(datasets.get("tank/vault/secret")).toMatchObject({ mountpoint: "/tank/vault/secret", encrypted: true });
+    await expect(fileSystem.createDataset("tank/vm/x")).rejects.toMatchObject({
+      reason: "unknown",
+      message: expect.stringMatching(/not a filesystem/),
+    });
+    await expect(fileSystem.createDataset("nope/x")).rejects.toMatchObject({ reason: "not-found" });
+    await expect(fileSystem.createDataset("tank/data@x")).rejects.toMatchObject({ name: "ZfsOperationFailed" });
+  });
+
+  it("renames with the snapshots and clones' origins, moving only inherited mountpoints", async () => {
+    const { host, fileSystem, zfs } = await seeded();
+    host.addSnapshot({ dataset: "tank/pinned/inner", name: "origin" });
+    host.addClone("tank/pinned/inner@origin", "tank/data/copy");
+    host.addDataset("tank", { name: "data/copy" });
+    await fileSystem.renameDataset("tank/pinned", "tank/data/pinned");
+    const datasets = await listed(fileSystem);
+    expect(datasets.get("tank/data/pinned")?.mountpoint).toBe("/srv/pinned");
+    expect(datasets.get("tank/data/pinned/inner")?.mountpoint).toBe("/srv/pinned/inner");
+    expect((await zfs.listSnapshots("tank")).map((snapshot) => snapshot.fullName)).toContain("tank/data/pinned/inner@origin");
+    // The clone's origin moved with it, so the clone still holds it.
+    expect(await fileSystem.destroy("tank/data/pinned", { dryRun: true })).toMatchObject({ ok: false });
+    await fileSystem.renameDataset("tank/data/copy", "tank/copy");
+    expect((await fileSystem.destroy("tank/data", { dryRun: true })).message).toMatch(/dependent clones[\s\S]*tank\/copy/);
+    await expect(fileSystem.renameDataset("tank/data", "tank/data/below")).rejects.toMatchObject({ reason: "unknown" });
+    await expect(fileSystem.renameDataset("tank/data", "tank/vm/data")).rejects.toMatchObject({
+      message: expect.stringMatching(/not a filesystem/),
+    });
+    await expect(fileSystem.renameDataset("tank", "tank2")).rejects.toMatchObject({ name: "ZfsOperationFailed" });
+  });
+
+  it("previews and destroys a tree deepest first, refusing a held snapshot only at the real destroy", async () => {
+    const { host, fileSystem, zfs } = await seeded();
+    host.addSnapshot({ dataset: "tank/data/disk", name: "kept", holds: ["theirs"] });
+    const preview = await fileSystem.destroy("tank/data", { dryRun: true });
+    expect(preview).toEqual({
+      candidates: [
+        { name: "tank/data/child@s", type: "snapshot" },
+        { name: "tank/data/child", type: "filesystem" },
+        { name: "tank/data/disk@kept", type: "snapshot" },
+        { name: "tank/data/disk", type: "zvol" },
+        { name: "tank/data@s", type: "snapshot" },
+        { name: "tank/data", type: "filesystem" },
+      ],
+      reclaimBytes: 1122,
+      ok: true,
+      message: null,
+    });
+    expect(await fileSystem.destroy("tank/data", { dryRun: false })).toEqual({
+      candidates: [],
+      reclaimBytes: 0,
+      ok: false,
+      message: "cannot destroy snapshot tank/data/disk@kept: dataset is busy",
+    });
+    expect((await listed(fileSystem)).has("tank/data/disk")).toBe(true);
+    expect(await zfs.listSnapshots("tank")).toHaveLength(3);
+  });
+
+  it("destroys a tree with its snapshots once nothing holds them, and refuses a root dataset before failure injection", async () => {
+    const { fileSystem, zfs } = await seeded();
+    const outcome = await fileSystem.destroy("tank/data", { dryRun: false });
+    expect(outcome).toMatchObject({ ok: true, reclaimBytes: 1122 });
+    expect(outcome.candidates).toHaveLength(5);
+    expect([...(await listed(fileSystem)).keys()]).toEqual(["tank", "tank/pinned", "tank/pinned/inner", "tank/vault", "tank/vm"]);
+    expect(await zfs.listSnapshots("tank")).toEqual([]);
+    fileSystem.failures.failNext("destroy", new Error("injected"));
+    await expect(fileSystem.destroy("tank", { dryRun: true })).rejects.toMatchObject({ name: "InvalidDatasetTarget" });
+    await expect(fileSystem.destroy("tank/vm", { dryRun: true })).rejects.toThrow("injected");
   });
 });
 

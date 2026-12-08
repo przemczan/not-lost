@@ -1,5 +1,7 @@
 import type { HelperContext } from "../context.ts";
 import type { HandlerMap } from "../types.ts";
+import { confirmationHandlers } from "./confirmation.ts";
+import { datasetHandlers } from "./dataset.ts";
 import { diskHandlers } from "./disk.ts";
 import { filesHandlers } from "./files.ts";
 import { rsyncHandlers } from "./rsync.ts";
@@ -16,6 +18,8 @@ export function createHandlers(context: HelperContext): HandlerMap {
     ...usbHandlers(context),
     ...diskHandlers(context),
     ...zfsHandlers(context),
+    ...datasetHandlers(context),
+    ...confirmationHandlers(context),
     ...smbHandlers(context),
     ...rsyncHandlers(context),
     ...filesHandlers(context),

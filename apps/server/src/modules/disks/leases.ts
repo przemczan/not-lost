@@ -105,6 +105,13 @@ export class LeaseBook {
     return this.#find(poolId, kind) !== undefined;
   }
 
+  /** The holders of the Pool's leases of the kind, such as the run ids of its run leases. */
+  holders(poolId: string, kind: LeaseKind): string[] {
+    return this.#ofPool(poolId)
+      .filter((lease) => lease.kind === kind)
+      .map((lease) => lease.holderId);
+  }
+
   count(poolId: string): number {
     return this.#ofPool(poolId).length;
   }

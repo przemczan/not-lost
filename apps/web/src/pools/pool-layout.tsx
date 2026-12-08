@@ -13,7 +13,10 @@ import { PoolStateBadge } from "./pool-state-badge.tsx";
 import { usePoolActions, type PoolActions } from "./use-pool-actions.ts";
 
 /** The Pool's link tabs; a later screen adds its tab here and its route under `pools/:poolId`. */
-export const POOL_TABS: readonly { value: string; label: string; path: string }[] = [{ value: "overview", label: "Overview", path: "" }];
+export const POOL_TABS: readonly { value: string; label: string; path: string }[] = [
+  { value: "overview", label: "Overview", path: "" },
+  { value: "datasets", label: "Datasets", path: "/datasets" },
+];
 
 function currentTab(pathname: string, base: string): string {
   const rest = pathname.slice(base.length).replace(/\/+$/, "");

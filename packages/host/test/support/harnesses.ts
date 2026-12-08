@@ -169,6 +169,12 @@ export async function fakeFileSystemHarness(): Promise<FileSystemHarness> {
       return Promise.resolve({ name, guid: host.addPool({ name, members }) });
     },
     createPoolHeldElsewhere: () => Promise.resolve(createPool(true)),
+    createSnapshot: (dataset, name) => Promise.resolve(host.addSnapshot({ dataset, name })),
+    createClone: (snapshot, cloneName) => {
+      const [pool = "", ...rest] = cloneName.split("/");
+      host.addDataset(pool, { name: rest.join("/") });
+      return Promise.resolve(host.addClone(snapshot, cloneName));
+    },
     labelledDevice: () => Promise.resolve("/dev/disk/by-partuuid/3f2a5c1e-9b7d-4e0a-8c6f-1d2e3f4a5b6c"),
     cleanup: () => Promise.resolve(),
   };

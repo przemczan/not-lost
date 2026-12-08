@@ -1,9 +1,11 @@
-import type { CanMount, Dataset, DatasetType } from "../../ports/fileSystem.ts";
+import type { CanMount, Dataset, DatasetType, DestroyCandidate } from "../../ports/fileSystem.ts";
 import type { Snapshot, SnapshotHold, ZfsVersion } from "../../ports/zfs.ts";
 import { parseCount, required, tabRows } from "./text.ts";
 
 export const DATASET_TYPES = "filesystem,volume";
-export const DATASET_COLUMNS = "name,type,mounted,mountpoint,canmount,encryption";
+export const DATASET_COLUMNS = "name,type,mounted,mountpoint,canmount,encryption,used,available";
+/** The columns of the listing that types a destroy's candidates (`destroyCandidateTypesArgv`). */
+export const DESTROY_TYPE_COLUMNS = "name,type";
 export const SNAPSHOT_COLUMNS = "name,creation,used,referenced,userrefs,notlost:label";
 
 /** ZFS's `volume` is a Zvol (platform 0015). */
@@ -18,9 +20,9 @@ function parseCanMount(text: string): CanMount {
   throw new Error(`Unknown canmount value: ${text}`);
 }
 
-/** Parses `zfs list -Hp -r -t filesystem,volume -o name,type,mounted,mountpoint,canmount,encryption`. */
+/** Parses `zfs list -Hp -r -t filesystem,volume -o name,type,mounted,mountpoint,canmount,encryption,used,available`. */
 export function parseDatasets(output: string): Dataset[] {
-  return tabRows(output, 6).map(([name, type, mounted, mountpoint, canMount, encryption]) => {
+  return tabRows(output, 8).map(([name, type, mounted, mountpoint, canMount, encryption, used, available]) => {
     const datasetType = parseDatasetType(required(type));
     const zvol = datasetType === "zvol";
     return {
@@ -31,6 +33,8 @@ export function parseDatasets(output: string): Dataset[] {
       mountpoint: zvol || mountpoint === "none" || mountpoint === "legacy" || mountpoint === "-" ? null : required(mountpoint),
       canMount: zvol ? null : parseCanMount(required(canMount)),
       encrypted: encryption !== "off" && encryption !== "-",
+      usedBytes: parseCount(required(used)),
+      availableBytes: parseCount(required(available)),
     };
   });
 }
@@ -68,6 +72,40 @@ export function parseDestroyPlan(output: string): DestroyPlan {
     else if (kind === "reclaim" && value !== undefined) reclaimBytes += parseCount(value);
   }
   return { candidates, reclaimBytes };
+}
+
+/**
+ * The listing that types what a recursive destroy of `name` takes: `zfs destroy -nvp` names each candidate but not
+ * its type, so the filesystems and volumes below the target are listed first. A name with `@` is a snapshot.
+ */
+export function destroyCandidateTypesArgv(name: string): string[] {
+  return ["zfs", "list", "-Hp", "-r", "-t", DATASET_TYPES, "-o", DESTROY_TYPE_COLUMNS, name];
+}
+
+export interface DatasetDestroyPlan {
+  readonly candidates: DestroyCandidate[];
+  readonly reclaimBytes: number;
+}
+
+/**
+ * Parses `zfs destroy -r -nvp <name>` into typed candidates, with the output of `destroyCandidateTypesArgv(name)`
+ * giving the type of each filesystem and volume. A name with `@` is a snapshot; one with `#` (a bookmark) is left
+ * out. A dataset the listing doesn't have is refused: the tree changed between the two commands.
+ */
+export function parseDatasetDestroyPlan(planOutput: string, typesOutput: string): DatasetDestroyPlan {
+  const types = new Map(tabRows(typesOutput, 2).map(([name, type]) => [required(name), parseDatasetType(required(type))]));
+  const { candidates, reclaimBytes } = parseDestroyPlan(planOutput);
+  return {
+    candidates: candidates
+      .filter((name) => !name.includes("#"))
+      .map((name): DestroyCandidate => {
+        if (name.includes("@")) return { name, type: "snapshot" };
+        const type = types.get(name);
+        if (type === undefined) throw new Error(`No type listed for destroy candidate ${name}`);
+        return { name, type };
+      }),
+    reclaimBytes,
+  };
 }
 
 /**

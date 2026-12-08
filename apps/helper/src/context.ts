@@ -2,6 +2,7 @@ import { listKnownTargets, loadSecretKey, readSmbShare, type Database, type Secr
 import type { DiskPreparationPort, FileSystemPort, RsyncPort, SmartPort, SmbPort, UsbPort, ZfsPort } from "@notlost/host";
 import { BlockUsage, type BlockUsageOptions } from "./blockUsage.ts";
 import { ConfirmationStore } from "./confirmations.ts";
+import { DatasetTargetGuard } from "./guards/datasetTarget.ts";
 import { DiskTargetGuard } from "./guards/diskTarget.ts";
 import { PreparingDisks } from "./guards/preparingDisks.ts";
 import { LockTable } from "./locks.ts";
@@ -27,6 +28,8 @@ export interface HelperContext {
   readonly guard: TargetGuard;
   /** The checks of a disk a destructive operation names (platform 0016). */
   readonly diskTargets: DiskTargetGuard;
+  /** The checks of a dataset or zvol a destructive operation names (platform 0016). */
+  readonly datasetTargets: DatasetTargetGuard;
   readonly preparingDisks: PreparingDisks;
   readonly confirmations: ConfirmationStore;
   readonly locks: LockTable;
@@ -55,7 +58,7 @@ export interface HelperContextOptions {
   readonly protectedPools: readonly string[];
   /** The pool that holds `/`. Defaults to reading `/proc/self/mountinfo`. */
   readonly detectRootPool?: () => Promise<string | null>;
-  /** Where block usage is read from: `/proc` and `/sys` unless a test gives its own trees. */
+  /** Where block usage is read from: `/proc`, `/sys` and `/dev` unless a test gives its own trees. */
   readonly blockUsage?: BlockUsageOptions;
   /** The clock of the confirmations, in milliseconds since the epoch. Default `Date.now`. */
   readonly now?: () => number;
@@ -82,6 +85,8 @@ export function createHelperContext(options: HelperContextOptions): HelperContex
     detectRootPool: options.detectRootPool ?? (() => detectRootPool()),
   });
   const preparingDisks = new PreparingDisks();
+  const blockUsage = new BlockUsage(options.blockUsage);
+  const poolUse = new PoolUse();
   return {
     version: options.version,
     ports: options.ports,
@@ -90,15 +95,16 @@ export function createHelperContext(options: HelperContextOptions): HelperContex
       usb: options.ports.usb,
       fileSystem: options.ports.fileSystem,
       diskPreparation: options.ports.diskPreparation,
-      blockUsage: new BlockUsage(options.blockUsage),
+      blockUsage,
       preparingDisks,
       readKnownTargets,
       isSystemPool: (name) => guard.isSystemPool(name),
     }),
+    datasetTargets: new DatasetTargetGuard({ guard, blockUsage, poolUse }),
     preparingDisks,
     confirmations: new ConfirmationStore(options.now === undefined ? {} : { now: options.now }),
     locks: new LockTable(),
-    poolUse: new PoolUse(),
+    poolUse,
     runs: new RunRegistry(),
     smbMounts: new Map(),
     mountRoot: options.mountRoot,

@@ -1,4 +1,4 @@
-import { InvalidBlockDevice } from "../errors.ts";
+import { InvalidBlockDevice, InvalidDatasetTarget } from "../errors.ts";
 
 /**
  * The file-system-neutral port for Pools, Datasets and mounting (platform 0015). ZFS is its only implementation.
@@ -115,6 +115,28 @@ export interface Dataset {
   readonly canMount: CanMount | null;
   /** `encryption` is anything but `off`. */
   readonly encrypted: boolean;
+  /** `used`: the dataset, its children and their snapshots. */
+  readonly usedBytes: number;
+  /** `available`: what it may still write, after quotas and the pool's free space. */
+  readonly availableBytes: number;
+}
+
+export type DestroyCandidateType = "filesystem" | "zvol" | "snapshot";
+
+/** One thing a destroy takes with it, by its full name (`pool/a/b` or `pool/a@snap`). */
+export interface DestroyCandidate {
+  readonly name: string;
+  readonly type: DestroyCandidateType;
+}
+
+/** What `FileSystemPort.destroy` answers (platform 0015). */
+export interface DestroyOutcome {
+  /** Everything that goes, the target itself included; a dry run fills it from the host's own plan. */
+  readonly candidates: readonly DestroyCandidate[];
+  readonly reclaimBytes: number;
+  readonly ok: boolean;
+  /** The host's message when it failed; `null` otherwise. */
+  readonly message: string | null;
 }
 
 /**
@@ -140,6 +162,18 @@ export function assertDeviceRef(device: string): void {
   if (!isDeviceRef(device)) throw new InvalidBlockDevice(device, "a /dev/disk/by-partuuid/ or /dev/disk/by-id/ path");
 }
 
+/**
+ * Throws `InvalidDatasetTarget` unless `name` is a dataset or zvol below a pool's root: `pool/a`, never `pool` (that
+ * is the pool's destroy), a snapshot (`@`), a bookmark (`#`), an empty part or a leading `-`. Adapters call it before
+ * running anything.
+ */
+export function assertDestroyTarget(name: string): void {
+  if (name.startsWith("-") || name.includes("@") || name.includes("#") || name.split("/").includes("")) {
+    throw new InvalidDatasetTarget(name, "is not a dataset or zvol name");
+  }
+  if (!name.includes("/")) throw new InvalidDatasetTarget(name, "is a pool's root dataset, which only the pool's destroy removes");
+}
+
 export interface FileSystemPort {
   /** Each pool's `layout` and `members` come from the ZFS label of each of its leaf devices (`zdb -l`), read-only. */
   listImportablePools(): Promise<ImportablePool[]>;
@@ -157,6 +191,22 @@ export interface FileSystemPort {
   listDatasets(pool: string): Promise<Dataset[]>;
   mountDataset(name: string): Promise<void>;
   unmountDataset(name: string): Promise<void>;
+  /**
+   * Creates a filesystem dataset whose properties are all inherited. The parent must exist: never `-p`. Throws
+   * `ZfsOperationFailed` (`exists`, `not-found`) as ZFS answers.
+   */
+  createDataset(name: string): Promise<void>;
+  /**
+   * Renames a dataset inside its pool; its children and snapshots move with it. Never `-f`, `-r` or `-p`, so a busy
+   * mount or a missing parent fails instead of being forced or made.
+   */
+  renameDataset(name: string, newName: string): Promise<void>;
+  /**
+   * Destroys a dataset or zvol and everything below it (`-r`), never `-R` or `-f`, so a dependent clone elsewhere or
+   * a busy mount makes it fail. A dry run answers what would go and changes nothing. Throws `InvalidDatasetTarget`
+   * for a pool's root dataset before running anything. A host refusal answers `ok: false` with its message.
+   */
+  destroy(name: string, options: { readonly dryRun: boolean }): Promise<DestroyOutcome>;
   /**
    * Removes the file system's own labels from a device before a Disk is wiped, which a generic wipe can miss. Throws
    * `InvalidBlockDevice` for anything but a `DeviceRef`, before anything is run.

@@ -12,7 +12,7 @@ import {
 } from "@notlost/contracts";
 import type { Database } from "@notlost/core";
 import { createHelperContext, type HelperContext, type HostPorts } from "./context.ts";
-import { HelperFailure, toHelperFailure } from "./failure.ts";
+import { HelperFailure, isRefusal, toHelperFailure } from "./failure.ts";
 import { dispatch } from "./frame/dispatch.ts";
 import { readRequestLine, writeLine } from "./frame/lines.ts";
 import { listenSecurely, unlinkQuietly, type ListenOptions } from "./frame/socket.ts";
@@ -50,16 +50,6 @@ export interface RunningHelper {
   close(): Promise<void>;
   readonly context: HelperContext;
 }
-
-/** Refusals are the caller's fault or a rule at work; everything else is a failure of the helper or the host. */
-const REFUSAL_CODES: ReadonlySet<HelperErrorCode> = new Set<HelperErrorCode>([
-  "UnknownOperation",
-  "InvalidArguments",
-  "NotFound",
-  "NotAllowed",
-  "Busy",
-  "PoolInUseElsewhere",
-]);
 
 const MAX_LOGGED_OPERATION_LENGTH = 100;
 
@@ -212,7 +202,7 @@ interface RequestLogFields {
 
 /** One line per request. Never the arguments or the raw line: they may hold a password. */
 function logRequest(logger: HelperLogger, fields: RequestLogFields): void {
-  const outcome = fields.code === undefined ? "ok" : REFUSAL_CODES.has(fields.code) ? "refused" : "failed";
+  const outcome = fields.code === undefined ? "ok" : isRefusal(fields.code) ? "refused" : "failed";
   const entry = {
     operation: fields.operation,
     outcome,

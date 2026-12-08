@@ -22,6 +22,8 @@ const dataset = (name: string, mountpoint: string, mounted = true): Dataset & { 
   mountpoint,
   canMount: "on",
   encrypted: false,
+  usedBytes: 0,
+  availableBytes: 0,
 });
 
 describe("escapedName", () => {
@@ -143,6 +145,17 @@ describe("placing datasets", () => {
     expect(isBrowsable(dataset("tank/off", "/tank/off", false))).toBe(false);
     expect(isBrowsable(dataset("tank/legacy", "legacy"))).toBe(false);
     expect(isBrowsable({ ...dataset("tank/never", "/tank/never"), canMount: "off" })).toBe(false);
-    expect(isBrowsable({ name: "tank/vol", type: "zvol", mounted: false, mountpoint: null, canMount: null, encrypted: false })).toBe(false);
+    expect(
+      isBrowsable({
+        name: "tank/vol",
+        type: "zvol",
+        mounted: false,
+        mountpoint: null,
+        canMount: null,
+        encrypted: false,
+        usedBytes: 0,
+        availableBytes: 0,
+      }),
+    ).toBe(false);
   });
 });

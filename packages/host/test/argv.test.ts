@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DiskPreparationFailed, InvalidBlockDevice, SmbOperationFailed, ZfsOperationFailed } from "../src/errors.ts";
+import { DiskPreparationFailed, InvalidBlockDevice, InvalidDatasetTarget, SmbOperationFailed, ZfsOperationFailed } from "../src/errors.ts";
 import { INVALID_DEVICE_REFS } from "../src/contract/fileSystem.contract.ts";
 import { MIB } from "../src/ports/diskPreparation.ts";
 import { RealDiskPreparationPort } from "../src/real/diskPreparation.ts";
-import { DISK_READ_TIMEOUT_MS, DISK_WRITE_TIMEOUT_MS, UDEV_SETTLE_TIMEOUT_MS } from "../src/real/timeouts.ts";
+import { DISK_READ_TIMEOUT_MS, DISK_WRITE_TIMEOUT_MS, UDEV_SETTLE_TIMEOUT_MS, ZFS_POOL_TIMEOUT_MS } from "../src/real/timeouts.ts";
 import { RealSmbPort, mountArgv } from "../src/real/smb.ts";
 import { RealRsyncPort, rsyncArgv } from "../src/real/rsync.ts";
 import { RealZfsPort } from "../src/real/zfs.ts";
@@ -163,11 +163,110 @@ describe("ZFS file system argv", () => {
     await port.unmountDataset("tank/data");
     await port.exportPool("tank");
     expect(runner.argvs).toEqual([
-      ["zfs", "list", "-Hp", "-r", "-t", "filesystem,volume", "-o", "name,type,mounted,mountpoint,canmount,encryption", "tank"],
+      [
+        "zfs",
+        "list",
+        "-Hp",
+        "-r",
+        "-t",
+        "filesystem,volume",
+        "-o",
+        "name,type,mounted,mountpoint,canmount,encryption,used,available",
+        "tank",
+      ],
       ["zfs", "mount", "tank/data"],
       ["zfs", "unmount", "tank/data"],
       ["zpool", "export", "tank"],
     ]);
+  });
+
+  describe("create, rename and destroy a dataset", () => {
+    it("creates with zfs create, never -p, and renames with zfs rename, never -f, -r or -p", async () => {
+      const { runner, port } = fileSystemSetup();
+      await port.createDataset("tank/data/new");
+      await port.renameDataset("tank/data", "tank/archive/data");
+      expect(runner.argvs).toEqual([
+        ["zfs", "create", "tank/data/new"],
+        ["zfs", "rename", "tank/data", "tank/archive/data"],
+      ]);
+      expect(forbidden(runner.argvs[0], ["p"])).toBe(false);
+      expect(forbidden(runner.argvs[1], ["f", "r", "p"])).toBe(false);
+    });
+
+    it("turns a refused create or rename into ZfsOperationFailed with ZFS's message", async () => {
+      const exists = new RecordingRunner().reply({ exitCode: 1, stderr: "cannot create 'tank/data': dataset already exists\n" });
+      await expect(new ZfsFileSystem({ runner: exists }).createDataset("tank/data")).rejects.toMatchObject({
+        name: "ZfsOperationFailed",
+        reason: "exists",
+        message: "cannot create 'tank/data': dataset already exists",
+      });
+      const parent = new RecordingRunner().reply({ exitCode: 1, stderr: "cannot rename to 'tank/x/data': parent does not exist\n" });
+      await expect(new ZfsFileSystem({ runner: parent }).renameDataset("tank/data", "tank/x/data")).rejects.toMatchObject({
+        reason: "not-found",
+      });
+    });
+
+    it("previews a destroy with the type listing and zfs destroy -r -nvp, and destroys with -r, never -R or -f", async () => {
+      const plan = readFixture("zfs/destroy-r-nvp.txt");
+      const types = readFixture("zfs/list-destroy-types.txt");
+      const runner = new RecordingRunner()
+        .reply({ stdout: types })
+        .reply({ stdout: plan })
+        .reply({ stdout: types })
+        .reply({ stdout: plan });
+      const port = new ZfsFileSystem({ runner });
+      const preview = await port.destroy("tank/data", { dryRun: true });
+      expect(await port.destroy("tank/data", { dryRun: false })).toEqual(preview);
+      expect(preview).toMatchObject({ ok: true, message: null, reclaimBytes: 5368721408 });
+      expect(preview.candidates).toContainEqual({ name: "tank/data/disk", type: "zvol" });
+      const typesArgv = ["zfs", "list", "-Hp", "-r", "-t", "filesystem,volume", "-o", "name,type", "tank/data"];
+      expect(runner.argvs).toEqual([
+        typesArgv,
+        ["zfs", "destroy", "-r", "-nvp", "tank/data"],
+        typesArgv,
+        ["zfs", "destroy", "-r", "-nvp", "tank/data"],
+        ["zfs", "destroy", "-r", "tank/data"],
+      ]);
+      const destroys = runner.argvs.filter((argv) => argv[1] === "destroy");
+      expect(destroys.every((argv) => argv.includes("-r") && !forbidden(argv, ["R", "f"]))).toBe(true);
+      expect(runner.calls.at(-1)?.options.timeoutMs).toBe(ZFS_POOL_TIMEOUT_MS);
+    });
+
+    it("answers a refused destroy with ok false and ZFS's message, running nothing after the failing step", async () => {
+      const stderr = readFixture("zfs/stderr-dependent-clones.txt");
+      const atPreview = new RecordingRunner().reply({ stdout: readFixture("zfs/list-destroy-types.txt") }).reply({ exitCode: 1, stderr });
+      expect(await new ZfsFileSystem({ runner: atPreview }).destroy("tank/data", { dryRun: false })).toEqual({
+        candidates: [],
+        reclaimBytes: 0,
+        ok: false,
+        message: stderr.trim(),
+      });
+      expect(atPreview.argvs).toHaveLength(2);
+      const missing = new RecordingRunner().reply(failed("stderr-not-found.txt"));
+      expect(await new ZfsFileSystem({ runner: missing }).destroy("tank/nope", { dryRun: true })).toMatchObject({
+        ok: false,
+        message: "cannot open 'nope': dataset does not exist",
+      });
+      const busy = new RecordingRunner()
+        .reply({ stdout: readFixture("zfs/list-destroy-types.txt") })
+        .reply({ stdout: readFixture("zfs/destroy-r-nvp.txt") })
+        .reply(failed("stderr-busy.txt"));
+      expect(await new ZfsFileSystem({ runner: busy }).destroy("tank/data", { dryRun: false })).toMatchObject({
+        ok: false,
+        candidates: [],
+      });
+    });
+
+    it.each(["tank", "", "tank@snap", "tank/data@snap", "tank/data#mark", "tank//data", "tank/data/", "-R"])(
+      "refuses to destroy %j before running anything",
+      async (target) => {
+        const runner = new RecordingRunner();
+        for (const dryRun of [true, false]) {
+          await expect(new ZfsFileSystem({ runner }).destroy(target, { dryRun })).rejects.toBeInstanceOf(InvalidDatasetTarget);
+        }
+        expect(runner.calls).toEqual([]);
+      },
+    );
   });
 
   it("turns other failures into ZfsOperationFailed with a reason", async () => {
@@ -582,6 +681,11 @@ describe("disk preparation argv", () => {
 const statusOf = (name: string) => ({ stdout: readFixture(`zpool-status/${name}.txt`) });
 const guidStatusOf = (name: string) => ({ stdout: readFixture(`zpool-status/${name}.g.txt`) });
 const failed = (fixture: string) => ({ exitCode: 1, stderr: readFixture(`zfs/${fixture}`) });
+
+/** Whether an option of the argv (a `-xyz` bundle) holds one of the flags. */
+function forbidden(argv: readonly string[] | undefined, flags: readonly string[]): boolean {
+  return (argv ?? []).slice(2).some((argument) => /^-[A-Za-z]+$/.test(argument) && flags.some((flag) => argument.includes(flag)));
+}
 
 function fileSystemSetup(stdout = "") {
   const runner = new RecordingRunner().reply({ stdout });

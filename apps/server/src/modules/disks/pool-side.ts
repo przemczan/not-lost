@@ -3,6 +3,7 @@ import {
   clearDiskProblem,
   clearPoolProblem,
   fillPoolMember,
+  getSyncRun,
   recordPoolName,
   recordPoolSpace,
   recordWake,
@@ -16,10 +17,11 @@ import { isPoolProblem, toDiskError } from "./errors.ts";
 import type { HealthReads } from "./health-reads.ts";
 import { disksOfPool, poolsOfDisk, requirePool } from "./links.ts";
 import { lockKeys, poolKey } from "./operation-queue.ts";
+import { checkPoolUse } from "./pool-use.ts";
 import type { PoolStatusReads } from "./pool-status.ts";
 import type { ImportedPool } from "./presence.ts";
 import { performExport } from "./sleep.ts";
-import { DiskError, type AwakePool, type ManualSleepOptions } from "./types.ts";
+import { DiskError, type AwakePool, type DatasetChangeOptions, type ManualSleepOptions } from "./types.ts";
 import { performPoolWake } from "./wake.ts";
 
 const LOCKED_MESSAGE = "An encrypted dataset is locked. NotLost cannot unlock it yet, so that data stays out of reach.";
@@ -92,13 +94,44 @@ export class PoolSide {
 
   /** A manual sleep or export: refused while a run, a browse, a scrub or a resilver uses the Pool, unless told to end it. */
   checkManualSleep(poolId: string, options: ManualSleepOptions): void {
-    const { leases } = this.#core;
-    if (leases.has(poolId, "run")) throw new DiskError("run-active", "A run is using this pool.");
-    if (options.endBrowsing !== true && leases.has(poolId, "browse")) throw new DiskError("browse-open", "Someone is browsing this pool.");
+    // Every run counts, queued or running: a queued run would wake the Pool again.
+    checkPoolUse(this.#core.leases, poolId, options.endBrowsing === true ? { endBrowsing: true } : {});
     const scan = this.#status.runningKind(poolId);
     if (scan === "scrub" && options.stopScrub !== true) throw new DiskError("scrub-running", "A scrub is checking this pool.");
     // A resilver is never stopped by hand: the Pool stays awake until its Disks are back in step (devices 0007).
     if (scan === "resilver") throw new DiskError("resilvering", "This pool is copying data back onto a returned disk.");
+  }
+
+  /**
+   * A change to the Pool's datasets by hand (devices 0008), run on the Pool's queue: it needs the Pool imported and
+   * touches its hand lease. An `exclusive` change (rename, destroy) is refused while a run copies into the Pool or a
+   * browse session is open, as a manual sleep is, unless `endBrowsing` ends the session first. A queued run doesn't
+   * count, and is left alone.
+   */
+  async changeDatasets<T>(poolId: string, options: DatasetChangeOptions, work: (pool: AwakePool) => Promise<T>): Promise<T> {
+    const core = this.#core;
+    const check = (): AwakePool => {
+      const awake = this.requireAwake(poolId);
+      if (options.exclusive) {
+        checkPoolUse(core.leases, poolId, {
+          ...(options.endBrowsing === true ? { endBrowsing: true } : {}),
+          runCounts: (runId) => getSyncRun(core.db, runId)?.status === "running",
+        });
+      }
+      return awake;
+    };
+    check();
+    return await core.queue.run(poolKey(poolId), async () => {
+      // Something may have come first: a sleep, a run that started, a browse that opened.
+      const awake = check();
+      if (options.exclusive && options.endBrowsing === true && core.leases.has(poolId, "browse")) {
+        // Held by hand first, so the Pool isn't put to sleep as its last lease ends.
+        core.leases.holdByHand(poolId, core.timings.leaseMs);
+        core.leases.endKinds(poolId, ["browse"], "sleep");
+      }
+      core.leases.touchHand(poolId);
+      return await work(awake);
+    });
   }
 
   /** Stops the Pool's scrub when one runs; the caller holds the Pool's queue. */

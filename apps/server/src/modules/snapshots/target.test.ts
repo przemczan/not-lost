@@ -10,6 +10,8 @@ const dataset = (name: string, overrides: Partial<PoolDataset> = {}): PoolDatase
   mountpoint: `/${name}`,
   canMount: "on",
   encrypted: false,
+  usedBytes: 0,
+  availableBytes: 0,
   ...overrides,
 });
 

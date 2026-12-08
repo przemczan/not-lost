@@ -65,6 +65,9 @@ async function filePools() {
     createClone: async (snapshot: string, cloneName: string) => {
       await zfs("clone", snapshot, cloneName);
     },
+    createSnapshot: async (dataset: string, name: string) => {
+      await zfs("snapshot", `${dataset}@${name}`);
+    },
     cleanup: async () => {
       for (const name of created) {
         // Exported pools must be imported to be destroyed. Both names are exactly one this harness created.
@@ -85,6 +88,8 @@ export async function realFileSystemHarness(): Promise<FileSystemHarness> {
     listsMembers: false,
     createExportedPool: pools.createExportedPool,
     createExportedMirrorPool: pools.createExportedMirrorPool,
+    createSnapshot: pools.createSnapshot,
+    createClone: pools.createClone,
     cleanup: pools.cleanup,
   };
 }

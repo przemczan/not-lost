@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { InvalidBlockDevice, PoolInUseElsewhere, ZfsOperationFailed } from "../errors.ts";
-import type { DeviceRef, FileSystemPort } from "../ports/fileSystem.ts";
+import { InvalidBlockDevice, InvalidDatasetTarget, PoolInUseElsewhere, ZfsOperationFailed } from "../errors.ts";
+import type { Dataset, DeviceRef, FileSystemPort } from "../ports/fileSystem.ts";
 
 export interface FileSystemHarness {
   readonly port: FileSystemPort;
@@ -15,6 +15,10 @@ export interface FileSystemHarness {
   readonly listsMembers: boolean;
   /** A new exported pool that another system holds. Absent when the host cannot simulate it. */
   createPoolHeldElsewhere?(): Promise<{ name: string; guid: string }>;
+  /** Takes the snapshot `dataset@name` of one dataset of an imported pool. */
+  createSnapshot(dataset: string, name: string): Promise<void>;
+  /** Clones `dataset@snapshot` to `cloneName`. Absent when the host cannot make one. */
+  createClone?(snapshot: string, cloneName: string): Promise<void>;
   /** A device whose labels may be cleared. Absent when the host has none to spare, such as file-backed pools. */
   labelledDevice?(): Promise<DeviceRef>;
   cleanup(): Promise<void>;
@@ -34,6 +38,11 @@ export const INVALID_DEVICE_REFS = [
   "/dev/disk/by-path/x",
 ];
 
+/** The mountpoint a child named `leaf` inherits from `parent`. */
+function childMountpoint(parent: Dataset | undefined, leaf: string): string | null {
+  return parent?.mountpoint === null || parent === undefined ? null : `${parent.mountpoint.replace(/\/$/, "")}/${leaf}`;
+}
+
 export function describeFileSystemContract(name: string, makeHarness: () => Promise<FileSystemHarness>): void {
   describe(`FileSystemPort contract: ${name}`, () => {
     let harness: FileSystemHarness;
@@ -51,6 +60,9 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       await port.importPool(pool.guid);
       return pool.name;
     }
+
+    const byName = async (pool: string) => new Map((await port.listDatasets(pool)).map((dataset) => [dataset.name, dataset]));
+    const names = async (pool: string) => [...(await byName(pool)).keys()].toSorted();
 
     it("lists an exported pool as importable, and an imported one as imported", async () => {
       const pool = await harness.createExportedPool();
@@ -145,6 +157,8 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
         mountpoint: null,
         canMount: null,
         encrypted: false,
+        usedBytes: expect.any(Number),
+        availableBytes: expect.any(Number),
       });
 
       await port.unmountDataset(`${pool}/data/child`);
@@ -152,6 +166,136 @@ export function describeFileSystemContract(name: string, makeHarness: () => Prom
       expect(await mountedState()).toBe(false);
       await port.mountDataset(`${pool}/data`);
       expect(await mountedState()).toBe(true);
+    });
+
+    it("lists each dataset's used and available bytes, a parent's used counting its children", async () => {
+      const pool = await importedPool();
+      const datasets = await port.listDatasets(pool);
+      for (const dataset of datasets) {
+        expect(Number.isSafeInteger(dataset.usedBytes) && dataset.usedBytes >= 0).toBe(true);
+        expect(Number.isSafeInteger(dataset.availableBytes) && dataset.availableBytes > 0).toBe(true);
+      }
+      const used = (dataset: string) => datasets.find((candidate) => candidate.name === dataset)?.usedBytes ?? -1;
+      expect(used(`${pool}/data`)).toBeGreaterThanOrEqual(used(`${pool}/data/child`));
+      expect(used(pool)).toBeGreaterThanOrEqual(used(`${pool}/data`) + used(`${pool}/other`));
+    });
+
+    describe("datasets: create, rename and destroy", () => {
+      it("creates a mounted filesystem whose mountpoint is inherited from its parent", async () => {
+        const pool = await importedPool();
+        await port.createDataset(`${pool}/data/new`);
+        const datasets = await byName(pool);
+        expect(datasets.get(`${pool}/data/new`)).toMatchObject({
+          type: "filesystem",
+          mounted: true,
+          canMount: "on",
+          encrypted: false,
+          mountpoint: childMountpoint(datasets.get(`${pool}/data`), "new"),
+        });
+      });
+
+      it("refuses to create a dataset whose name is taken or whose parent is missing, never making the parent", async () => {
+        const pool = await importedPool();
+        const before = await names(pool);
+        await expect(port.createDataset(`${pool}/data`)).rejects.toMatchObject({ name: "ZfsOperationFailed", reason: "exists" });
+        await expect(port.createDataset(`${pool}/missing/new`)).rejects.toMatchObject({ name: "ZfsOperationFailed", reason: "not-found" });
+        expect(await names(pool)).toEqual(before);
+      });
+
+      it("renames a dataset with its children and snapshots, inherited mountpoints following the new name", async () => {
+        const pool = await importedPool();
+        await harness.createSnapshot(`${pool}/data/child`, "kept");
+        await port.renameDataset(`${pool}/data`, `${pool}/other/moved`);
+        const datasets = await byName(pool);
+        expect([...datasets.keys()].toSorted()).toEqual(
+          [pool, `${pool}/other`, `${pool}/other/moved`, `${pool}/other/moved/child`, `${pool}/vol`].toSorted(),
+        );
+        const moved = datasets.get(`${pool}/other/moved`);
+        expect(moved?.mountpoint).toBe(childMountpoint(datasets.get(`${pool}/other`), "moved"));
+        expect(datasets.get(`${pool}/other/moved/child`)?.mountpoint).toBe(childMountpoint(moved, "child"));
+        expect(moved?.mounted).toBe(true);
+        const { candidates } = await port.destroy(`${pool}/other/moved/child`, { dryRun: true });
+        expect(candidates).toContainEqual({ name: `${pool}/other/moved/child@kept`, type: "snapshot" });
+      });
+
+      it("refuses a rename to a taken name, under a missing parent or into another pool, changing nothing", async () => {
+        const pool = await importedPool();
+        const before = await names(pool);
+        await expect(port.renameDataset(`${pool}/data`, `${pool}/other`)).rejects.toMatchObject({ reason: "exists" });
+        await expect(port.renameDataset(`${pool}/data`, `${pool}/missing/data`)).rejects.toMatchObject({ reason: "not-found" });
+        await expect(port.renameDataset(`${pool}/data`, `${pool}-elsewhere/data`)).rejects.toBeInstanceOf(ZfsOperationFailed);
+        await expect(port.renameDataset(`${pool}/missing`, `${pool}/found`)).rejects.toMatchObject({ reason: "not-found" });
+        expect(await names(pool)).toEqual(before);
+      });
+
+      it("previews a recursive destroy, typing each candidate, and changes nothing", async () => {
+        const pool = await importedPool();
+        await harness.createSnapshot(`${pool}/data/child`, "s");
+        const before = await names(pool);
+        const outcome = await port.destroy(`${pool}/data`, { dryRun: true });
+        expect(outcome).toMatchObject({ ok: true, message: null, reclaimBytes: expect.any(Number) });
+        expect(outcome.reclaimBytes).toBeGreaterThanOrEqual(0);
+        expect(outcome.candidates.toSorted((a, b) => a.name.localeCompare(b.name))).toEqual([
+          { name: `${pool}/data`, type: "filesystem" },
+          { name: `${pool}/data/child`, type: "filesystem" },
+          { name: `${pool}/data/child@s`, type: "snapshot" },
+        ]);
+        expect(await port.destroy(`${pool}/vol`, { dryRun: true })).toMatchObject({
+          ok: true,
+          candidates: [{ name: `${pool}/vol`, type: "zvol" }],
+        });
+        expect(await names(pool)).toEqual(before);
+      });
+
+      it("destroys a dataset with everything below it, and a zvol", async () => {
+        const pool = await importedPool();
+        await harness.createSnapshot(`${pool}/data`, "s");
+        const outcome = await port.destroy(`${pool}/data`, { dryRun: false });
+        expect(outcome).toMatchObject({ ok: true, message: null });
+        expect(outcome.candidates.map((candidate) => candidate.name).toSorted()).toEqual(
+          [`${pool}/data`, `${pool}/data/child`, `${pool}/data@s`].toSorted(),
+        );
+        expect(await port.destroy(`${pool}/vol`, { dryRun: false })).toMatchObject({ ok: true });
+        expect(await names(pool)).toEqual([pool, `${pool}/other`].toSorted());
+      });
+
+      it("refuses a pool's root dataset, a snapshot and an empty name before running anything", async () => {
+        const pool = await importedPool();
+        const before = await names(pool);
+        for (const dryRun of [true, false]) {
+          for (const target of [pool, `${pool}/data@s`, `${pool}//data`, "", `-r`]) {
+            await expect(port.destroy(target, { dryRun })).rejects.toBeInstanceOf(InvalidDatasetTarget);
+          }
+        }
+        expect(await names(pool)).toEqual(before);
+      });
+
+      it("answers a destroy of a missing dataset with ok false and the host's message", async () => {
+        const pool = await importedPool();
+        for (const dryRun of [true, false]) {
+          expect(await port.destroy(`${pool}/missing`, { dryRun })).toEqual({
+            candidates: [],
+            reclaimBytes: 0,
+            ok: false,
+            message: expect.stringMatching(/\S/),
+          });
+        }
+      });
+
+      it("refuses to destroy a dataset a clone elsewhere depends on, never taking the clone too", async ({ skip }) => {
+        const createClone = harness.createClone?.bind(harness);
+        skip(createClone === undefined);
+        const pool = await importedPool();
+        await harness.createSnapshot(`${pool}/data`, "origin");
+        await createClone!(`${pool}/data@origin`, `${pool}/other/clone`);
+        const before = await names(pool);
+        for (const dryRun of [true, false]) {
+          const outcome = await port.destroy(`${pool}/data`, { dryRun });
+          expect(outcome).toMatchObject({ ok: false, candidates: [] });
+          expect(outcome.message).toMatch(/dependent clones/);
+        }
+        expect(await names(pool)).toEqual(before);
+      });
     });
 
     it("reads an imported pool's status: online, one member with its vdev GUID, no errors", async () => {

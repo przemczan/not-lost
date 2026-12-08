@@ -73,13 +73,24 @@ export class FakeZfsHost {
     const type = seed.type ?? "filesystem";
     const dataset: FakeDataset =
       type === "zvol"
-        ? { type, mounted: false, mountpoint: null, canMount: null, encrypted: seed.encrypted ?? false }
+        ? {
+            type,
+            mounted: false,
+            mountpoint: null,
+            mountpointInherited: false,
+            canMount: null,
+            encrypted: seed.encrypted ?? false,
+            usedBytes: seed.usedBytes ?? 0,
+          }
         : {
             type,
             mounted: false,
             mountpoint: seed.mountpoint === undefined ? `/${name}` : seed.mountpoint,
+            // A pool's root dataset has its mountpoint by default; any other takes it from its parent.
+            mountpointInherited: seed.mountpoint === undefined && seed.name !== "",
             canMount: seed.canMount ?? "on",
             encrypted: seed.encrypted ?? false,
+            usedBytes: seed.usedBytes ?? 0,
           };
     dataset.mounted = pool.imported && mountsOnImport(dataset);
     pool.datasets.set(name, dataset);

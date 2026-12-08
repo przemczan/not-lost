@@ -75,6 +75,17 @@ export class InvalidBlockDevice extends HostError {
   }
 }
 
+/** A dataset operation was given a target it never takes, such as a pool's root dataset to destroy. Thrown before anything is run. */
+export class InvalidDatasetTarget extends HostError {
+  override name = "InvalidDatasetTarget";
+  readonly dataset: string;
+
+  constructor(dataset: string, reason: string) {
+    super(`${JSON.stringify(dataset)} ${reason}`);
+    this.dataset = dataset;
+  }
+}
+
 /** A bind or unbind was written but the device did not reach the state asked for. */
 export class UsbStateNotReached extends HostError {
   override name = "UsbStateNotReached";

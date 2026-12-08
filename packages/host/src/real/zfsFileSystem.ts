@@ -1,6 +1,8 @@
 import {
+  assertDestroyTarget,
   assertDeviceRef,
   type Dataset,
+  type DestroyOutcome,
   type DeviceRef,
   type FileSystemPort,
   type ImportablePool,
@@ -23,7 +25,7 @@ import {
   type BlockDeviceLocations,
 } from "./blockDevices.ts";
 import { layoutFromLabel, parseZdbLabel, type ZfsLabel } from "./parse/zdbLabel.ts";
-import { DATASET_COLUMNS, DATASET_TYPES, parseDatasets } from "./parse/zfs.ts";
+import { DATASET_COLUMNS, DATASET_TYPES, destroyCandidateTypesArgv, parseDatasetDestroyPlan, parseDatasets } from "./parse/zfs.ts";
 import { parsePoolStatus, type ParsedStatusLeaf } from "./parse/zpoolStatus.ts";
 import { ZPOOL_LIST_COLUMNS, parseImportablePools, parseImportedPools, parsePoolStatusVdevs, type ParsedPoolTree } from "./parse/zpool.ts";
 import type { CommandRunner } from "./runner.ts";
@@ -232,6 +234,34 @@ export class ZfsFileSystem implements FileSystemPort {
 
   async unmountDataset(name: string): Promise<void> {
     await this.execute(["zfs", "unmount", name]);
+  }
+
+  /** `zfs create <name>`: never `-p`, so a missing parent fails instead of being made. */
+  async createDataset(name: string): Promise<void> {
+    await this.execute(["zfs", "create", name]);
+  }
+
+  /** `zfs rename <name> <newName>`: never `-f` (a busy mount fails), `-r` or `-p` (a missing parent fails). */
+  async renameDataset(name: string, newName: string): Promise<void> {
+    await this.execute(["zfs", "rename", name, newName]);
+  }
+
+  /**
+   * Always a dry run first, typed by a listing of the tree (`destroyCandidateTypesArgv`), then for a real destroy
+   * `zfs destroy -r <name>`: never `-R` (a clone elsewhere makes it fail) or `-f` (a busy mount makes it fail). A ZFS
+   * failure at any step answers `ok: false` with ZFS's message and nothing listed.
+   */
+  async destroy(name: string, { dryRun }: { readonly dryRun: boolean }): Promise<DestroyOutcome> {
+    assertDestroyTarget(name);
+    try {
+      const types = await this.execute(destroyCandidateTypesArgv(name));
+      const plan = parseDatasetDestroyPlan(await this.execute(["zfs", "destroy", "-r", "-nvp", name]), types);
+      if (!dryRun) await this.execute(["zfs", "destroy", "-r", name], ZFS_POOL_TIMEOUT_MS);
+      return { ...plan, ok: true, message: null };
+    } catch (error) {
+      if (!(error instanceof ZfsOperationFailed)) throw error;
+      return { candidates: [], reclaimBytes: 0, ok: false, message: error.message };
+    }
   }
 
   async clearLabels(device: DeviceRef): Promise<void> {

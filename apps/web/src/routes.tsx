@@ -1,5 +1,6 @@
 import type { RouteObject } from "react-router";
 import { AuditPage } from "./audit/audit-page.tsx";
+import { DatasetsPage } from "./datasets/datasets-page.tsx";
 import { DiskLayout } from "./disks/disk-layout.tsx";
 import { DiskOverviewPage } from "./disks/disk-overview-page.tsx";
 import { DiskSettingsPage } from "./disks/disk-settings-page.tsx";
@@ -56,7 +57,15 @@ export const appRoutes: RouteObject[] = [
                 // The Pool reads the disk event stream too: each Disk's state carries its Pools.
                 path: "pools/:poolId",
                 element: <DisksLayout />,
-                children: [{ element: <PoolLayout />, children: [{ index: true, element: <PoolOverviewPage /> }] }],
+                children: [
+                  {
+                    element: <PoolLayout />,
+                    children: [
+                      { index: true, element: <PoolOverviewPage /> },
+                      { path: "datasets", element: <DatasetsPage /> },
+                    ],
+                  },
+                ],
               },
               {
                 path: "jobs",
