@@ -1,80 +1,90 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Logo } from "./Logo.tsx";
-import { markCut } from "./mark.ts";
+import { MARK_SHAPE } from "./mark.ts";
 import { Wordmark } from "./Wordmark.tsx";
+import { WORDMARK_SHAPES } from "./wordmark.ts";
 
-/** The element's first child, which the test expects to be an HTML element. */
-function firstChild(parent: Element | null): HTMLElement {
-  const child = parent?.firstElementChild;
-  if (!(child instanceof HTMLElement)) throw new Error("expected an HTML element");
-  return child;
+/** The drawn shapes' outlines, in order. */
+function outlines(container: Element): (string | null)[] {
+  return [...container.querySelectorAll("path")].map((path) => path.getAttribute("d"));
+}
+
+/** The drawn shapes' colour classes, in order. */
+function colours(container: Element): (string | null)[] {
+  return [...container.querySelectorAll("path")].map((path) => path.getAttribute("class"));
 }
 
 describe("Logo", () => {
-  it("shows the mark and the name as live text", () => {
+  it("draws the mark and the two-part name as one image named NotLost", () => {
     const { container } = render(<Logo />);
+    const logo = screen.getByRole("img", { name: "NotLost" });
 
-    expect(screen.getByText("NotLost")).toBeDefined();
     expect(container.querySelectorAll("svg")).toHaveLength(1);
-    expect(container.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
-    expect(container.querySelector("img")).toBeNull();
+    expect(logo.getAttribute("viewBox")).toBe("0 0 130.1 32");
+    expect(outlines(container)).toEqual([MARK_SHAPE, WORDMARK_SHAPES.not, WORDMARK_SHAPES.lost]);
+    expect(container.textContent).toBe("");
   });
 
-  it("shows only the mark, named NotLost, with variant mark", () => {
-    render(<Logo variant="mark" />);
+  it("draws only the mark, named NotLost, with variant mark", () => {
+    const { container } = render(<Logo variant="mark" />);
 
-    expect(screen.getByRole("img", { name: "NotLost" })).toBeDefined();
-    expect(screen.queryByText("NotLost")).toBeNull();
+    expect(screen.getByRole("img", { name: "NotLost" }).getAttribute("viewBox")).toBe("0 0 32 32");
+    expect(outlines(container)).toEqual([MARK_SHAPE]);
   });
 
-  it.each(["horizontal", "mark"] as const)("%s: draws mark.ts in currentColor, with no raw colour or <style>", (variant) => {
+  it.each(["horizontal", "mark"] as const)("%s: has no raw colour or <style>", (variant) => {
     const { container } = render(<Logo variant={variant} />);
-    const shapes = container.querySelectorAll("path");
 
-    expect(shapes).toHaveLength(1);
-    expect(shapes[0]?.getAttribute("d")).toBe(markCut.shape);
-    expect(shapes[0]?.getAttribute("fill")).toBe("currentColor");
-    expect(container.querySelector("style")).toBeNull();
+    expect(container.querySelector("style, [fill]")).toBeNull();
     expect(container.innerHTML).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(/i);
   });
 
-  it("draws the mark in the accent colour on a sunken square, sized by the size prop", () => {
+  it("is as high as the size prop, with the square's corners on the drawing's grid", () => {
     const { container } = render(<Logo size={32} />);
-    const root = firstChild(container);
-    const square = firstChild(root);
 
-    expect(square.className).toContain("text-accent");
-    expect(square.className).toContain("bg-surface-sunken");
-    expect(square.className).toContain("rounded-control");
-    expect(root.style.getPropertyValue("--nl-logo-size")).toBe("32px");
-    expect(screen.getByText("NotLost").style.getPropertyValue("--nl-wordmark-size")).toBe("24px");
+    expect(screen.getByRole("img").style.getPropertyValue("--nl-logo-size")).toBe("32px");
+    expect(container.querySelector("rect")?.getAttribute("rx")).toBe("6");
   });
 
   it.each([
-    ["auto", null, ["bg-surface-sunken", "text-accent"], "text-fg-1"],
-    ["light", "light", ["bg-surface-sunken", "text-accent"], "text-fg-1"],
-    ["dark", "dark", ["bg-surface-sunken", "text-accent"], "text-fg-1"],
-    ["mono-ink", "light", ["bg-transparent", "text-fg-1"], "text-fg-1"],
-    ["mono-white", "light", ["bg-transparent", "text-fg-inverse"], "text-fg-inverse"],
-  ] as const)("tone %s reads its colours from the %s theme", (tone, theme, markClasses, textClass) => {
+    ["auto", null],
+    ["light", "light"],
+    ["dark", "dark"],
+  ] as const)('tone %s: the mark and "not" in the accent colour, "lost" in the text colour, on the square', (tone, theme) => {
     const { container } = render(<Logo tone={tone} />);
-    const square = firstChild(firstChild(container));
 
-    expect(firstChild(container).getAttribute("data-theme")).toBe(theme);
-    for (const markClass of markClasses) expect(square.className).toContain(markClass);
-    expect(screen.getByText("NotLost").className).toContain(textClass);
+    expect(screen.getByRole("img").getAttribute("data-theme")).toBe(theme);
+    expect(container.querySelector("rect")?.getAttribute("class")).toBe("fill-surface-sunken");
+    expect(colours(container)).toEqual(["fill-accent", "fill-accent", "fill-fg-1"]);
+  });
+
+  it.each([
+    ["mono-ink", "fill-fg-1"],
+    ["mono-white", "fill-fg-inverse"],
+  ] as const)("tone %s: the whole logo in one colour, with no square", (tone, colour) => {
+    const { container } = render(<Logo tone={tone} />);
+
+    expect(screen.getByRole("img").getAttribute("data-theme")).toBe("light");
+    expect(container.querySelector("rect")).toBeNull();
+    expect(colours(container)).toEqual([colour, colour, colour]);
   });
 });
 
 describe("Wordmark", () => {
-  it("renders the name in Geist semibold, tight tracking, fg-1", () => {
-    render(<Wordmark />);
-    const name = screen.getByText("NotLost");
+  it("draws the two-colour name alone, as an image named NotLost", () => {
+    const { container } = render(<Wordmark size={18} />);
+    const name = screen.getByRole("img", { name: "NotLost" });
 
-    expect(name.className).toContain("font-sans");
-    expect(name.className).toContain("font-semibold");
-    expect(name.className).toContain("tracking-tight");
-    expect(name.className).toContain("text-fg-1");
+    expect(name.getAttribute("viewBox")).toBe("43.77 5.13 86.33 20.63");
+    expect(name.style.getPropertyValue("--nl-wordmark-size")).toBe("18px");
+    expect(outlines(container)).toEqual([WORDMARK_SHAPES.not, WORDMARK_SHAPES.lost]);
+    expect(colours(container)).toEqual(["fill-accent", "fill-fg-1"]);
+  });
+
+  it("draws the name in one colour with a mono tone", () => {
+    const { container } = render(<Wordmark tone="mono-white" />);
+
+    expect(colours(container)).toEqual(["fill-fg-inverse", "fill-fg-inverse"]);
   });
 });

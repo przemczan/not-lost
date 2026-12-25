@@ -1,6 +1,7 @@
 import { cn, toCssLength } from "../lib/index.ts";
 import { PRODUCT_NAME } from "./product-name.ts";
-import { toneClasses, type BrandTone } from "./tone.ts";
+import { toneClasses, type BrandTone, type ToneClasses } from "./tone.ts";
+import { WORDMARK_SHAPES, WORDMARK_VIEW_BOX } from "./wordmark.ts";
 
 export interface WordmarkProps {
   /**
@@ -10,32 +11,43 @@ export interface WordmarkProps {
    */
   tone?: BrandTone;
   /**
-   * The name's font size, in px.
+   * The drawing's height, in px.
    * @defaultValue 16
    */
   size?: number;
   className?: string;
 }
 
+/** The name's two parts, for an SVG on the logo's grid (see wordmark.ts). */
+export function WordmarkShapes({ classes }: { readonly classes: ToneClasses }) {
+  return (
+    <>
+      <path d={WORDMARK_SHAPES.not} className={classes.not} />
+      <path d={WORDMARK_SHAPES.lost} className={classes.lost} />
+    </>
+  );
+}
+
 /**
- * The name "NotLost" as live text: Geist semibold, tight tracking, `fg-1`. Screens show it
- * through `<Logo />`; use the Wordmark alone only where the mark would repeat a nearby one.
+ * The name alone, in the logo's lettering: "not" in the accent colour, "lost" in `fg-1`. An image
+ * named "NotLost". No screen uses it alone: they show it through `<Logo />`. Use it only where the
+ * mark would repeat a nearby one.
  *
  * @example <Wordmark size={18} />
  */
 export function Wordmark({ tone = "auto", size = 16, className }: WordmarkProps) {
-  const { theme, text } = toneClasses(tone);
+  const classes = toneClasses(tone);
   return (
-    <span
-      data-theme={theme}
+    <svg
+      viewBox={WORDMARK_VIEW_BOX}
+      role="img"
+      aria-label={PRODUCT_NAME}
+      focusable="false"
+      data-theme={classes.theme}
       style={{ "--nl-wordmark-size": toCssLength(size) }}
-      className={cn(
-        "font-sans text-(length:--nl-wordmark-size) leading-none font-semibold tracking-tight whitespace-nowrap",
-        text,
-        className,
-      )}
+      className={cn("inline-block h-(--nl-wordmark-size) w-auto flex-none", className)}
     >
-      {PRODUCT_NAME}
-    </span>
+      <WordmarkShapes classes={classes} />
+    </svg>
   );
 }

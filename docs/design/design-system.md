@@ -43,15 +43,16 @@ notnullsoft|not[-_ ]null[-_ ]soft|\bnns[-_]|nnsoft|notunreachable|not[-_ ]unreac
 ## NotLost's name and mark
 
 - **Name:** "NotLost", one word, capital N and L, in copy and in `<title>`.
-  `<Wordmark />` renders it as live text in Geist semibold.
+  The logo writes it in lowercase lettering, "not" in `--accent` and "lost" in
+  `--fg-1`, drawn as outlines from `src/brand/wordmark.ts`, not as live text;
+  screen readers still hear "NotLost".
 - **Mark: the keep.** A solid "L" that holds a square block in its corner: what
   is kept stays in place. It is drawn as filled shapes, not a stroked route, so
   it stays apart from not-unreachable's "nu" route mark. `--accent` on a rounded
   square of `--surface-sunken`, a 32-unit grid: an 18-unit drawing with
   5.5-unit arms, a 9.5-unit block, 3 units between the parts and 2-unit corner
-  radii. The favicon's cut is a 20-unit drawing with 6-unit arms and an 11-unit
-  block, so the parts read at 16px. `scripts/contrast.test.ts` checks the accent
-  against the square and the backgrounds.
+  radii. The favicon draws the same mark. `scripts/contrast.test.ts` checks the
+  accent against the square and the backgrounds.
 
 ## Regenerating
 
@@ -63,6 +64,6 @@ Run these in `packages/design-system` (or with
   out of date. After a change to `theme.css`, update its snapshot with
   `pnpm test -u` from the root.
 - `pnpm brand-icons` writes every static file in `src/brand/` (the mark in
-  light, dark and mono, the favicon, the lockups with "NotLost" outlined from
-  Geist SemiBold, and the PNG icons) from `mark.ts`, the tokens and
-  `PRODUCT_NAME`. Run it whenever one of them changes, and commit the files.
+  light, dark and mono, the favicon, the lockups and the PNG icons) from
+  `mark.ts`, `wordmark.ts`, the tokens and `PRODUCT_NAME`. Run it whenever one
+  of them changes, and commit the files.

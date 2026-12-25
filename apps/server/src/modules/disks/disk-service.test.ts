@@ -463,6 +463,8 @@ describe("health", () => {
   });
 
   it("does not read again within the hour by default", async () => {
+    // Polled each minute, as an hour of polls every 5 seconds takes seconds of real time.
+    h.withTimings({ presenceIntervalMs: 60_000 });
     const disk = h.add({ imported: true });
     await ready();
     // Held by a run, so the disk stays awake past the restart lease.
@@ -490,13 +492,14 @@ describe("health", () => {
   });
 
   it("never reads a sleeping disk, and keeps the last health while it sleeps", async () => {
+    h.withTimings({ healthRefreshMs: 60_000 });
     const sleeping = h.add();
     const disk = h.add({ imported: true });
     await ready();
     await tick(0);
 
     await h.disks.sleep(disk.id);
-    await tick(2 * ONE_HOUR);
+    await tick(2 * 60_000);
 
     expect(h.smart.reads).toEqual(["sdb"]);
     expect(h.disks.state(sleeping.id).health).toBeNull();

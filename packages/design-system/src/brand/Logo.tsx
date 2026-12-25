@@ -1,73 +1,56 @@
 import { cn, toCssLength } from "../lib/index.ts";
-import { MARK_VIEW_BOX, markCut } from "./mark.ts";
+import { MARK_CORNER_RADIUS, MARK_SHAPE, MARK_SQUARE_SIZE, MARK_VIEW_BOX } from "./mark.ts";
 import { PRODUCT_NAME } from "./product-name.ts";
 import { toneClasses, type BrandTone } from "./tone.ts";
-import { Wordmark } from "./Wordmark.tsx";
+import { WordmarkShapes } from "./Wordmark.tsx";
+import { LOGO_VIEW_BOX } from "./wordmark.ts";
 
 export interface LogoProps {
   /**
-   * `horizontal`: the mark and the Wordmark; `mark`: the mark alone, for the collapsed sidebar.
+   * `horizontal`: the mark and the name; `mark`: the mark alone, for the collapsed sidebar.
    * @defaultValue "horizontal"
    */
   variant?: "horizontal" | "mark";
   /**
-   * `auto` follows the theme (`fg-1` text, accent glyph); `light` / `dark` keep that theme's colours;
-   * `mono-ink` / `mono-white` draw it in one colour.
+   * `auto` follows the theme (accent mark and "not", `fg-1` "lost"); `light` / `dark` keep that
+   * theme's colours; `mono-ink` / `mono-white` draw it in one colour, with no square.
    * @defaultValue "auto"
    */
   tone?: BrandTone;
   /**
-   * The lockup's height (the mark's side), in px.
+   * The logo's height (the mark's side), in px.
    * @defaultValue 24
    */
   size?: number;
   className?: string;
 }
 
-interface MarkProps {
-  readonly className: string;
-  /** Names the mark when it stands alone; left out, the mark is decorative (the Wordmark names the logo). */
-  readonly label?: string | undefined;
-}
-
 /**
- * The mark (see mark.ts): the keep in the accent colour on a sunken rounded square. The same
- * drawing as brand/logo-mark.svg, inline so it takes the theme's colours.
- */
-function Mark({ className, label }: MarkProps) {
-  return (
-    <span className={cn("inline-grid size-(--nl-logo-size) flex-none place-items-center rounded-control", className)}>
-      <svg
-        viewBox={MARK_VIEW_BOX}
-        focusable="false"
-        {...(label === undefined ? { "aria-hidden": true } : { role: "img", "aria-label": label })}
-        className="block size-full"
-      >
-        <path d={markCut.shape} fill="currentColor" />
-      </svg>
-    </span>
-  );
-}
-
-/**
- * NotLost's logo: the mark and the Wordmark, or the mark alone. It is the only way screens
- * show the brand. The Wordmark's live text names it; the mark alone is an image named
- * "NotLost".
+ * NotLost's logo: the mark and the name, or the mark alone, as one image named "NotLost". It is the
+ * only way screens show the brand. The same drawing as the static files in this folder, inline so
+ * it takes the theme's colours.
  *
  * @example
  * <Logo />
  * <Logo variant="mark" size={28} />
  */
 export function Logo({ variant = "horizontal", tone = "auto", size = 24, className }: LogoProps) {
-  const { theme, mark } = toneClasses(tone);
+  const classes = toneClasses(tone);
   return (
-    <span
-      data-theme={theme}
+    <svg
+      viewBox={variant === "mark" ? MARK_VIEW_BOX : LOGO_VIEW_BOX}
+      role="img"
+      aria-label={PRODUCT_NAME}
+      focusable="false"
+      data-theme={classes.theme}
       style={{ "--nl-logo-size": toCssLength(size) }}
-      className={cn("inline-flex flex-none items-center gap-2", className)}
+      className={cn("inline-block h-(--nl-logo-size) w-auto flex-none", className)}
     >
-      <Mark className={mark} label={variant === "mark" ? PRODUCT_NAME : undefined} />
-      {variant === "horizontal" && <Wordmark tone={tone} size={Math.round(size * 0.75)} />}
-    </span>
+      {classes.square !== undefined && (
+        <rect width={MARK_SQUARE_SIZE} height={MARK_SQUARE_SIZE} rx={MARK_CORNER_RADIUS} className={classes.square} />
+      )}
+      <path d={MARK_SHAPE} className={classes.mark} />
+      {variant === "horizontal" && <WordmarkShapes classes={classes} />}
+    </svg>
   );
 }

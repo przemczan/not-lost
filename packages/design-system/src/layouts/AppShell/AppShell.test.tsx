@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { MARK_VIEW_BOX } from "../../brand/mark.ts";
 import type { SidebarSection } from "../../components/Sidebar/index.ts";
 import { AppShell } from "./AppShell.tsx";
 import { THEME_STORAGE_KEY } from "./useTheme.ts";
@@ -31,7 +32,7 @@ describe("AppShell", () => {
     const banner = screen.getByRole("banner");
     expect(banner.contains(nav)).toBe(false);
     expect(within(nav).getByRole("link", { name: "Users" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByText("NotLost")).toBeDefined();
+    expect(within(nav).getByRole("img", { name: "NotLost" })).toBeDefined();
     expect(within(banner).getByText("Crumbs")).toBeDefined();
     expect(banner.className).toContain("h-topbar");
     expect(banner.className).toContain("sticky");
@@ -46,7 +47,7 @@ describe("AppShell", () => {
 
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(nav.className).toContain("w-sidebar-collapsed");
-    expect(within(nav).getByRole("img", { name: "NotLost" })).toBeDefined();
+    expect(within(nav).getByRole("img", { name: "NotLost" }).getAttribute("viewBox")).toBe(MARK_VIEW_BOX);
     expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeDefined();
   });
 
@@ -68,7 +69,7 @@ describe("AppShell", () => {
     expect(banner.contains(nav)).toBe(true);
     expect(nav.className).not.toContain("w-sidebar");
     expect(within(nav).getByRole("link", { name: "Files" }).getAttribute("aria-current")).toBe("page");
-    expect(within(banner).getByText("NotLost")).toBeDefined();
+    expect(within(banner).getByRole("img", { name: "NotLost" })).toBeDefined();
     expect(screen.queryByRole("button", { name: /sidebar/ })).toBeNull();
   });
 
