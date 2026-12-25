@@ -46,12 +46,13 @@ notnullsoft|not[-_ ]null[-_ ]soft|\bnns[-_]|nnsoft|notunreachable|not[-_ ]unreac
   The logo writes it in lowercase lettering, "not" in `--accent` and "lost" in
   `--fg-1`, drawn as outlines from `src/brand/wordmark.ts`, not as live text;
   screen readers still hear "NotLost".
-- **Mark: the keep.** A solid "L" that holds a square block in its corner: what
-  is kept stays in place. It is drawn as filled shapes, not a stroked route, so
-  it stays apart from not-unreachable's "nu" route mark. `--accent` on a rounded
-  square of `--surface-sunken`, a 32-unit grid: an 18-unit drawing with
-  5.5-unit arms, a 9.5-unit block, 3 units between the parts and 2-unit corner
-  radii. The favicon draws the same mark. `scripts/contrast.test.ts` checks the
+- **Mark: the shelf.** Two drives lying one above the other on a shelf shaped
+  like an "L". It is drawn as filled shapes, not a stroked route, so it stays
+  apart from not-unreachable's "nu" route mark. `--accent` on a rounded square of
+  `--surface-sunken`, a 32-unit grid: a 21.5-unit drawing with a 3.5-unit shelf
+  with round ends, two drives of 15 by 6.25 units with 2.25-unit corner radii and
+  a round hole each, 2.5 units between the drives and 3 between them and the
+  shelf. The favicon draws the same mark. `scripts/contrast.test.ts` checks the
   accent against the square and the backgrounds.
 
 ## Regenerating

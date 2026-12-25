@@ -86,7 +86,6 @@ const ALLOWED_URLS: readonly AllowedUrl[] = [
   { url: "https://tailwindcss.com", files: /\.css$/, reason: "Tailwind's licence banner comment in the compiled CSS." },
   { url: "https://openfontlicense.org", files: /fonts\/OFL\.txt$/, reason: "The licence text of the bundled Geist fonts." },
   { url: "https://github.com/vercel/geist-font", files: /fonts\/OFL\.txt$/, reason: "The copyright line of the Geist fonts' licence." },
-  { url: "https://lucide.dev", files: /brand\/NOTICE\.md$/, reason: "The attribution of the placeholder mark's Lucide glyph." },
 ];
 
 const URL_PATTERN = /https?:\/\/[^\s"'`()<>\\,]+/gi;

@@ -2,12 +2,12 @@
 
 ## The logo
 
-NotLost's logo is its mark beside its name. The mark is an original work made
-for NotLost: "the keep", a solid "L" that holds a square block in its corner, in
-the accent colour on a rounded square. No icon set, typeface glyph or other logo
-was drawn from. It is part of this repository and is covered by the repository's
-licence, the GNU General Public License version 3 (`LICENSE` at the repository's
-root).
+NotLost's logo is its mark beside its name. The mark is "the shelf", two drives
+lying one above the other on a shelf shaped like an "L", in the accent colour on
+a rounded square. It was supplied for NotLost as a finished drawing, which
+`mark.ts` follows exactly. It is part of this repository and is covered by the
+repository's licence, the GNU General Public License version 3 (`LICENSE` at the
+repository's root).
 
 The mark's drawing lives in `mark.ts`, the name's in `wordmark.ts`. `<Logo />`
 draws them inline, and `scripts/render-brand-icons.ts` (`pnpm brand-icons`)

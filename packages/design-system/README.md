@@ -80,7 +80,7 @@ Voice is **a senior engineer talking to a peer**, but in an app most copy is lab
 
 `src/brand/` holds the brand: `<Logo />` (mark + name) in the sidebar header, the top bar and on the sign-in
 screen, `<Logo variant="mark" />` when the sidebar is collapsed, `<Wordmark />` for the name alone. Screens show
-the brand only through these, so a new logo changes `src/brand/` and nothing else. The mark is "the keep", drawn
+the brand only through these, so a new logo changes `src/brand/` and nothing else. The mark is "the shelf", drawn
 in `src/brand/mark.ts`; the name is lowercase lettering drawn as outlines in `src/brand/wordmark.ts`, "not" in
 `--accent` and "lost" in `--fg-1` (see `src/brand/NOTICE.md`). Both follow the light or dark theme. In text the
 product is still written "NotLost".
