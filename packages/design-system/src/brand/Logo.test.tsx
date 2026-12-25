@@ -21,7 +21,7 @@ describe("Logo", () => {
     const logo = screen.getByRole("img", { name: "NotLost" });
 
     expect(container.querySelectorAll("svg")).toHaveLength(1);
-    expect(logo.getAttribute("viewBox")).toBe("0 0 130.1 32");
+    expect(logo.getAttribute("viewBox")).toBe("0 0 124.22 32");
     expect(outlines(container)).toEqual([MARK_SHAPE, WORDMARK_SHAPES.not, WORDMARK_SHAPES.lost]);
     expect(container.textContent).toBe("");
   });
@@ -76,7 +76,7 @@ describe("Wordmark", () => {
     const { container } = render(<Wordmark size={18} />);
     const name = screen.getByRole("img", { name: "NotLost" });
 
-    expect(name.getAttribute("viewBox")).toBe("43.77 5.13 86.33 20.63");
+    expect(name.getAttribute("viewBox")).toBe("37.89 5.13 86.33 20.63");
     expect(name.style.getPropertyValue("--nl-wordmark-size")).toBe("18px");
     expect(outlines(container)).toEqual([WORDMARK_SHAPES.not, WORDMARK_SHAPES.lost]);
     expect(colours(container)).toEqual(["fill-accent", "fill-fg-1"]);

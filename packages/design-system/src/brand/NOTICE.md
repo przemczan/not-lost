@@ -19,5 +19,5 @@ writes every static file in this folder from them: `logo-mark.svg`,
 
 The logo writes the name in lowercase, "not" in the accent colour and "lost" in
 the text colour. Its lettering was supplied with the logo as finished outlines,
-which `wordmark.ts` copies exactly. No font file is needed to draw it, in the
+which `wordmark.ts` follows exactly. No font file is needed to draw it, in the
 app or in the static files.
