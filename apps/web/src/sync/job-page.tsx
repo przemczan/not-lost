@@ -118,6 +118,7 @@ function JobDetails({ job }: { readonly job: JobDetail }) {
           { label: "Schedule", value: describeSchedule(job.schedule) },
           { label: "Next run", value: nextRunText(job) },
           { label: "Mirror", value: job.mirror ? "On: files gone from the share are deleted on the disk" : "Off" },
+          { label: "Automatic snapshots", value: job.automaticSnapshots ? "On" : "Off" },
           { label: "Exclude patterns", value: job.excludes.length === 0 ? MISSING_VALUE : job.excludes.join("\n"), mono: true },
           { label: "Enabled", value: job.enabled ? "Yes" : "No" },
         ]}

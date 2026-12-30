@@ -36,7 +36,7 @@ import type { AuditLog } from "../../audit/audit-log.ts";
 import type { NoticeRegistry } from "../../notices/notice-registry.ts";
 import { SyncError, type AfterRunHook, type RunActivity, type RunEnded, type RunService, type StartRunOptions } from "../types.ts";
 import { poolDiskIdsIn, type PoolDiskIds } from "../pool-disks.ts";
-import { toRunSummary } from "../views.ts";
+import { toRunSettings, toRunSummary } from "../views.ts";
 import { ActiveRun, type RunPhase } from "./active-run.ts";
 import { storedDeletedPaths } from "./copy-log.ts";
 import { silentLogger, systemTimers, type RunDisks, type RunLogger, type TimerHandle, type Timers } from "./env.ts";
@@ -122,7 +122,7 @@ class Runs implements RunEngine {
     this.#logger = deps.logger ?? silentLogger;
     this.#events = new RunEvents(this.#logger);
     this.#diskIds = poolDiskIdsIn(this.#db);
-    this.#store = new RunStore(this.#db, this.#clock, this.#events, (row) => plannedSteps(this.#hooks.size > 0, row.dryRun));
+    this.#store = new RunStore(this.#db, this.#clock, this.#events, (row) => plannedSteps(this.#takesSnapshot(row)));
     this.#env = {
       db: this.#db,
       clock: this.#clock,
@@ -142,6 +142,14 @@ class Runs implements RunEngine {
     };
     deps.notices.register("sync-runs", () => countUnseenNotices(this.#db));
     this.ready = this.#start();
+  }
+
+  #takesSnapshot(row: SyncRunRow): boolean {
+    if (this.#hooks.size === 0 || row.dryRun) return false;
+    if (row.settings !== null) return toRunSettings(row.settings).automaticSnapshots;
+    // Until it leaves the queue, the run follows its job, edits included.
+    const job = row.jobId === null ? undefined : getSyncJob(this.#db, row.jobId);
+    return job?.job.automaticSnapshots ?? true;
   }
 
   async start(jobId: string, options: StartRunOptions): Promise<{ readonly run: RunSummary; readonly skipped: boolean }> {

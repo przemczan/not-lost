@@ -22,6 +22,7 @@ export interface JobFormValues {
   poolId: string;
   destinationPath: string;
   mirror: boolean;
+  automaticSnapshots: boolean;
   /** One pattern per line. */
   excludes: string;
   enabled: boolean;
@@ -68,6 +69,7 @@ export function emptyJobForm(): JobFormValues {
     poolId: "",
     destinationPath: "",
     mirror: true,
+    automaticSnapshots: true,
     excludes: "",
     enabled: true,
     schedule: DEFAULT_SCHEDULE_FORM,
@@ -85,6 +87,7 @@ export function jobFormOf(job: JobDetail): JobFormValues {
     poolId: job.poolId,
     destinationPath: job.destinationPath,
     mirror: job.mirror,
+    automaticSnapshots: job.automaticSnapshots,
     excludes: job.excludes.join("\n"),
     enabled: job.enabled,
     schedule: scheduleFormOf(job.schedule),
@@ -114,6 +117,7 @@ function bodyOf(values: JobFormValues) {
     poolId: values.poolId,
     destinationPath: trimSlashes(values.destinationPath),
     mirror: values.mirror,
+    automaticSnapshots: values.automaticSnapshots,
     excludes: excludesOf(values.excludes),
     enabled: values.enabled,
     schedule: scheduleOf(values.schedule),

@@ -1,4 +1,4 @@
-import { deleteSyncJob, updateSyncJob } from "@notlost/core";
+import { deleteSyncJob, updateSyncJob, updateSyncRun } from "@notlost/core";
 import { SmbOperationFailed } from "@notlost/host";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHelperClient } from "../../../helper/index.ts";
@@ -34,7 +34,7 @@ describe("a run's lifecycle", () => {
       error: null,
       warning: null,
       progress: null,
-      plannedSteps: ["waking", "mounting", "copying", "finishing"],
+      plannedSteps: ["queued", "waking", "mounting", "copying", "finishing"],
       settings: { address: "//nas/photos", sourceSubpath: "", mirror: false, excludes: ["*.tmp"] },
     });
     expect(stepsOf(run.id)).toEqual([
@@ -159,10 +159,51 @@ describe("a run's lifecycle", () => {
     const { run } = await harness.runs.start(jobId, { trigger: "manual" });
     const copy = await harness.copy();
 
-    updateSyncJob(harness.database.db, jobId, { job: { destinationPath: "backups/new", excludes: ["b"], mirror: true } });
+    updateSyncJob(harness.database.db, jobId, {
+      job: { destinationPath: "backups/new", excludes: ["b"], mirror: true, automaticSnapshots: false },
+    });
     copy.finish();
     await expect(harness.ended(run.id)).resolves.toMatchObject({
-      settings: { destinationPath: "backups/old", excludes: ["a"], mirror: false },
+      settings: { destinationPath: "backups/old", excludes: ["a"], mirror: false, automaticSnapshots: true },
+    });
+  });
+
+  it("plans no snapshot while the job has automatic snapshots off, queued or ended, and follows the job until it leaves the queue", async () => {
+    harness.runs.registerAfterRun("snapshots", async () => undefined);
+    harness.holdCopies();
+    const { run: first } = await harness.runs.start(harness.addJob(), { trigger: "manual" });
+    const firstCopy = await harness.copy(0);
+    const jobId = harness.addJob({ automaticSnapshots: false });
+    const { run: queued } = await harness.runs.start(jobId, { trigger: "manual" });
+
+    const without = ["queued", "waking", "mounting", "copying", "finishing"];
+    const withSnapshot = ["queued", "waking", "mounting", "copying", "snapshot", "pruning", "finishing"];
+    expect(harness.runs.get(queued.id)).toMatchObject({ status: "queued", settings: null, plannedSteps: without });
+    updateSyncJob(harness.database.db, jobId, { job: { automaticSnapshots: true } });
+    expect(harness.runs.get(queued.id)?.plannedSteps).toEqual(withSnapshot);
+    updateSyncJob(harness.database.db, jobId, { job: { automaticSnapshots: false } });
+
+    firstCopy.finish();
+    await expect(harness.ended(first.id)).resolves.toMatchObject({ plannedSteps: withSnapshot });
+    const secondCopy = await harness.copy(1);
+    updateSyncJob(harness.database.db, jobId, { job: { automaticSnapshots: true } });
+    secondCopy.finish();
+    await expect(harness.ended(queued.id)).resolves.toMatchObject({ settings: { automaticSnapshots: false }, plannedSteps: without });
+  });
+
+  it("plans the snapshot of a run stored before the setting existed", async () => {
+    harness.runs.registerAfterRun("snapshots", async () => undefined);
+    const jobId = harness.addJob();
+    const { run } = await harness.runs.start(jobId, { trigger: "manual" });
+    await harness.ended(run.id);
+    updateSyncRun(harness.database.db, run.id, {
+      settings: { address: "//nas/photos", sourceSubpath: "", destinationPath: "x", mirror: false, excludes: [] },
+    });
+    updateSyncJob(harness.database.db, jobId, { job: { automaticSnapshots: false } });
+
+    expect(harness.runs.get(run.id)).toMatchObject({
+      settings: { automaticSnapshots: true },
+      plannedSteps: ["queued", "waking", "mounting", "copying", "snapshot", "pruning", "finishing"],
     });
   });
 
@@ -175,7 +216,7 @@ describe("a run's lifecycle", () => {
     await expect(harness.ended(run.id)).resolves.toMatchObject({
       status: "succeeded",
       dryRun: true,
-      plannedSteps: ["waking", "mounting", "copying", "finishing"],
+      plannedSteps: ["queued", "waking", "mounting", "copying", "finishing"],
     });
     expect(calls).toEqual([]);
     expect(harness.runs.log(run.id, { limit: 1000, errorsOnly: false }).lines.map((line) => line.text)).toContain(

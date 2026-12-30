@@ -246,7 +246,7 @@ export function EditRetentionDialog({ poolId, target, settings, onClose }: EditR
       title={path === null ? "Edit retention" : `Edit retention of ${path}`}
       description={
         path === null
-          ? "How many automatic snapshots the pool keeps: the newest of each day, week, month and year. Datasets with no retention of their own use the same. Manual, protected and Other snapshots are always kept. The next prune, after a run, removes the others."
+          ? "How many automatic snapshots the pool keeps: the newest of each day, week, month and year. Datasets with no retention of their own use the same. Manual, protected and Other snapshots are always kept. The next prune, after a run that takes a snapshot, removes the others."
           : `How many automatic snapshots ${path} keeps: the newest of each day, week, month and year. Datasets below it that have no retention of their own use the same. Manual, protected and Other snapshots are always kept.`
       }
       onClose={onClose}

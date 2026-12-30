@@ -184,6 +184,7 @@ describe("importing nas-sync on a real helper", () => {
         sourceSubpath: "2024",
         destinationPath: "backups/photos",
         mirror: true,
+        automaticSnapshots: true,
         excludes: [],
         enabled: true,
         schedule: { kind: "weekly", weekdays: [1, 2, 3, 4, 5], time: "02:00" },

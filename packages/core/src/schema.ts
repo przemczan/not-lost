@@ -269,6 +269,8 @@ export interface StoredRunSettings {
   readonly sourceSubpath: string;
   readonly destinationPath: string;
   readonly mirror: boolean;
+  /** Absent on runs stored before the setting existed, which counts as on. */
+  readonly automaticSnapshots?: boolean;
   readonly excludes: string[];
 }
 
@@ -302,6 +304,8 @@ export const syncJobs = sqliteTable(
     /** A folder from the Pool's root dataset (sync 0008). */
     destinationPath: text("destination_path").notNull(),
     mirror: integer("mirror", { mode: "boolean" }).notNull().default(true),
+    /** Whether a successful run takes a snapshot and prunes (snapshots 0007). */
+    automaticSnapshots: integer("automatic_snapshots", { mode: "boolean" }).notNull().default(true),
     excludes: text("excludes", { mode: "json" }).$type<string[]>().notNull(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
     schedule: text("schedule", { mode: "json" }).$type<StoredSchedule>(),

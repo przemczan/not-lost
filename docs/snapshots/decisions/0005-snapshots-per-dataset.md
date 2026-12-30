@@ -4,6 +4,8 @@ Snapshots are taken and kept per dataset, as sanoid did, instead of one recursiv
 
 > Superseded in part by [0006](0006-snapshots-on-a-pool.md): where this says "disk" for what holds snapshots, a retention policy, a queue or a scope, read **pool**; the disk's policy is the pool's, and the whole-disk scope is the whole-pool scope.
 
+> Amended by [0007](0007-automatic-snapshots-per-job.md): a job can turn automatic snapshots off; its runs then take no snapshot and prune nothing.
+
 This amends [0001](0001-engine-creation-and-naming.md) (what is snapshotted, and "only touches `notlost-`"), [0002](0002-retention-and-pruning.md) (retention per disk, `destroy -r`), [0003](0003-protection-and-removal.md) (`hold -r`, `destroy -r`, the `not-notlost` refusal) and [0004](0004-scope-versions-and-failures.md) (the list grouped by name only). Browsing a dataset on its own is [browse 0006](../../browse/decisions/0006-dataset-scope.md).
 
 ## Context

@@ -124,6 +124,7 @@ describe("sync jobs", () => {
         poolId: "p1",
         destinationPath: "backups/j1",
         mirror: true,
+        automaticSnapshots: true,
         excludes: ["*.tmp"],
         enabled: true,
         schedule: null,
@@ -162,12 +163,12 @@ describe("sync jobs", () => {
 
     expect(
       updateSyncJob(database.db, "j1", {
-        job: { name: "Pictures", mirror: false, excludes: [], updatedAt: at(5) },
+        job: { name: "Pictures", mirror: false, automaticSnapshots: false, excludes: [], updatedAt: at(5) },
         share: { address: "//nas/pictures", encryptedPassword: "blob2", updatedAt: at(5) },
       }),
     ).toBe(true);
     const row = getSyncJob(database.db, "j1");
-    expect(row?.job).toMatchObject({ name: "Pictures", mirror: false, excludes: [], updatedAt: at(5) });
+    expect(row?.job).toMatchObject({ name: "Pictures", mirror: false, automaticSnapshots: false, excludes: [], updatedAt: at(5) });
     expect(row?.share).toMatchObject({ address: "//nas/pictures", username: "me", encryptedPassword: "blob2", updatedAt: at(5) });
     expect(updateSyncJob(database.db, "nope", { job: { name: "x" } })).toBe(false);
   });

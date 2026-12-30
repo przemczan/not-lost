@@ -133,6 +133,7 @@ class Lifecycle {
       sourceSubpath: job.job.sourceSubpath,
       destinationPath: job.job.destinationPath,
       mirror: job.job.mirror,
+      automaticSnapshots: job.job.automaticSnapshots,
       excludes: [...job.job.excludes],
     };
 

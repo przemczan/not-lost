@@ -35,7 +35,7 @@ describe("after-run hooks", () => {
       status: "succeeded",
       snapshotName: "notlost-auto-20260101T000000Z",
       snapshotDataset: "tank/photos",
-      plannedSteps: ["waking", "mounting", "copying", "snapshot", "pruning", "finishing"],
+      plannedSteps: ["queued", "waking", "mounting", "copying", "snapshot", "pruning", "finishing"],
     });
     expect(seen.map(({ name, leased }) => ({ name, leased }))).toEqual([
       { name: "snapshot", leased: [run.id] },

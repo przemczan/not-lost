@@ -24,6 +24,13 @@ function RunJobDialog({ run, jobId, dryRun, onClose }: { run: RunDetail; jobId: 
   return <RunNowDialog job={job.data ?? fallback} dryRun={dryRun} onClose={onClose} />;
 }
 
+function snapshotItem(run: RunDetail): DescriptionItem {
+  const label = "Snapshot";
+  if (run.dryRun) return { label, value: "None: a dry run takes no snapshot" };
+  if (run.settings?.automaticSnapshots === false) return { label, value: "None: automatic snapshots are off for this job" };
+  return { label, value: run.snapshotName ?? MISSING_VALUE, mono: true };
+}
+
 function summaryItems(run: RunDetail): DescriptionItem[] {
   const would = run.dryRun;
   return [
@@ -48,7 +55,7 @@ function summaryItems(run: RunDetail): DescriptionItem[] {
     { label: would ? "Files it would copy" : "Files copied", value: formatCount(run.filesCopied, "file") },
     { label: would ? "Data it would copy" : "Data copied", value: run.bytesCopied === null ? MISSING_VALUE : formatSize(run.bytesCopied) },
     { label: would ? "Files it would delete" : "Files deleted", value: formatCount(run.filesDeleted, "file") },
-    { label: "Snapshot", value: would ? "None: a dry run takes no snapshot" : (run.snapshotName ?? MISSING_VALUE), mono: !would },
+    snapshotItem(run),
   ];
 }
 

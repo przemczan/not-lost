@@ -327,6 +327,18 @@ describe("update", () => {
     expect(storedBlob("id-1")).toBe("cipher(again)");
   });
 
+  it("has automatic snapshots on unless it is told otherwise, and turns them off and on", async () => {
+    const jobs = service();
+    const id = await created(jobs);
+    expect(jobs.get(id)?.automaticSnapshots).toBe(true);
+    await expect(jobs.update(id, { automaticSnapshots: false })).resolves.toMatchObject({ automaticSnapshots: false });
+    await expect(jobs.update(id, { name: "Pictures" })).resolves.toMatchObject({ automaticSnapshots: false });
+    await expect(jobs.update(id, { automaticSnapshots: true })).resolves.toMatchObject({ automaticSnapshots: true });
+
+    const off = await created(jobs, { name: "Videos", destinationPath: "videos", automaticSnapshots: false });
+    expect(jobs.get(off)?.automaticSnapshots).toBe(false);
+  });
+
   it("enables and disables", async () => {
     const jobs = service();
     const id = await created(jobs);

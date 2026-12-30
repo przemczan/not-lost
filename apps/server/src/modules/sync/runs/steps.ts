@@ -13,10 +13,10 @@ export function withStep(steps: readonly StoredRunStep[], step: RunStep, at: str
   return [...closeOpenStep(steps, previousOutcome, at), { step, startedAt: at, endedAt: null, outcome: null }];
 }
 
-/** The Timeline's steps: Snapshot and Pruning only when an after-run hook will run them. */
-export function plannedSteps(hasAfterRunHooks: boolean, dryRun: boolean): RunStep[] {
-  const afterRun: RunStep[] = hasAfterRunHooks && !dryRun ? ["snapshot", "pruning"] : [];
-  return ["waking", "mounting", "copying", ...afterRun, "finishing"];
+/** The Timeline's steps: Snapshot and Pruning only when the run will take a snapshot. */
+export function plannedSteps(takesSnapshot: boolean): RunStep[] {
+  const afterRun: RunStep[] = takesSnapshot ? ["snapshot", "pruning"] : [];
+  return ["queued", "waking", "mounting", "copying", ...afterRun, "finishing"];
 }
 
 export const STEP_TEXT: Readonly<Record<RunStep, string>> = {

@@ -53,6 +53,17 @@ describe("Job", () => {
     expect(screen.queryByText("Run in progress")).toBeNull();
   });
 
+  it.each([
+    [true, "On"],
+    [false, "Off"],
+  ])("shows whether automatic snapshots are on: %s", async (automaticSnapshots, text) => {
+    api(makeJob({ automaticSnapshots }));
+    renderApp("/jobs/j1");
+
+    const label = await screen.findByText("Automatic snapshots");
+    expect(label.nextElementSibling?.textContent).toBe(text);
+  });
+
   it("says when the job has no runs yet", async () => {
     api(makeJob());
     renderApp("/jobs/j1");

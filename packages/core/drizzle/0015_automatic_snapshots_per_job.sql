@@ -1,0 +1,1 @@
+ALTER TABLE `sync_jobs` ADD `automatic_snapshots` integer DEFAULT true NOT NULL;

@@ -34,6 +34,9 @@ import { useCreateJob, useUpdateJob } from "./sync-queries.ts";
 export const MIRROR_DESCRIPTION =
   "Deletes files on the disk that are gone from the share. As a guard, a run never deletes when the share couldn't be mounted or is empty: it fails instead.";
 
+const AUTOMATIC_SNAPSHOTS_DESCRIPTION =
+  "Takes a snapshot of the destination's dataset after each successful run. Turn it off for data that changes a lot, as old versions take up space. Snapshots already taken stay until you remove them, and other jobs copying into the same dataset can still take their own.";
+
 /** "on Backup A · Whole disk", with the Pool's problem when it has one; a Mirror's Disks are joined. */
 function poolOptionLine(pool: PoolSummary): string {
   const disks = pool.members.map((member) => member.diskLabel ?? member.diskId).filter((label) => label !== null);
@@ -311,6 +314,12 @@ export function JobForm({ job, initialDiskId, initialPoolId }: JobFormProps) {
       <Card title="Options">
         <div className="flex flex-col gap-4">
           <Switch label="Mirror" description={MIRROR_DESCRIPTION} checked={values.mirror} onChange={set("mirror")} />
+          <Switch
+            label="Automatic snapshots"
+            description={AUTOMATIC_SNAPSHOTS_DESCRIPTION}
+            checked={values.automaticSnapshots}
+            onChange={set("automaticSnapshots")}
+          />
           <Textarea
             label="Exclude patterns"
             hint="One pattern per line, such as *.tmp or .DS_Store. Blank lines are ignored."

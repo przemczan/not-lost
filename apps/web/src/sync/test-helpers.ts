@@ -76,6 +76,7 @@ export function makeJob(overrides: Partial<JobDetail> = {}): JobDetail {
     diskIds: ["d1"],
     destinationPath: "photos",
     mirror: true,
+    automaticSnapshots: true,
     excludes: [],
     enabled: true,
     schedule: null,

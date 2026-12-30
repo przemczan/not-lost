@@ -1,4 +1,4 @@
-import { savePoolRetention } from "@notlost/core";
+import { savePoolRetention, updateSyncJob } from "@notlost/core";
 import { ZfsOperationFailed } from "@notlost/host";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HelperError, type HelperClient } from "../../helper/index.ts";
@@ -96,7 +96,7 @@ describe("the snapshot after a run", () => {
       warning: null,
       snapshotName: expect.stringMatching(AUTO_NAME),
       snapshotDataset: "tank/backups",
-      plannedSteps: ["waking", "mounting", "copying", "snapshot", "pruning", "finishing"],
+      plannedSteps: ["queued", "waking", "mounting", "copying", "snapshot", "pruning", "finishing"],
     });
     expect(harness.row(run.id)).toMatchObject({ snapshotName: ended.snapshotName, snapshotDataset: "tank/backups" });
     expect(await namesOn("tank/backups")).toEqual([ended.snapshotName]);
@@ -176,5 +176,45 @@ describe("the snapshot after a run", () => {
     const log = harness.runs.log(run.id, { limit: 1000, errorsOnly: false }).lines.map((line) => line.text);
     expect(log).toContain(`Removed ${old[3]}.`);
     expect(ended.steps.map((step) => step.step)).toEqual(["queued", "waking", "mounting", "copying", "snapshot", "pruning", "finishing"]);
+  });
+
+  it("is not taken with automatic snapshots off: nothing is pruned, nothing warns, and the log says why", async () => {
+    const old = seedOld(["tank/backups"], "20200101", "20200102");
+    savePoolRetention(harness.database.db, "pool-d1", ONE_DAY);
+    const jobId = harness.addJob({ destinationPath: "backups/docs", automaticSnapshots: false });
+    const { run } = await harness.runs.start(jobId, { trigger: "manual" });
+
+    const ended = await harness.ended(run.id);
+    expect(ended).toMatchObject({
+      status: "succeeded",
+      warning: null,
+      notice: false,
+      snapshotName: null,
+      snapshotDataset: null,
+      plannedSteps: ["queued", "waking", "mounting", "copying", "finishing"],
+    });
+    expect(ended.steps.map((step) => step.step)).toEqual(["queued", "waking", "mounting", "copying", "finishing"]);
+    expect((await namesOn("tank/backups")).map((name) => `tank/backups@${name}`)).toEqual(old);
+    expect(destroys).toEqual([]);
+    expect(harness.audit).toEqual([]);
+    expect(harness.runs.log(run.id, { limit: 1000, errorsOnly: false }).lines.map((line) => line.text)).toContain(
+      "No snapshot was taken: automatic snapshots are off for this job.",
+    );
+  });
+
+  it("follows the setting the run left the queue with; a change during it applies from the next run", async () => {
+    harness.holdCopies();
+    const jobId = harness.addJob({ destinationPath: "backups/docs" });
+    const { run: first } = await harness.runs.start(jobId, { trigger: "manual" });
+    const firstCopy = await harness.copy(0);
+    updateSyncJob(harness.database.db, jobId, { job: { automaticSnapshots: false } });
+    firstCopy.finish();
+    await expect(harness.ended(first.id)).resolves.toMatchObject({ snapshotName: expect.stringMatching(AUTO_NAME) });
+
+    const { run: second } = await harness.runs.start(jobId, { trigger: "manual" });
+    const secondCopy = await harness.copy(1);
+    updateSyncJob(harness.database.db, jobId, { job: { automaticSnapshots: true } });
+    secondCopy.finish();
+    await expect(harness.ended(second.id)).resolves.toMatchObject({ status: "succeeded", snapshotName: null, warning: null });
   });
 });

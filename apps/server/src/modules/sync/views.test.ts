@@ -97,6 +97,10 @@ describe("run views", () => {
     const detail = runDetailSchema.parse(toRunDetail(row, PLANNED, DISKS));
     expect(detail.progress).toEqual({ bytes: 2048, percent: 100, bytesPerSecond: 512, files: 3, deleted: 0, currentFile: "a.jpg" });
     expect(detail.settings?.excludes).toEqual(["*.tmp"]);
+    // Stored before the setting existed.
+    expect(detail.settings?.automaticSnapshots).toBe(true);
+    const off = { ...row, settings: row.settings && { ...row.settings, automaticSnapshots: false } };
+    expect(toRunDetail(off, PLANNED, DISKS).settings?.automaticSnapshots).toBe(false);
     expect(detail.notice).toBe(false);
   });
 
@@ -150,6 +154,7 @@ describe("job views", () => {
       poolId: "p1",
       destinationPath: "backups",
       mirror: true,
+      automaticSnapshots: true,
       excludes: [],
       enabled: true,
       schedule: { kind: "weekly", weekdays: [1, 4], time: "02:00" },

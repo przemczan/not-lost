@@ -528,7 +528,7 @@ export function PoolSnapshots({ pool, actions }: { readonly pool: PoolDetail; re
       <EmptyState
         icon="scroll-text"
         title={dataset === null ? "No snapshots yet" : `No snapshots of ${datasetPath(dataset)} yet`}
-        description="NotLost takes one after each successful run. Take one now to keep the data as it is."
+        description="NotLost takes one after each successful run of a job with automatic snapshots on. Take one now to keep the data as it is."
         action={takeButton}
       />
     );

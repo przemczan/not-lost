@@ -173,7 +173,7 @@ describe("schedule contract", () => {
     expect(jobFieldOfPath([])).toBeUndefined();
   });
 
-  it("defaults a new job's schedule to None and lets an edit set, clear or keep it", () => {
+  it("defaults a new job's schedule to None and its automatic snapshots to on, and lets an edit set, clear or keep it", () => {
     const job = {
       name: "Photos",
       address: "//nas/photos",
@@ -187,6 +187,9 @@ describe("schedule contract", () => {
       enabled: true,
     };
     expect(createJobBodySchema.parse(job).schedule).toBeNull();
+    expect(createJobBodySchema.parse(job).automaticSnapshots).toBe(true);
+    expect(createJobBodySchema.parse({ ...job, automaticSnapshots: false }).automaticSnapshots).toBe(false);
+    expect(updateJobBodySchema.parse({}).automaticSnapshots).toBeUndefined();
     expect(createJobBodySchema.parse({ ...job, schedule: { kind: "daily", time: "02:00" } }).schedule).toEqual({
       kind: "daily",
       time: "02:00",

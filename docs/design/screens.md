@@ -1001,7 +1001,10 @@ A card titled Schedule on [Sync jobs](#sync-jobs), the [Overview](#overview) and
     picked.
   - **Schedule:** None, Daily, Weekly (weekday tags) or Monthly (a day of the month), and a time,
     with a note that times are the host's time zone.
-  - **Mirror** (`Switch`), with what it deletes and its guard as sync 0004 states them; **Exclude
+  - **Mirror** (`Switch`), with what it deletes and its guard as sync 0004 states them; **Automatic
+    snapshots** (`Switch`, on for a new job), saying that snapshots already taken stay until removed
+    and that other jobs copying into the same Dataset can still take their own
+    ([snapshots 0007](../snapshots/decisions/0007-automatic-snapshots-per-job.md)); **Exclude
     patterns**; **Enabled**. This Mirror is the job option; the Pool Layout Mirror never shows on
     this form.
 - **Actions:** Create sync job or Save changes; Cancel.
@@ -1019,7 +1022,8 @@ A card titled Schedule on [Sync jobs](#sync-jobs), the [Overview](#overview) and
 
 - **Purpose:** one sync job: its latest outcome, its runs and its settings.
 - **Shows:** the alert of an unseen [notice](#notices) (with Mark seen); the run in progress; the run
-  history table; the job's settings as details, its Pool with its Disks.
+  history table; the job's settings as details, Automatic snapshots (On or Off) among them, its Pool
+  with its Disks.
 - **Actions:**
   - **Run now** opens a dialog with **Dry run** and **Keep the disks awake** ticks. When the Pool
     isn't imported it says the Pool wakes first. When the job is already queued or running, the
@@ -1055,9 +1059,10 @@ A card titled Schedule on [Sync jobs](#sync-jobs), the [Overview](#overview) and
   - a summary (job, Pool and its Disks, trigger, queued, started, ended, duration, files copied,
     data copied, files deleted, snapshot). The snapshot is `dataset@name`, with "and the datasets
     below it", and links to Pool › Snapshots in that Dataset's scope. When the Pool was destroyed,
-    its name and Disks show as text, without a Pool link;
+    its name and Disks show as text, without a Pool link. When automatic snapshots were off for the
+    job, it says so in place of the snapshot;
   - the steps as a `Timeline`, oldest first: Queued, Waking pool, Mounting share, Copying,
-    Snapshot, Pruning;
+    Snapshot, Pruning; the last two are left out when the run takes no snapshot;
   - **while running:** an indeterminate progress bar with files and data copied so far, files
     deleted, speed, elapsed time and the current file. There is no percentage or time left, as the
     total isn't known until rsync ends;

@@ -235,6 +235,7 @@ export const runSettingsSchema = z.strictObject({
   sourceSubpath: z.string(),
   destinationPath: z.string(),
   mirror: z.boolean(),
+  automaticSnapshots: z.boolean(),
   excludes: z.array(z.string()),
 });
 export type RunSettings = z.infer<typeof runSettingsSchema>;
@@ -242,7 +243,7 @@ export type RunSettings = z.infer<typeof runSettingsSchema>;
 export const runDetailSchema = runSummarySchema.extend({
   /** The steps so far, in order. */
   steps: z.array(runStepRecordSchema),
-  /** Every step the run goes through, for the Timeline: Snapshot and Pruning only when an after-run hook is registered. */
+  /** Every step the run goes through, for the Timeline: Snapshot and Pruning only when the run takes a snapshot. */
   plannedSteps: z.array(runStepSchema),
   /** Null until the run left the queue. */
   settings: runSettingsSchema.nullable(),
@@ -290,6 +291,8 @@ export const jobSummarySchema = z.strictObject({
   diskIds: z.array(z.string()),
   destinationPath: z.string(),
   mirror: z.boolean(),
+  /** Whether a successful run takes a snapshot and prunes (snapshots 0007). */
+  automaticSnapshots: z.boolean(),
   excludes: z.array(z.string()),
   enabled: z.boolean(),
   /** Null is None. */
@@ -318,12 +321,13 @@ export const createJobBodySchema = z.strictObject({
   poolId: z.string().min(1, { message: "Choose a disk." }),
   destinationPath: destinationPathSchema,
   mirror: z.boolean(),
+  automaticSnapshots: z.boolean().default(true),
   excludes: excludePatternsSchema,
   enabled: z.boolean(),
   /** Null, the default, is None. */
   schedule: scheduleSchema.nullable().default(null),
 });
-/** What a client sends: `schedule` may be left out. */
+/** What a client sends: `schedule` and `automaticSnapshots` may be left out. */
 export type CreateJobBody = z.input<typeof createJobBodySchema>;
 
 /** Every field optional. An empty or missing password keeps the saved one; changing the address or user name needs it. */
@@ -336,6 +340,7 @@ export const updateJobBodySchema = z.strictObject({
   poolId: z.string().min(1, { message: "Choose a disk." }).optional(),
   destinationPath: destinationPathSchema.optional(),
   mirror: z.boolean().optional(),
+  automaticSnapshots: z.boolean().optional(),
   excludes: excludePatternsSchema.optional(),
   enabled: z.boolean().optional(),
   schedule: scheduleSchema.nullable().optional(),
@@ -352,6 +357,7 @@ export const jobFieldSchema = z.enum([
   "poolId",
   "destinationPath",
   "mirror",
+  "automaticSnapshots",
   "excludes",
   "enabled",
   "schedule",

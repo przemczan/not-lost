@@ -160,6 +160,7 @@ class Jobs implements JobService {
         poolId: body.poolId,
         destinationPath: body.destinationPath,
         mirror: body.mirror,
+        automaticSnapshots: body.automaticSnapshots,
         excludes: [...body.excludes],
         enabled: body.enabled,
         schedule: body.schedule === null ? null : normalizeSchedule(body.schedule),
@@ -220,6 +221,7 @@ class Jobs implements JobService {
     if (body.poolId !== undefined) job.poolId = body.poolId;
     if (body.destinationPath !== undefined) job.destinationPath = body.destinationPath;
     if (body.mirror !== undefined) job.mirror = body.mirror;
+    if (body.automaticSnapshots !== undefined) job.automaticSnapshots = body.automaticSnapshots;
     if (body.excludes !== undefined) job.excludes = [...body.excludes];
     if (body.enabled !== undefined) job.enabled = body.enabled;
     const schedule = body.schedule === undefined || body.schedule === null ? body.schedule : normalizeSchedule(body.schedule);

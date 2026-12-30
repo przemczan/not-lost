@@ -6,6 +6,8 @@ The app creates and prunes snapshots itself with `zfs`, through the root helper.
 
 > Superseded in part by [0006](0006-snapshots-on-a-pool.md): where this says "disk" for what holds snapshots, a retention policy, a queue or a scope, read **pool**; the disk's policy is the pool's, and the whole-disk scope is the whole-pool scope.
 
+> Amended by [0007](0007-automatic-snapshots-per-job.md): a job can turn automatic snapshots off; its runs then take no snapshot and prune nothing.
+
 ## Context
 
 `nas-sync` only calls `sanoid --cron`, which works on the whole host, always reports success and cannot be told about the app's policy ([research](../research/nas-sync.md), [sanoid](../research/sanoid.md)). The helper's allow-list already holds `zfs snapshot` and `zfs destroy` ([platform 0003](../../platform/decisions/0003-runtime-and-root-access.md)).

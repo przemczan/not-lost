@@ -36,7 +36,14 @@ function endedRun(overrides: Partial<RunDetail> = {}): RunDetail {
     bytesCopied: 3_200_000_000,
     filesDeleted: 3,
     steps: doneSteps,
-    settings: { address: "//nas/photos", sourceSubpath: "2024", destinationPath: "photos", mirror: true, excludes: [] },
+    settings: {
+      address: "//nas/photos",
+      sourceSubpath: "2024",
+      destinationPath: "photos",
+      mirror: true,
+      automaticSnapshots: true,
+      excludes: [],
+    },
     logSeq: 2,
     ...overrides,
   });
@@ -282,6 +289,22 @@ describe("Run", () => {
     // The new run opens on the same route, afresh: the dialog doesn't stay open over it.
     expect(await screen.findByRole("heading", { name: "Waiting" })).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says there is no snapshot when automatic snapshots were off for the job", async () => {
+    const run = endedRun();
+    api({ ...run, settings: run.settings && { ...run.settings, automaticSnapshots: false } });
+    await openRun();
+
+    expect(screen.getByText("None: automatic snapshots are off for this job")).toBeTruthy();
+  });
+
+  it("keeps a dry run's own reason for no snapshot when automatic snapshots are off", async () => {
+    const run = endedRun({ dryRun: true });
+    api({ ...run, settings: run.settings && { ...run.settings, automaticSnapshots: false } });
+    await openRun();
+
+    expect(screen.getByText("None: a dry run takes no snapshot")).toBeTruthy();
   });
 
   it("names a deleted job without a link and offers no Run again", async () => {

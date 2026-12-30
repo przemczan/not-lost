@@ -15,7 +15,17 @@ export type NewSyncRunLogLine = Omit<typeof syncRunLog.$inferInsert, "runId">;
 export type SyncJobChange = Partial<
   Pick<
     NewSyncJob,
-    "name" | "sourceSubpath" | "poolId" | "destinationPath" | "mirror" | "excludes" | "enabled" | "schedule" | "scheduleSetAt" | "updatedAt"
+    | "name"
+    | "sourceSubpath"
+    | "poolId"
+    | "destinationPath"
+    | "mirror"
+    | "automaticSnapshots"
+    | "excludes"
+    | "enabled"
+    | "schedule"
+    | "scheduleSetAt"
+    | "updatedAt"
   >
 >;
 /** The share columns an edit may change; the password blob is already encrypted. */

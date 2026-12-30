@@ -7,12 +7,13 @@ import {
   type RunError,
   type RunErrorCode,
   type RunProgress,
+  type RunSettings,
   type RunSkipReason,
   type RunStep,
   type RunSummary,
   type RunWarning,
 } from "@notlost/contracts";
-import type { SyncJobWithShare, SyncRunRow } from "@notlost/core";
+import type { StoredRunSettings, SyncJobWithShare, SyncRunRow } from "@notlost/core";
 import type { PoolDiskIds } from "./pool-disks.ts";
 import { readSchedule } from "./schedules/service.ts";
 
@@ -88,12 +89,17 @@ export function toRunSummary(row: SyncRunRow, diskIds: PoolDiskIds): RunSummary 
   };
 }
 
+/** A run stored before the Automatic snapshots setting existed had it on. */
+export function toRunSettings(stored: StoredRunSettings): RunSettings {
+  return { ...stored, automaticSnapshots: stored.automaticSnapshots ?? true, excludes: [...stored.excludes] };
+}
+
 export function toRunDetail(row: SyncRunRow, plannedSteps: readonly RunStep[], diskIds: PoolDiskIds): RunDetail {
   return {
     ...toRunSummary(row, diskIds),
     steps: row.steps.map((record) => ({ ...record })),
     plannedSteps: [...plannedSteps],
-    settings: row.settings === null ? null : { ...row.settings, excludes: [...row.settings.excludes] },
+    settings: row.settings === null ? null : toRunSettings(row.settings),
     exitCode: row.exitCode,
     snapshotName: row.snapshotName,
     snapshotDataset: row.snapshotDataset,
@@ -118,6 +124,7 @@ export function toJobSummary(job: SyncJobWithShare, runs: JobRuns, nextRunAt: st
     diskIds: diskIds(job.job.poolId),
     destinationPath: job.job.destinationPath,
     mirror: job.job.mirror,
+    automaticSnapshots: job.job.automaticSnapshots,
     excludes: [...job.job.excludes],
     enabled: job.job.enabled,
     schedule: readSchedule(job.job.schedule),

@@ -177,6 +177,10 @@ describe("Create sync job", () => {
     await diskOptionsLoaded();
     expect(screen.getByRole<HTMLInputElement>("switch", { name: /Mirror/ }).checked).toBe(true);
     expect(screen.getByText(/never deletes when the share couldn't be mounted or is empty/)).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>("switch", { name: /Automatic snapshots/ }).checked).toBe(true);
+    expect(
+      screen.getByText(/already taken stay until you remove them, and other jobs copying into the same dataset can still/),
+    ).toBeTruthy();
 
     type(/^Name/, " Photos ");
     type(/^Share address/, "//nas/photos");
@@ -187,6 +191,7 @@ describe("Create sync job", () => {
     type(/^Folder/, " /photos/ ");
     type(/^Exclude patterns/, "*.tmp\n\n  \n.DS_Store\n");
     fireEvent.click(screen.getByRole("switch", { name: /Mirror/ }));
+    fireEvent.click(screen.getByRole("switch", { name: /Automatic snapshots/ }));
     fireEvent.click(screen.getByRole("button", { name: "Create sync job" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/jobs/j1"));
@@ -200,6 +205,7 @@ describe("Create sync job", () => {
       poolId: "p1",
       destinationPath: "photos",
       mirror: false,
+      automaticSnapshots: false,
       excludes: ["*.tmp", ".DS_Store"],
       enabled: true,
       schedule: null,
@@ -425,6 +431,24 @@ describe("Edit sync job", () => {
     expect(body).toHaveProperty("name", "Pictures");
     expect(body).toHaveProperty("excludes", ["*.tmp", ".DS_Store"]);
     expect(body).toHaveProperty("poolId", "p1");
+  });
+
+  it("shows the saved automatic snapshots setting and sends it changed", async () => {
+    const calls = mockApi({
+      ...base,
+      "GET /api/jobs/j1": () => Response.json(makeJob({ automaticSnapshots: false })),
+      "PATCH /api/jobs/j1": () => Response.json(makeJob()),
+    });
+    const router = renderApp("/jobs/j1/edit");
+    await diskOptionsLoaded();
+    const automaticSnapshots = screen.getByRole<HTMLInputElement>("switch", { name: /Automatic snapshots/ });
+    expect(automaticSnapshots.checked).toBe(false);
+
+    fireEvent.click(automaticSnapshots);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/jobs/j1"));
+    const body: unknown = JSON.parse(calls.find((call) => call.method === "PATCH")?.body ?? "{}");
+    expect(body).toHaveProperty("automaticSnapshots", true);
   });
 
   it("sends a typed password", async () => {

@@ -183,6 +183,7 @@ export interface JobSeed {
   readonly sourceSubpath?: string;
   readonly destinationPath?: string;
   readonly mirror?: boolean;
+  readonly automaticSnapshots?: boolean;
   readonly excludes?: readonly string[];
 }
 
@@ -318,6 +319,7 @@ export class RunHarness {
         poolId: seed.poolId ?? "pool-d1",
         destinationPath: seed.destinationPath ?? `backups/${id.slice(0, 8)}`,
         mirror: seed.mirror ?? false,
+        automaticSnapshots: seed.automaticSnapshots ?? true,
         excludes: [...(seed.excludes ?? [])],
         createdAt: now,
         updatedAt: now,

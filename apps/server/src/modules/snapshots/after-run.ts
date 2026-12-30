@@ -13,10 +13,14 @@ const plural = (count: number): string => (count === 1 ? "1 snapshot" : `${count
 /**
  * The automatic snapshot of the run's snapshot target after a succeeded run, then the prune of that target's datasets
  * (snapshots 0001, 0002, 0005). A failure is the run's warning, never its failure; a failed snapshot is not followed by
- * a prune.
+ * a prune. A run with automatic snapshots off takes and prunes nothing (snapshots 0007).
  */
 export function createSnapshotHook(env: SnapshotEnv): AfterRunHook {
   return async (context) => {
+    if (context.run.settings?.automaticSnapshots === false) {
+      context.log("info", "No snapshot was taken: automatic snapshots are off for this job.");
+      return undefined;
+    }
     const { poolId, poolName: pool } = context.pool;
     if (context.signal.aborted) return { warning: warning("snapshot-cancelled", "No snapshot was taken: the run was cancelled first.") };
     context.step("snapshot");
