@@ -184,6 +184,25 @@ describe("Dialog", () => {
     expect(dialog().classList).toContain("whitespace-normal");
   });
 
+  it("scrolls its body between the title and the actions, which stay in place", () => {
+    render(
+      <Dialog open title="Remove 40 snapshots?" actions={<button type="button">Remove snapshots</button>}>
+        Many snapshots
+      </Dialog>,
+    );
+    const body = screen.getByText("Many snapshots");
+    expect(body.classList).toContain("overflow-y-auto");
+    expect(body.classList).toContain("min-h-0");
+    expect(body.contains(screen.getByRole("heading", { name: "Remove 40 snapshots?" }))).toBe(false);
+    expect(body.contains(screen.getByRole("button", { name: "Remove snapshots" }))).toBe(false);
+  });
+
+  it("sets its display only while open, so a closed dialog stays hidden", () => {
+    render(<Dialog open={false} title="Closed" />);
+    expect(dialog().classList).toContain("open:flex");
+    expect(dialog().classList).not.toContain("flex");
+  });
+
   it("renders inline as a named section without a modal", () => {
     render(
       <Dialog inline title="Preview">

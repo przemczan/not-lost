@@ -174,8 +174,7 @@ function DialogBody({ health, asleep }: { readonly health: DiskHealth | null; re
   const tone = healthTones[status];
   const report = health?.report ?? null;
   return (
-    // The dialog has no scroll of its own: the body scrolls when the attribute table is open.
-    <div className="-mx-5 flex max-h-140 flex-col gap-4 overflow-y-auto px-5">
+    <div className="flex flex-col gap-4">
       <div className="flex items-start gap-3">
         <span className={cn("grid size-10 flex-none place-items-center rounded-full", subtleClasses[tone])}>
           <HealthStatusIcon health={health} size={20} />

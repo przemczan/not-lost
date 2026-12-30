@@ -9,7 +9,7 @@ import { IconButton } from "../IconButton/index.ts";
 // `text-start whitespace-normal`: a dialog shown in the top layer still inherits `text-align` and
 // `white-space` from its DOM parent, such as a right-aligned, single-line table cell it is rendered in.
 const panelClasses =
-  "w-(--nl-dialog-w) overflow-hidden rounded-dialog border border-solid border-border bg-surface-raised text-start whitespace-normal text-fg-1 shadow-floating";
+  "w-(--nl-dialog-w) flex-col overflow-hidden rounded-dialog border border-solid border-border bg-surface-raised text-start whitespace-normal text-fg-1 shadow-floating";
 
 export interface DialogProps {
   /**
@@ -22,9 +22,9 @@ export interface DialogProps {
   title?: React.ReactNode;
   /** The consequence and the way back, under the title; it describes the dialog (`aria-describedby`). */
   description?: React.ReactNode;
-  /** The body: a short form or more detail. */
+  /** The body: a short form or more detail. It scrolls when the dialog is taller than the window. */
   children?: React.ReactNode;
-  /** Footer buttons, right-aligned on a sunken strip: secondary first, primary or danger last. */
+  /** Footer buttons, right-aligned on a sunken strip that stays at the bottom: secondary first, primary or danger last. */
   actions?: React.ReactNode;
   /** Called on Escape, the close button and a click on the backdrop; without it the dialog has no close button. */
   onClose?: () => void;
@@ -50,7 +50,8 @@ export interface DialogProps {
  * A modal dialog for confirmations and short forms, on the native `<dialog>` and `showModal()`:
  * the browser keeps focus inside it, makes the page behind inert and turns Escape into a close
  * request. Focus moves to the first focusable element (pass `initialFocus` to choose another) and
- * returns to the opener on close. The content renders only while open.
+ * returns to the opener on close. The content renders only while open. In a dialog taller than the
+ * window the body scrolls, between the title and the buttons.
  *
  * @example
  * <Dialog
@@ -82,9 +83,11 @@ export function Dialog({
     "aria-describedby": description != null ? descriptionId : undefined,
   };
 
+  const hasBody = children != null;
+
   const content = (
     <>
-      <div className="flex items-start gap-3 px-5 pt-5">
+      <div className={cn("flex flex-none items-start gap-3 px-5 pt-5", hasBody ? "pb-2" : "pb-5")}>
         {tone === "danger" && (
           <span className="grid size-8 flex-none place-items-center rounded-full bg-danger-subtle text-danger-fg">
             <Icon name="triangle-alert" size={16} />
@@ -104,18 +107,19 @@ export function Dialog({
         </div>
         {onClose && <IconButton label="Close" size="sm" icon={<Icon name="x" />} onClick={onClose} className="-mt-1 -mr-1.5" />}
       </div>
-      {children != null && <div className="px-5 pt-4">{children}</div>}
-      {actions != null ? (
-        <div className="mt-5 flex justify-end gap-2 border-t border-solid border-border bg-surface-sunken px-5 py-4">{actions}</div>
-      ) : (
-        <div className="h-5" />
+      {/* The body has padding at its edges, so its scroll box doesn't cut off a focus ring there; the header's
+          own bottom padding keeps scrolled content off the description.
+          `relative`: visually hidden (absolute) content scrolls with the body instead of overflowing the panel. */}
+      {hasBody && <div className="relative min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-5">{children}</div>}
+      {actions != null && (
+        <div className="flex flex-none justify-end gap-2 border-t border-solid border-border bg-surface-sunken px-5 py-4">{actions}</div>
       )}
     </>
   );
 
   if (inline) {
     return (
-      <section {...labels} style={{ "--nl-dialog-w": toCssLength(width) }} className={cn(panelClasses, "max-w-full", className)}>
+      <section {...labels} style={{ "--nl-dialog-w": toCssLength(width) }} className={cn(panelClasses, "flex max-w-full", className)}>
         {content}
       </section>
     );
@@ -124,7 +128,14 @@ export function Dialog({
   return (
     // The dialog takes Escape natively (as `cancel`); the click only catches the backdrop.
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
-    <dialog ref={ref} {...labels} {...handlers} style={{ "--nl-dialog-w": toCssLength(width) }} className={cn(panelClasses, className)}>
+    <dialog
+      ref={ref}
+      {...labels}
+      {...handlers}
+      style={{ "--nl-dialog-w": toCssLength(width) }}
+      // `open:flex`, never `flex`: a display class would show the closed dialog.
+      className={cn(panelClasses, "open:flex", className)}
+    >
       {open && content}
     </dialog>
   );

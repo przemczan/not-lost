@@ -87,6 +87,12 @@ export interface SelectMenuProps extends Omit<
 
 type SelectMenuControlProps = Omit<SelectMenuProps, "label" | "hint" | "error" | "id">;
 
+/** Scrolls whatever clips the element, only as far as it takes to show it. */
+function scrollIntoNearestView(element: HTMLElement | null): void {
+  // jsdom has no scrollIntoView.
+  if (typeof element?.scrollIntoView === "function") element.scrollIntoView({ block: "nearest" });
+}
+
 /** The first option, from `from` on and wrapping, whose label starts with `query`; -1 for none. */
 function findByLabel(options: readonly SelectMenuOption[], query: string, from: number): number {
   const wanted = query.toLowerCase();
@@ -151,11 +157,14 @@ function SelectMenuControl({
   const active = activeIndex < options.length ? activeIndex : -1;
   const optionId = (index: number): string => `${listboxId}-option-${String(index)}`;
 
+  // Before the active option's effect: where the whole list doesn't fit, the active option still ends up in view.
+  useEffect(() => {
+    if (open) scrollIntoNearestView(document.getElementById(listboxId));
+  }, [open, listboxId]);
+
   useEffect(() => {
     if (!open || active < 0) return;
-    const element = document.getElementById(`${listboxId}-option-${String(active)}`);
-    // jsdom has no scrollIntoView.
-    if (typeof element?.scrollIntoView === "function") element.scrollIntoView({ block: "nearest" });
+    scrollIntoNearestView(document.getElementById(`${listboxId}-option-${String(active)}`));
   }, [open, active, listboxId]);
 
   useEffect(() => {

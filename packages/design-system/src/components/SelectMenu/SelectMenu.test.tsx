@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import type * as React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SelectMenu, type SelectMenuOption, type SelectMenuProps } from "./SelectMenu.tsx";
 
 const resources: readonly SelectMenuOption[] = [
@@ -37,6 +37,19 @@ const trigger = () => screen.getByRole("combobox", { name: "Resource" });
 const listbox = () => screen.getByRole("listbox", { hidden: true });
 const activeOption = () => document.getElementById(trigger().getAttribute("aria-activedescendant") ?? "")?.textContent;
 
+/** jsdom has no scrollIntoView: records the elements scrolled into view, in order. */
+function recordScrolledIntoView(): Element[] {
+  const scrolled: Element[] = [];
+  Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+    scrolled.push(this);
+  };
+  return scrolled;
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+});
+
 describe("SelectMenu", () => {
   it("is a combobox button named by its label, showing the chosen label, controlling a closed listbox", () => {
     render(<Resources />);
@@ -60,6 +73,16 @@ describe("SelectMenu", () => {
     expect(music.querySelector("svg")).not.toBeNull();
     expect(screen.getByRole("option", { name: /^Media/ }).querySelector("svg")).toBeNull();
     expect(document.activeElement).toBe(trigger());
+  });
+
+  it("scrolls the whole list into view when it opens, then only the active option", async () => {
+    const scrolled = recordScrolledIntoView();
+    render(<Resources />);
+    expect(scrolled).toEqual([]);
+    await userEvent.click(trigger());
+    expect(scrolled).toEqual([listbox(), screen.getByRole("option", { name: "Music" })]);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(scrolled.slice(2)).toEqual([screen.getByRole("option", { name: /^NAS/ })]);
   });
 
   it("shows each option's description under its label, with a title", async () => {
